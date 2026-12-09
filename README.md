@@ -10,7 +10,10 @@
 [![Swift](https://img.shields.io/badge/Swift-5-orange?logo=swift&logoColor=white)](/main.swift)
 [![Version](https://img.shields.io/badge/version-1.3-blue)](#)
 [![Download](https://img.shields.io/badge/download-zip-success)](https://tokenburn.neural-forge.io)
+[![Stars](https://img.shields.io/github/stars/TJCurnutte/tokenburn?style=social)](https://github.com/TJCurnutte/tokenburn/stargazers)
 [![Sponsor](https://img.shields.io/badge/sponsor-%E2%9D%A4-pink?logo=github)](https://github.com/sponsors/TJCurnutte)
+
+> ⭐ If TokenBurn is useful to you, **[star the repo](https://github.com/TJCurnutte/tokenburn)** — it helps others find it.
 
 <img src="docs/hero.svg" width="720" alt="TokenBurn in the macOS menu bar">
 
@@ -38,13 +41,14 @@ One glance while you work: what your models are generating **right now**, what i
 ⚡ 156 tok/s          ← menu bar
 
 Live · last 60s
-Output    156 tok/s generated
-Burn      1.2k tok/s uncached
-Cost      $0.42/hr · today $1.20
+Output    156 tok/s  generated
+Burn      1.2k tok/s  uncached in + out
+5m avg    480 tok/s  ·  peak 1.1k (5m ago)
+Cost      $0.42/hr  5-min $0.60/hr · $2.40 today
 System    RAM 14.2/32.0 GB · CPU 12%
 ────────────────────────────
 clients:  Editor 860 · CLI 340
-History (1w): 1.42M tok · $1.27
+History (1 Week): 1.42M tok · $1.27
   ▁▂▃▅▆█▆▅▃▂
 LiteLLM · polled 3s ago
 ────────────────────────────

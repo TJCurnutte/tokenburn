@@ -3,10 +3,37 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>TokenBurn · LiteLLM usage in your Mac menu bar</title>
-  <meta name="description" content="A small macOS app for watching LiteLLM token rates, spend, and daily usage.">
+  <title>TokenBurn — LiteLLM token usage and burn rate in your Mac menu bar</title>
+  <meta name="description" content="TokenBurn shows your LiteLLM token usage live in the macOS menu bar: output tok/s, uncached burn rate, cost per hour, top clients, plus RAM and CPU. Free and open source.">
+  <link rel="canonical" href="https://tokenburn.neural-forge.io/">
+  <link rel="alternate" type="text/markdown" href="https://tokenburn.neural-forge.io/index.md" title="TokenBurn (markdown for agents)">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="TokenBurn">
+  <meta property="og:title" content="TokenBurn — LiteLLM token usage and burn rate in your Mac menu bar">
+  <meta property="og:description" content="TokenBurn shows your LiteLLM token usage live in the macOS menu bar: output tok/s, uncached burn rate, cost per hour, top clients, plus RAM and CPU. Free and open source.">
+  <meta property="og:url" content="https://tokenburn.neural-forge.io/">
+  <meta property="og:image" content="https://tokenburn.neural-forge.io/og.png">
+  <meta property="og:image:width" content="1600">
+  <meta property="og:image:height" content="900">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="TokenBurn — LiteLLM token usage and burn rate in your Mac menu bar">
+  <meta name="twitter:description" content="TokenBurn shows your LiteLLM token usage live in the macOS menu bar: output tok/s, uncached burn rate, cost per hour, top clients, plus RAM and CPU. Free and open source.">
+  <meta name="twitter:image" content="https://tokenburn.neural-forge.io/og.png">
+  <meta name="theme-color" content="#201e1b">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="style.css">
+  <script type="application/ld+json">
+  [
+    {"@context":"https://schema.org","@type":"WebSite","name":"TokenBurn","url":"https://tokenburn.neural-forge.io/"},
+    {"@context":"https://schema.org","@type":"SoftwareApplication","name":"TokenBurn","operatingSystem":"macOS 13 or later","applicationCategory":"UtilitiesApplication","softwareVersion":"1.3","url":"https://tokenburn.neural-forge.io/","downloadUrl":"https://tokenburn.neural-forge.io/downloads/TokenBurn.zip","description":"TokenBurn shows your LiteLLM token usage live in the macOS menu bar: output tok/s, uncached burn rate, cost per hour, top clients, plus RAM and CPU. Free and open source.","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"author":{"@type":"Person","name":"Travis Curnutte"},"sameAs":["https://github.com/TJCurnutte/tokenburn"]},
+    {"@context":"https://schema.org","@type":"FAQPage","mainEntity":[
+      {"@type":"Question","name":"What is TokenBurn?","acceptedAnswer":{"@type":"Answer","text":"A free, open-source macOS menu bar app that shows your LiteLLM token usage live: output tok/s, uncached burn rate, cost per hour, and top clients."}},
+      {"@type":"Question","name":"How do I monitor LiteLLM token usage on macOS?","acceptedAnswer":{"@type":"Answer","text":"Install TokenBurn, point it at your LiteLLM proxy URL, and choose the file holding your LITELLM_API_KEY. Your burn rate appears in the menu bar right away."}},
+      {"@type":"Question","name":"Does TokenBurn collect my data?","acceptedAnswer":{"@type":"Answer","text":"No. TokenBurn talks only to the LiteLLM proxy you configure, and usage history stays on your Mac as a local file."}},
+      {"@type":"Question","name":"What does the System row show?","acceptedAnswer":{"@type":"Answer","text":"RAM used out of your Mac's total (matching Activity Monitor's Memory Used) and live CPU load, updated every second."}}
+    ]}
+  ]
+  </script>
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
@@ -18,6 +45,7 @@
       </a>
       <nav aria-label="Main">
         <a href="#features">Features</a>
+        <a href="#faq">FAQ</a>
         <a href="#how">Setup</a>
       </nav>
     </div>
@@ -35,6 +63,12 @@
               <path d="M10 3v9m-3-3 3 3 3-3M4 13v3h12v-3"/>
             </svg>
             Download for Mac
+          </a>
+          <a class="star" href="https://github.com/TJCurnutte/tokenburn" rel="noopener">
+            <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true">
+              <path d="M8 1.5l1.95 3.95 4.35.64-3.15 3.07.74 4.34L8 11.42l-3.89 2.08.74-4.34L1.7 6.09l4.35-.64z"/>
+            </svg>
+            Star on GitHub
           </a>
           <p class="release-note">Free · macOS 13 or later · Apple silicon</p>
         </div>
@@ -67,25 +101,16 @@
             <div class="menu-preview">
               <h2 class="menu-heading">Live · last 60s</h2>
               <dl class="menu-rates">
-                <div><dt>Output</dt><dd>156 <span>tok/s</span></dd></div>
-                <div><dt>Burn</dt><dd>1.2k <span>tok/s</span></dd></div>
-                <div><dt>Cost</dt><dd>$0.42<span>/hr</span></dd></div>
-                <div><dt>System</dt><dd>14.2/32.0 <span>GB</span> · 12% <span>CPU</span></dd></div>
+                <div><dt>Output</dt><dd>156 <span>tok/s</span> <span>generated</span></dd></div>
+                <div><dt>Burn</dt><dd>1.2k <span>tok/s</span> <span>uncached in + out</span></dd></div>
+                <div><dt>5m avg</dt><dd>480 <span>tok/s</span> · peak 1.1k <span>(5m ago)</span></dd></div>
+                <div><dt>Cost</dt><dd>$0.42/hr <span>5-min $0.60/hr</span> · $2.40 <span>today</span></dd></div>
+                <div><dt>System</dt><dd>RAM 14.2/32.0 GB · CPU 12%</dd></div>
               </dl>
 
-              <table class="menu-platforms">
-                <caption>Platforms <span>· tok/s</span></caption>
-                <thead>
-                  <tr><th scope="col">Source</th><th scope="col">Burn</th><th scope="col">Out</th><th scope="col">All</th></tr>
-                </thead>
-                <tbody>
-                  <tr><th scope="row">Editor</th><td>860</td><td>118</td><td>7.1k</td></tr>
-                  <tr><th scope="row">CLI</th><td>340</td><td>38</td><td>1.5k</td></tr>
-                </tbody>
-              </table>
-
               <div class="menu-history">
-                <h2 class="menu-heading">History · 1 week</h2>
+                <p class="menu-clients">clients: Editor 860 · CLI 340</p>
+                <h2 class="menu-heading">History (1 Week)</h2>
                 <div class="history-line">
                   <svg viewBox="0 0 94 20" width="94" height="20" aria-hidden="true">
                     <path fill="currentColor" d="M0 12h10v8H0zm14-4h10v12H14zm14 3h10v9H28zm14-7h10v16H42zm14 6h10v10H56zm28-3h10v13H84z"/>
@@ -93,6 +118,11 @@
                   </svg>
                   <span>1.42M tok · $1.27</span>
                 </div>
+              </div>
+
+              <div class="menu-foot">
+                <p class="menu-status">LiteLLM · polled 3s ago</p>
+                <p class="menu-details"><strong>Details ▸</strong> <span>platforms · models · chart ranges · files</span></p>
               </div>
             </div>
           </details>
@@ -125,6 +155,16 @@
       </div>
     </section>
 
+    <section class="shell faq" id="faq" aria-labelledby="faq-title">
+      <h2 id="faq-title">Questions, answered</h2>
+      <dl class="faq-list">
+        <div><dt>What is TokenBurn?</dt><dd>A free, open-source macOS menu bar app that shows your LiteLLM token usage live: output tok/s, uncached burn rate, cost per hour, and top clients.</dd></div>
+        <div><dt>How do I monitor LiteLLM token usage on macOS?</dt><dd>Install TokenBurn, point it at your LiteLLM proxy URL, and choose the file holding your LITELLM_API_KEY. Your burn rate appears in the menu bar right away.</dd></div>
+        <div><dt>Does TokenBurn collect my data?</dt><dd>No. TokenBurn talks only to the LiteLLM proxy you configure, and usage history stays on your Mac as a local file.</dd></div>
+        <div><dt>What does the System row show?</dt><dd>RAM used out of your Mac's total (matching Activity Monitor's Memory Used) and live CPU load, updated every second.</dd></div>
+      </dl>
+    </section>
+
     <section class="shell setup" id="how" aria-labelledby="setup-title">
       <div>
         <h2 id="setup-title">Get started</h2>
@@ -149,7 +189,10 @@
   <footer class="site-footer">
     <div class="shell footer-inner">
       <p>Made by Travis Curnutte · Neural Forge</p>
-      <a id="donate" href="https://github.com/sponsors/TJCurnutte">Sponsor on GitHub</a>
+      <div class="footer-links">
+        <a href="https://github.com/TJCurnutte/tokenburn">★ Star the repo</a>
+        <a id="donate" href="https://github.com/sponsors/TJCurnutte">Sponsor on GitHub</a>
+      </div>
     </div>
   </footer>
 </body>
