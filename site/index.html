@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TokenBurn · LiteLLM usage in your Mac menu bar</title>
+  <meta name="description" content="A small macOS app for watching LiteLLM token rates, spend, and daily usage.">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="site-header">
+    <div class="shell header-inner">
+      <a class="brand" href="./">
+        <img src="icon.svg" width="32" height="32" alt="">
+        TokenBurn
+      </a>
+      <nav aria-label="Main">
+        <a href="#features">Features</a>
+        <a href="#how">Setup</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="shell hero" aria-labelledby="hero-title">
+      <div class="hero-copy">
+        <p class="kicker">A Mac app for LiteLLM</p>
+        <h1 id="hero-title">Token usage in your menu bar.</h1>
+        <p class="lede">Watch your models generate tokens while you work. Open the menu to see token burn, spend, usage by client — and your Mac's RAM and CPU at a glance.</p>
+        <div class="release" id="download">
+          <a class="download" href="downloads/TokenBurn.zip" download>
+            <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M10 3v9m-3-3 3 3 3-3M4 13v3h12v-3"/>
+            </svg>
+            Download for Mac
+          </a>
+          <p class="release-note">Free · macOS 13 or later · Apple silicon</p>
+        </div>
+      </div>
+
+      <figure class="preview">
+        <div class="preview-stage">
+          <svg class="wallpaper" viewBox="0 0 580 380" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+            <circle cx="119" cy="150" r="73" fill="none" stroke="#dba383" stroke-opacity=".3"/>
+            <circle cx="119" cy="150" r="59" fill="#ca7955"/>
+            <path fill="#50372b" d="M0 175C96 82 171 136 244 170c103 48 216-3 336-66v276H0Z"/>
+            <path fill="#7d442f" d="M0 242c103-85 178-63 250-23 105 58 216 24 330-47v208H0Z"/>
+            <path fill="#a95638" d="M0 313c109-92 180-80 253-42 108 57 204 57 327-15v124H0Z"/>
+            <g fill="none" stroke="#f6bc94" stroke-opacity=".5">
+              <path d="M-18 302c115-96 185-79 267-35 108 58 206 48 344-32"/>
+              <path d="M-18 321c115-96 185-79 267-35 108 58 206 48 344-32"/>
+              <path d="M-18 340c115-96 185-79 267-35 108 58 206 48 344-32"/>
+              <path d="M-18 359c115-96 185-79 267-35 108 58 206 48 344-32"/>
+              <path d="M-18 378c115-96 185-79 267-35 108 58 206 48 344-32"/>
+            </g>
+          </svg>
+          <div class="preview-bar" aria-hidden="true"><span>Finder</span><span class="preview-clock">9:41</span></div>
+          <details class="demo" open>
+            <summary class="meter" aria-label="156 tok/s. Toggle the sample TokenBurn menu">
+              <svg viewBox="0 0 16 16" width="13" height="13" fill="currentColor" aria-hidden="true">
+                <path d="M9.1 1 3.8 8.6h3.6L6.9 15l5.3-8H8.6z"/>
+              </svg>
+              156 tok/s
+            </summary>
+            <div class="menu-preview">
+              <h2 class="menu-heading">Live · last 60s</h2>
+              <dl class="menu-rates">
+                <div><dt>Output</dt><dd>156 <span>tok/s</span></dd></div>
+                <div><dt>Burn</dt><dd>1.2k <span>tok/s</span></dd></div>
+                <div><dt>Cost</dt><dd>$0.42<span>/hr</span></dd></div>
+                <div><dt>System</dt><dd>14.2/32.0 <span>GB</span> · 12% <span>CPU</span></dd></div>
+              </dl>
+
+              <table class="menu-platforms">
+                <caption>Platforms <span>· tok/s</span></caption>
+                <thead>
+                  <tr><th scope="col">Source</th><th scope="col">Burn</th><th scope="col">Out</th><th scope="col">All</th></tr>
+                </thead>
+                <tbody>
+                  <tr><th scope="row">Editor</th><td>860</td><td>118</td><td>7.1k</td></tr>
+                  <tr><th scope="row">CLI</th><td>340</td><td>38</td><td>1.5k</td></tr>
+                </tbody>
+              </table>
+
+              <div class="menu-history">
+                <h2 class="menu-heading">History · 1 week</h2>
+                <div class="history-line">
+                  <svg viewBox="0 0 94 20" width="94" height="20" aria-hidden="true">
+                    <path fill="currentColor" d="M0 12h10v8H0zm14-4h10v12H14zm14 3h10v9H28zm14-7h10v16H42zm14 6h10v10H56zm28-3h10v13H84z"/>
+                    <path fill="var(--demo-accent)" d="M70 0h10v20H70z"/>
+                  </svg>
+                  <span>1.42M tok · $1.27</span>
+                </div>
+              </div>
+            </div>
+          </details>
+        </div>
+        <figcaption><span>Try the menu bar meter</span><span>Sample data</span></figcaption>
+      </figure>
+    </section>
+
+    <section class="feature-band" id="features" aria-labelledby="features-title">
+      <div class="shell">
+        <h2 id="features-title">What it shows</h2>
+        <dl class="features">
+          <div>
+            <dt>Output and burn</dt>
+            <dd>The menu bar shows output speed. Burn counts uncached input and output, so cache re-reads don’t inflate it.</dd>
+          </div>
+          <div>
+            <dt>Spend by model</dt>
+            <dd>See token rates by client and spend by model, using the numbers reported by your LiteLLM proxy.</dd>
+          </div>
+          <div>
+            <dt>System at a glance</dt>
+            <dd>A new meter shows RAM used out of your total and live CPU load right beside your token rates.</dd>
+          </div>
+          <div>
+            <dt>Daily history</dt>
+            <dd>See how usage changes over time. The history stays on your Mac, and you can export it to CSV.</dd>
+          </div>
+        </dl>
+      </div>
+    </section>
+
+    <section class="shell setup" id="how" aria-labelledby="setup-title">
+      <div>
+        <h2 id="setup-title">Get started</h2>
+        <p>You’ll need a LiteLLM proxy and an API key.</p>
+      </div>
+      <div>
+        <ol class="steps">
+          <li>Unzip the download, move <strong>TokenBurn</strong> to Applications, and open it.</li>
+          <li>Choose <strong>Preferences…</strong> from the menu bar. Enter your proxy URL and select the file with your <code>LITELLM_API_KEY</code>.</li>
+          <li>Click <strong>Test Connection</strong>, then save.</li>
+        </ol>
+        <details class="checksum">
+          <summary>Download notes and checksum</summary>
+          <p>Version 1.3 is not notarized. If macOS blocks the first launch, review the warning in System Settings → Privacy &amp; Security.</p>
+          <p><a href="downloads/TokenBurn.zip.sha256" download>Download SHA-256 checksum</a></p>
+          <code id="sha-line">8c0001f0ee87240aba247b3b9f66e82f1d679cdc3c26a8f84c8e68cbaaedae84</code>
+        </details>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="shell footer-inner">
+      <p>Made by Travis Curnutte · Neural Forge</p>
+      <a id="donate" href="https://github.com/sponsors/TJCurnutte">Sponsor on GitHub</a>
+    </div>
+  </footer>
+</body>
+</html>
