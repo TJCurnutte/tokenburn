@@ -4,62 +4,53 @@
 
 **Your AI burn rate, live in the macOS menu bar.**
 
-*Tokens per second · dollars per hour · RAM & CPU — right next to the clock.*
+*Tokens per second in the status bar · tokens burned per day, week, month, or year — right next to the clock.*
 
 [![macOS](https://img.shields.io/badge/macOS-13%2B-black?logo=apple&logoColor=white)](https://tokenburn.neural-forge.io)
 [![Swift](https://img.shields.io/badge/Swift-5-orange?logo=swift&logoColor=white)](/main.swift)
-[![Version](https://img.shields.io/badge/version-1.3-blue)](#)
+[![Version](https://img.shields.io/badge/version-1.4-blue)](#)
 [![Download](https://img.shields.io/badge/download-zip-success)](https://tokenburn.neural-forge.io)
 [![Stars](https://img.shields.io/github/stars/TJCurnutte/tokenburn?style=social)](https://github.com/TJCurnutte/tokenburn/stargazers)
 [![Sponsor](https://img.shields.io/badge/sponsor-%E2%9D%A4-pink?logo=github)](https://github.com/sponsors/TJCurnutte)
 
 > ⭐ If TokenBurn is useful to you, **[star the repo](https://github.com/TJCurnutte/tokenburn)** — it helps others find it.
 
-<img src="docs/hero.svg" width="720" alt="TokenBurn in the macOS menu bar">
+<img src="docs/app-menu.png" width="720" alt="TokenBurn's one menu: tokens-burned summary with sparkline, LiteLLM status, and quick actions">
 
 </div>
 
 ---
 
-One glance while you work: what your models are generating **right now**, what it's costing **per hour**, and how your Mac is holding up. No dashboard, no browser tab — just a menu bar item.
+One glance while you work: what your models are generating **right now**, and how much they've burned over the **last day, week, month, or year**. No dashboard, no browser tab — just a menu bar item.
 
 ## What it shows
 
-| In the menu | What it means |
+| Where | What it means |
 |---|---|
-| **Output** | Generated tokens per second — the live headline number |
-| **Burn** | Uncached input + output tok/s, so cache re-reads don't inflate it |
-| **Cost** | Current $/hr and spend today, from LiteLLM's own numbers |
-| **System** | RAM used out of your total, and live CPU load |
-| **clients** | Top token consumers in the live window |
-| **History** | Daily totals, sparkline, and exportable CSV |
+| **Status bar** | Generated tokens per second — the live headline number |
+| **Tokens burned** | Last day, week, month, or year — click the summary row to cycle through them |
+| **Sparkline** | The selected period charted live, from your local history |
+| **Status** | LiteLLM connection state and how recently the proxy was polled |
+| **History** | Daily totals stay on your Mac and export to CSV |
 
 <details>
 <summary><b>▸ The whole menu (it's short)</b></summary>
 
 ```
-⚡ 156 tok/s          ← menu bar
+⚡ 156 tok/s                    ← status bar
 
-Live · last 60s
-Output    156 tok/s  generated
-Burn      1.2k tok/s  uncached in + out
-5m avg    480 tok/s  ·  peak 1.1k (5m ago)
-Cost      $0.42/hr  5-min $0.60/hr · $2.40 today
-System    RAM 14.2/32.0 GB · CPU 12%
-────────────────────────────
-clients:  Editor 860 · CLI 340
-History (1 Week): 1.42M tok · $1.27
+Tokens burned • 1 Week: 13.4M tok
   ▁▂▃▅▆█▆▅▃▂
-LiteLLM · polled 3s ago
+click to cycle • day/week/month/year
+LiteLLM • polled 3s ago
 ────────────────────────────
-Details ▸  (platforms, models, ranges, files)
-Refresh Now  ⌘R
-Copy Summary ⌘C
-Export CSV…  Preferences…  Quit ⌘Q
+Refresh Now    ⌘R
+Copy Summary   ⌘C
+Export CSV…    Preferences…
+✓ Burn-spike alerts
+✓ Launch at Login
+Quit TokenBurn
 ```
-
-Everything else — per-client and per-model breakdowns, chart ranges,
-history files — lives one click away under **Details**.
 </details>
 
 ## Get started

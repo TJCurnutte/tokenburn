@@ -4,26 +4,26 @@
 
 ## Overview
 
-- [TokenBurn](https://tokenburn.neural-forge.io/): output tok/s, uncached burn, cost/hr, top clients, RAM and CPU — updated every second in the menu bar.
+- [TokenBurn](https://tokenburn.neural-forge.io/): live output rate in the status bar; tokens burned per day, week, month, or year in one menu, with a sparkline.
 - [Markdown twin](https://tokenburn.neural-forge.io/index.md): this page as clean markdown for agents.
 - [Source code](https://github.com/TJCurnutte/tokenburn): `main.swift` (the whole app), `build.sh`, offline test suite.
 
 ## Get it
 
-- [Download TokenBurn](https://tokenburn.neural-forge.io/downloads/TokenBurn.zip): v1.3, zipped app bundle.
+- [Download TokenBurn](https://tokenburn.neural-forge.io/downloads/TokenBurn.zip): v1.4, zipped app bundle.
 - [SHA-256](https://tokenburn.neural-forge.io/downloads/TokenBurn.zip.sha256): verify the download before opening.
 - [Build from source](https://github.com/TJCurnutte/tokenburn#build-from-source): clone, then `./build.sh`.
 
 ## Features
 
-- [Output and burn](https://tokenburn.neural-forge.io/#features): generated tok/s plus uncached burn (input + output, cache re-reads excluded).
-- [Cost tracking](https://tokenburn.neural-forge.io/#features): $/hr now, 5-minute average, and today's spend straight from LiteLLM.
-- [System meter](https://tokenburn.neural-forge.io/#faq): RAM used out of total and live CPU load, next to your token rates.
-- [Daily history](https://tokenburn.neural-forge.io/#features): daily totals with a sparkline; stays on your Mac; exports to CSV.
+- [Live output rate](https://tokenburn.neural-forge.io/#features): generated tok/s in the status bar, updated every second.
+- [Tokens burned](https://tokenburn.neural-forge.io/#features): click the summary row to cycle through the last day, week, month, or year.
+- [Sparkline](https://tokenburn.neural-forge.io/#features): the selected period charted live from your local history.
+- [History](https://tokenburn.neural-forge.io/#features): daily totals stay on your Mac; exports to CSV.
 
 ## FAQ
 
 - [What is TokenBurn?](https://tokenburn.neural-forge.io/#faq): a free, open-source macOS menu bar app showing live LiteLLM usage.
 - [How do I monitor LiteLLM token usage on macOS?](https://tokenburn.neural-forge.io/#faq): install, point it at your proxy URL, pick your LITELLM_API_KEY file.
 - [Does TokenBurn collect my data?](https://tokenburn.neural-forge.io/#faq): no — only your configured proxy, history stays local.
-- [What does the System row show?](https://tokenburn.neural-forge.io/#faq): RAM used out of total and live CPU, every second.
+- [What does the summary in the menu show?](https://tokenburn.neural-forge.io/#faq): tokens burned over the last day, week, month, or year — click to cycle; sparkline included.
