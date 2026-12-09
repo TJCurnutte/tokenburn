@@ -2412,7 +2412,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             body = staleMark + "idle"
             spoken = "idle"
         }
-        item.button?.title = glyph.isEmpty ? body : glyph + " " + body
+        // Mock parity (docs/hero.svg): amber bolt, monospaced semibold value inside a
+        // dark translucent pill. The value run carries NO explicit color so it inherits
+        // the status bar's adaptive ink — readable on light and dark menu bars; only the
+        // bolt is tinted systemOrange. title stays the plain string for AX/fallback.
+        let full = glyph.isEmpty ? body : glyph + " " + body
+        item.button?.title = full
+        var glyphAttrs: [NSAttributedString.Key: Any] = [.font: Self.statusFont]
+        if glyph == bolt { glyphAttrs[.foregroundColor] = NSColor.systemOrange }
+        let pill = NSMutableAttributedString()
+        if !glyph.isEmpty {
+            pill.append(NSAttributedString(string: glyph + " ", attributes: glyphAttrs))
+        }
+        pill.append(NSAttributedString(string: body, attributes: [.font: Self.statusFontSemibold]))
+        item.button?.attributedTitle = pill
+        // Pill background on the button's layer; if layer backing is unavailable the
+        // text above still renders with the system status-bar tint (graceful fallback).
+        item.button?.wantsLayer = true
+        if let layer = item.button?.layer {
+            layer.cornerRadius = layer.bounds.height > 0 ? layer.bounds.height / 2 : 10
+            layer.backgroundColor = NSColor.black.withAlphaComponent(0.25).cgColor
+        }
         let logRecency = window.logAge.map { "newest log \(Int($0))s ago" } ?? "no completed logs yet"
         let averageSpan = barState == .average ? 300 : Int(span.rounded())
         let basis = window.hasRecentLogs ? " · \(averageSpan)s window" : ""
@@ -2495,25 +2515,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         appendLiveWalk(menu.items, into: &flat)
         for item in flat {
             guard let tag = item.representedObject as? String else { continue }
-            let text: String
+            var text = ""
+            var styled: NSAttributedString?
             var barsAttr: NSAttributedString?
             switch tag {
             case MenuLive.header:
                 text = window.header
             case MenuLive.output:
-                text = rateRow("Output", rates.output, "generated", window)
+                styled = rateRow("Output", rates.output, "generated", window)
             case MenuLive.burn:
-                text = rateRow("Burn", t.fresh / span, "uncached in + out", window)
+                styled = rateRow("Burn", t.fresh / span, "uncached in + out", window, valueColor: .systemOrange)
             case MenuLive.all:
-                text = rateRow("All", t.tokens / span, "incl. cache re-reads", window)
+                styled = rateRow("All", t.tokens / span, "incl. cache re-reads", window)
             case MenuLive.five:
-                text = fivePeakRow(rates)
+                styled = fivePeakRow(rates)
             case MenuLive.cost:
-                text = costRow(rates, todaySpend: todaySpend)
+                styled = costRow(rates, todaySpend: todaySpend)
             case MenuLive.system:
-                text = systemRow()
+                styled = systemRow()
             case MenuLive.clients:
-                text = clientsRow(rates)
+                styled = clientsRow(rates)
             case MenuLive.stall:
                 text = stallNote(rates) ?? "  Rates use completed requests only"
             case MenuLive.platEmpty:
@@ -2540,7 +2561,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 guard let f = history.lastFetched else { continue }
                 text = "  (history data \(Int(now.timeIntervalSince(f) / 60)) min old)"
             case MenuLive.status:
-                text = proxyStatus(window)
+                styled = statusRow(window)
             default:
                 if tag.hasPrefix(MenuLive.platRow) {
                     let name = String(tag.dropFirst(MenuLive.platRow.count))
@@ -2550,10 +2571,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     text = modelRow(name, rates.totals.groups2[name] ?? Totals(), window: window, nameW: item.tag)
                 } else { continue }
             }
+            // Styled rows come from the same shared helpers rebuild() uses, so their
+            // attributes always match a fresh build; skip only when both views agree.
+            if let styled {
+                if styled.string == item.title, item.attributedTitle?.string == styled.string { continue }
+                item.title = styled.string
+                item.attributedTitle = styled
+                continue
+            }
             if text == item.title && barsAttr == nil { continue }
             // title keeps the same text for accessibility/fallback; attributedTitle is
             // what actually renders (line() sets it), so it is set too — LAST, in case
-            // setting title ever resets it.
+            // setting title ever resets it. Plain rows keep run 0's attributes (bold
+            // headers, history rows) so their in-place updates never flatten styling.
             item.title = text
             if let barsAttr {
                 item.attributedTitle = barsAttr
@@ -2575,7 +2605,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// The live System row: RAM used/total in GiB and the all-core CPU percentage.
     /// Either probe failing degrades that figure to "—" without touching the other.
-    private func systemRow() -> String {
+    private func systemRow() -> NSAttributedString {
         let totalGB = Double(ProcessInfo.processInfo.physicalMemory) / 1_073_741_824.0
         let ram: String
         if let used = SystemMeter.ramUsedBytes() {
@@ -2586,28 +2616,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             ram = "RAM —"
         }
         let cpu = SystemMeter.cpuUsage().map { String(format: "%.0f%%", $0 * 100) } ?? "—"
-        return "  " + padLabel("System", 10) + ram + " · CPU " + cpu
+        return attrRow([
+            styledRun("  " + padLabel("System", 10), .secondaryLabelColor),
+            styledRun(ram + " · CPU ", .systemGreen),
+            styledRun(cpu, .systemGreen, semibold: true),
+        ])
     }
 
     /// Merged "5m avg + peak" row (one live tag carries both recomputed numbers).
-    private func fivePeakRow(_ rates: LiveRates) -> String {
+    private func fivePeakRow(_ rates: LiveRates) -> NSAttributedString {
         let ago = Int(rates.window.now.timeIntervalSince(peakAt))
-        let num = rates.window.hasRecentLogs ? padNum(fmt(rates.five.fresh / 300), 6) + " tok/s" : "     —"
-        return "  " + padLabel("5m avg", 10) + num + "  ·  peak " + fmt(peak)
-             + (ago < 60 ? " (just now)" : " (\(ago / 60)m ago)")
+        let live = rates.window.hasRecentLogs
+        let num = live ? padNum(fmt(rates.five.fresh / 300), 6) + " tok/s" : "     —"
+        return attrRow([
+            styledRun("  " + padLabel("5m avg", 10), .secondaryLabelColor),
+            styledRun(num, live ? .labelColor : .secondaryLabelColor, semibold: live),
+            styledRun("  ·  ", .secondaryLabelColor),
+            styledRun("peak " + fmt(peak), .labelColor, semibold: true),
+            styledRun(ago < 60 ? " (just now)" : " (\(ago / 60)m ago)", .secondaryLabelColor),
+        ])
     }
 
     /// Compact top-clients row: ≤3 sources by burn in the live window. The Platforms
     /// table with the full breakdown lives in Details; per-source totals are empty
     /// exactly when the live window has no recent logs, so one check covers both.
-    private func clientsRow(_ rates: LiveRates) -> String {
+    private func clientsRow(_ rates: LiveRates) -> NSAttributedString {
         let rows = rates.totals.groups.sorted { $0.value.fresh > $1.value.fresh }.prefix(3)
-        guard !rows.isEmpty else { return "  waiting for recent logs" }
+        guard !rows.isEmpty else { return styledRun("  waiting for recent logs", .secondaryLabelColor) }
         let parts = rows.map { name, g -> String in
             let label = displayWidth(name) > 14 ? String(name.prefix(13)) + "…" : name
             return label + " " + fmt(g.fresh / rates.window.span)
         }
-        return "  clients: " + parts.joined(separator: " · ")
+        return attrRow([
+            styledRun("  clients: ", .labelColor, semibold: true),
+            styledRun(parts.joined(separator: " · "), .secondaryLabelColor),
+        ])
     }
 
     /// Details-only extras: swap in use and free space on the home volume. One sysctl
@@ -2671,23 +2714,52 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return groupLabel(name, width: nameW) + padNum(cost, modelMoneyWidth) + " " + padNum(requests, 4)
     }
 
-    private func rateRow(_ name: String, _ rate: Double, _ note: String, _ window: RateWindow) -> String {
-        "  " + padLabel(name, 10) + (window.hasRecentLogs ? padNum(fmt(rate), 6) + " tok/s  " + note : "     —")
+    private func rateRow(_ name: String, _ rate: Double, _ note: String, _ window: RateWindow,
+                         valueColor: NSColor = .labelColor) -> NSAttributedString {
+        let label = styledRun("  " + padLabel(name, 10), .secondaryLabelColor)
+        guard window.hasRecentLogs else {
+            return attrRow([label, styledRun("     —", .secondaryLabelColor)])
+        }
+        return attrRow([
+            label,
+            styledRun(padNum(fmt(rate), 6) + " tok/s", valueColor, semibold: true),
+            styledRun("  " + note, .secondaryLabelColor),
+        ])
     }
 
-    private func costRow(_ rates: LiveRates, todaySpend: Double) -> String {
-        let label = "  " + padLabel("Cost", 10)
-        if proxyBillsNothing { return label + "self-hosted (no spend reported)" }
-        let today = money(todaySpend) + " today"
-        guard rates.window.hasRecentLogs else { return label + "— · " + today }
-        return label + padNum(money(rates.totals.all.spend / rates.window.span * 3600) + "/hr", 10)
-            + " 5-min " + money(rates.five.spend / 300 * 3600) + "/hr · " + today
+    private func costRow(_ rates: LiveRates, todaySpend: Double) -> NSAttributedString {
+        let label = styledRun("  " + padLabel("Cost", 10), .secondaryLabelColor)
+        if proxyBillsNothing {
+            return attrRow([label, styledRun("self-hosted (no spend reported)", .secondaryLabelColor)])
+        }
+        // "$2.40 today": amount in ink, the trailing word muted — same split the mock shows.
+        let todayRuns = attrRow([
+            styledRun(money(todaySpend), .labelColor, semibold: true),
+            styledRun(" today", .secondaryLabelColor),
+        ])
+        guard rates.window.hasRecentLogs else {
+            return attrRow([label, styledRun("—", .secondaryLabelColor),
+                            styledRun(" · ", .labelColor, semibold: true), todayRuns])
+        }
+        return attrRow([
+            label,
+            styledRun(padNum(money(rates.totals.all.spend / rates.window.span * 3600) + "/hr", 10), .labelColor, semibold: true),
+            styledRun(" 5-min " + money(rates.five.spend / 300 * 3600) + "/hr", .secondaryLabelColor),
+            styledRun(" · ", .labelColor, semibold: true),
+            todayRuns,
+        ])
     }
 
     private func stallNote(_ rates: LiveRates) -> String? {
         let fiveBurn = rates.five.fresh / 300
         guard fiveBurn > 0.5, rates.totals.all.fresh / rates.window.span < fiveBurn * 0.4 else { return nil }
         return "  ~\(fmt(fiveBurn)) tok/s recent avg · a request may still be running (not yet logged)"
+    }
+
+    /// Status row as a single secondary-colored run — the shared attributed builder for
+    /// rebuild() and updateLiveMenuItems() so both paths apply identical styling.
+    private func statusRow(_ window: RateWindow) -> NSAttributedString {
+        styledRun(proxyStatus(window), .secondaryLabelColor)
     }
 
     private func proxyStatus(_ window: RateWindow) -> String {
@@ -2712,15 +2784,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return "LiteLLM · \(host) · polled \(pollAge)s ago"
     }
 
-    /// `live:` tags an item whose text carries live numbers so the 1s tick can update
-    /// it in place while the menu is open (updateLiveMenuItems). `liveWidth` stores a
-    /// column width (Platforms rows) so in-place updates reuse the open-time grid.
-    /// representedObject is reserved for this tag on line-built items. `into:` targets
-    /// a submenu (Details) instead of the top-level menu.
+    /// One styled run for attributed menu rows: monospaced-digit row font (regular or
+    /// semibold) with an explicit color. Every live row is composed through this, so
+    /// rebuild() and the 1s in-place updater (updateLiveMenuItems) can never drift.
+    private func styledRun(_ text: String, _ color: NSColor, semibold: Bool = false) -> NSAttributedString {
+        NSAttributedString(string: text, attributes: [
+            .font: semibold ? Self.rowFontSemibold : Self.rowFont,
+            .foregroundColor: color,
+        ])
+    }
+
+    private func attrRow(_ runs: [NSAttributedString]) -> NSAttributedString {
+        let out = NSMutableAttributedString()
+        runs.forEach { out.append($0) }
+        return out
+    }
+
+    /// Single-run form of line() for tags whose text is one color (the updater's plain
+    /// rows and swap/disk notes) — matches the attributes line(_:bold:) builds.
+    private func plainRow(_ text: String, bold: Bool = false) -> NSAttributedString {
+        NSAttributedString(string: text, attributes: [.font: bold ? Self.headFont : Self.rowFont,
+                                                      .foregroundColor: NSColor.labelColor])
+    }
+
     func line(_ text: String, bold: Bool = false, toolTip: String? = nil, live: String? = nil,
               liveWidth: Int = 0, into target: NSMenu? = nil) {
-        let i = NSMenuItem(title: text, action: nil, keyEquivalent: "")
-        i.attributedTitle = NSAttributedString(string: text, attributes: [.font: bold ? Self.headFont : Self.rowFont, .foregroundColor: NSColor.labelColor])
+        line(plainRow(text, bold: bold), toolTip: toolTip, live: live, liveWidth: liveWidth, into: target)
+    }
+
+    /// Attributed rows arrive pre-styled from the shared helpers (rateRow, fivePeakRow,
+    /// costRow, systemRow, clientsRow, statusRow) — the exact NSAttributedString the 1s
+    /// updater regenerates, so rebuild and live updates render identically. The plain
+    /// title stays as the accessibility/fallback view of the same text.
+    func line(_ attr: NSAttributedString, toolTip: String? = nil, live: String? = nil,
+              liveWidth: Int = 0, into target: NSMenu? = nil) {
+        let i = NSMenuItem(title: attr.string, action: nil, keyEquivalent: "")
+        i.attributedTitle = attr
         if let toolTip { i.toolTip = toolTip }
         if let live { i.representedObject = live }
         if liveWidth != 0 { i.tag = liveWidth }
@@ -2764,7 +2863,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return a
     }
     private static let rowFont = NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .regular)
+    private static let rowFontSemibold = NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .semibold)
     private static let headFont = NSFont.boldSystemFont(ofSize: 13)
+    // Status item: bolt run keeps the button's existing medium font; the value run is
+    // semibold like the mock's 600-weight headline. No explicit ink color — runs without
+    // .foregroundColor inherit the status bar's adaptive tint, so they stay readable on
+    // light and dark menu bars (NSStatusBarButton's appearance does not track the bar's
+    // wallpaper-driven darkening, which is exactly why dynamic label colors are unsafe here).
+    private static let statusFont = NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .medium)
+    private static let statusFontSemibold = NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .semibold)
 
     /// Display-cell width: emoji-presentation and East Asian Wide/Fullwidth scalars count 2;
     /// combining marks and variation selectors count 0.
@@ -2815,7 +2922,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
              toolTip: "Rates use completed LiteLLM logs. When new logs arrive late, the window stretches up to five minutes. Unlogged output is not counted.",
              live: MenuLive.header)
         line(rateRow("Output", rates.output, "generated", window), live: MenuLive.output)
-        line(rateRow("Burn", t.fresh / wSpan, "uncached in + out", window),
+        line(rateRow("Burn", t.fresh / wSpan, "uncached in + out", window, valueColor: .systemOrange),
              toolTip: "Uncached input plus output tokens per second. Cached input re-reads only show under All; spend comes from LiteLLM.",
              live: MenuLive.burn)
         line(fivePeakRow(rates),
@@ -2843,7 +2950,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         line("History (\(currentRange.rawValue)): \(histTok) · \(histSpend)", bold: true, live: MenuLive.histHeader)
         if !chart.bars.isEmpty { chartBars(chart, live: MenuLive.histChart) }
         menu.addItem(.separator())
-        line(proxyStatus(window), live: MenuLive.status)
+        line(statusRow(window), live: MenuLive.status)
 
         // Details submenu: every informational row the top-level menu used to carry.
         // Structures are frozen on tick like the top level (updateLiveMenuItems walks
@@ -2927,6 +3034,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             details.addItem(notifItem)
         }
         let detailsItem = NSMenuItem(title: "Details", action: nil, keyEquivalent: "")
+        detailsItem.attributedTitle = styledRun("Details", .labelColor, semibold: true)
         detailsItem.submenu = details
         menu.addItem(detailsItem)
         menu.addItem(.separator())

@@ -80,6 +80,18 @@ func itemIdentityPath(_ items: [NSMenuItem]) -> [ObjectIdentifier] {
     items.flatMap { i in [ObjectIdentifier(i)] + (i.submenu.map { itemIdentityPath($0.items) } ?? []) }
 }
 
+/// (text, foregroundColor) runs of an attributed string — empty when nil/blank. Used to
+/// pin the menu styling contract (mock parity) without touching pinned text content.
+func fgRuns(_ s: NSAttributedString?) -> [(String, NSColor)] {
+    var out: [(String, NSColor)] = []
+    guard let s, s.length > 0 else { return out }
+    let ns = s.string as NSString
+    s.enumerateAttribute(.foregroundColor, in: NSRange(location: 0, length: ns.length)) { value, range, _ in
+        if let color = value as? NSColor { out.append((ns.substring(with: range), color)) }
+    }
+    return out
+}
+
 NSApplication.shared.setActivationPolicy(.accessory)
 
 // High cache traffic can legitimately hit 33k under All, but only 217 is output.
@@ -90,6 +102,37 @@ withApp { app in
     near(app.peak, 217, "output-only peak")
     check(app.item.button?.title.hasSuffix("217 tok/s") == true, "headline must show 217")
     app.rebuild(rates: rates)
+    // Styling contract (docs/hero.svg): muted labels, orange burn value, green system
+    // values, amber bolt on the status item. Text content is pinned by the checks
+    // above; only colors/weights may vary with styling.
+    let burnRuns = fgRuns(menuRow(app, "live.burn").attributedTitle)
+    check(burnRuns.contains { (text, color) in color == NSColor.systemOrange && text.contains("217 tok/s") },
+          "burn value run is systemOrange")
+    check(burnRuns.contains { (text, color) in color == NSColor.secondaryLabelColor && text.contains("uncached") },
+          "burn note run is muted")
+    check(menuRow(app, "live.burn").attributedTitle?.string == menuRow(app, "live.burn").title,
+          "burn title and attributed title agree")
+    check(fgRuns(menuRow(app, "live.system").attributedTitle)
+        .contains { (text, color) in color == NSColor.systemGreen && text.contains("CPU") },
+          "system value run is systemGreen")
+    check((menuRow(app, "live.output").attributedTitle?.attribute(.foregroundColor, at: 0, effectiveRange: nil)
+        as? NSColor) == NSColor.secondaryLabelColor, "row labels are secondaryLabelColor")
+    check(fgRuns(menuRow(app, "live.five").attributedTitle)
+        .contains { (text, color) in color == NSColor.labelColor && text.contains("peak 217") },
+          "5m peak value stays ink")
+    check(fgRuns(menuRow(app, "live.five").attributedTitle)
+        .contains { (text, color) in color == NSColor.secondaryLabelColor && text.contains("(just now)") },
+          "5m ago note is muted")
+    check((menuRow(app, "live.five").attributedTitle?.attribute(.foregroundColor, at: 0, effectiveRange: nil)
+        as? NSColor) == NSColor.secondaryLabelColor, "5m label is muted")
+    check((menuRow(app, "status.proxy").attributedTitle?.attribute(.foregroundColor, at: 0, effectiveRange: nil)
+        as? NSColor) == NSColor.secondaryLabelColor, "status row is muted")
+    check(fgRuns(app.item.button?.attributedTitle)
+        .contains { (text, color) in color == NSColor.systemOrange && text.hasPrefix("\u{26A1}\u{FE0E}") },
+          "status bolt run is systemOrange")
+    check(app.item.button?.attributedTitle.string == app.item.button?.title,
+          "status title and attributed title agree")
+    check(app.item.button?.layer != nil, "status pill layer exists")
     check(menuRow(app, "live.output").title.contains("217 tok/s  generated"), "menu output")
     check(menuRow(app, "live.burn").title.contains("217 tok/s  uncached"), "cache must not inflate burn")
     check(menuRow(app, "live.all").title.contains("33k tok/s"), "cache stays in All")
