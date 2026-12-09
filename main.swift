@@ -1013,10 +1013,12 @@ struct DayRec: Codable {
 }
 
 final class HistoryStore {
-    enum Span: String, CaseIterable {
+    enum Span: String {
+        case day = "1 Day"
         case week = "1 Week", month = "1 Month", quarter = "3 Months", year = "1 Year", all = "All Time"
         var spanDays: Int {
             switch self {
+            case .day: return 1
             case .week: return 7
             case .month: return 30
             case .quarter: return 90
@@ -1024,6 +1026,10 @@ final class HistoryStore {
             case .all: return 0   // bounded by earliest known day
             }
         }
+        /// Summary-block cycle order (1 Day → 1 Week → 1 Month → 1 Year → back). A stored
+        /// value outside this set (3 Months / All Time from the old range picker) falls
+        /// back to 1 Week for the summary.
+        static let cycleOrder: [Span] = [.day, .week, .month, .year]
     }
 
     private(set) var days: [String: DayRec] = [:]
@@ -1054,8 +1060,6 @@ final class HistoryStore {
     private var zeroVotes: [String: Int] = [:] // consecutive zero responses per day
     private var firstRunPaged = false   // the one-time full history walk has completed
     private let fileURL: URL
-    /// Path exposed for the "Open History File" menu item.
-    var historyFileURL: String { fileURL.path }
     private let session: URLSession = {
         let c = URLSessionConfiguration.ephemeral
         c.timeoutIntervalForRequest = 60
@@ -1817,8 +1821,8 @@ final class HistoryStore {
 ///   LaunchServices-registered or requestAuthorization fails instantly (Code=1). The
 ///   --once diagnostic runs the bare binary, so every notification call is skipped there.
 /// - The authorization prompt is a ONE-SHOT window (~46s); once dismissed it is never
-///   re-prompted. Recovery is the "Enable Notifications…" menu item, which deep-links
-///   System Settings.
+///   re-prompted. Recovery is manual: System Settings > Notifications (the deep-link
+///   menu item went away with the menu condensing).
 /// - While a prompt is pending, getNotificationSettings reports .denied — that is not
 ///   treated as final; `denied` is only set after the request handler completes.
 final class SpikeNotifier: NSObject, UNUserNotificationCenterDelegate {
@@ -1877,7 +1881,7 @@ final class SpikeNotifier: NSObject, UNUserNotificationCenterDelegate {
     }
 
     /// While denied, re-check once a minute (cheap): if the user enables TokenBurn in
-    /// System Settings, the recovery item disappears and alerts resume without a relaunch.
+    /// System Settings, alerts resume without a relaunch.
     func refreshAuthorizationIfDenied(now: Date) {
         guard !onceMode, denied else { return }
         if let t = lastAuthCheck, now.timeIntervalSince(t) <= 60 { return }
@@ -1891,11 +1895,6 @@ final class SpikeNotifier: NSObject, UNUserNotificationCenterDelegate {
                 self.denied = !granted
             }
         }
-    }
-
-    /// System Settings > Notifications, for a dismissed/missed prompt.
-    func openSettings() {
-        NSWorkspace.shared.open(URL(string: "x-apple.systemprefs:com.apple.Notifications-Settings.extension")!)
     }
 
     /// Called each 1s tick from refresh() with the live burn + trailing 5-min average.
@@ -2031,6 +2030,108 @@ private enum SystemMeter {
     }
 }
 
+// MARK: - Keep-open menu views
+
+/// The tokens-burned summary line + period sparkline, drawn by one custom view set as
+/// an NSMenuItem.view. A view item's mouseDown never triggers the menu's auto-dismiss
+/// (the standard keep-open pattern), so cycling the period — the menu's primary
+/// interaction — cannot close the menu. Content is fed by the AppDelegate on menu
+/// open, on every 1s tick, and after each cycle click.
+final class SummaryBlockView: NSView {
+    var onCycle: (() -> Void)?
+    /// The exact attributed rows the view draws. Exposed for QA: the muted label run and
+    /// the systemOrange value run on the summary line, the amber-peak tint on the bars.
+    private(set) var summaryAttr = NSAttributedString()
+    private(set) var barsAttr = NSAttributedString()
+
+    private static let side: CGFloat = 10
+    private static let pad: CGFloat = 5
+    private static let gap: CGFloat = 2
+
+    override var isFlipped: Bool { true }
+
+    /// Refresh the drawn content. The frame only ever grows within one open session:
+    /// the menu does not reflow while visible, so growing text must not be clipped by
+    /// a stale (smaller) frame.
+    func configure(summary: NSAttributedString, bars: NSAttributedString) {
+        if summary.isEqual(summaryAttr) && bars.isEqual(barsAttr) { return }
+        summaryAttr = summary
+        barsAttr = bars
+        let width = max(summary.size().width, bars.size().width) + 2 * Self.side
+        let height = Self.pad + ceil(summary.size().height) + Self.gap + ceil(bars.size().height) + Self.pad
+        if frame.size.width < width || frame.size.height < height {
+            frame.size = NSSize(width: max(frame.size.width, width), height: max(frame.size.height, height))
+        }
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        summaryAttr.draw(at: NSPoint(x: Self.side, y: Self.pad))
+        barsAttr.draw(at: NSPoint(x: Self.side, y: Self.pad + ceil(summaryAttr.size().height) + Self.gap))
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        onCycle?()
+    }
+
+    // VoiceOver: the block reads as one static text element carrying the full summary
+    // ("Tokens burned · 1 Week: 13.42B tok"), not a pair of shape glyphs.
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { .staticText }
+    override func accessibilityLabel() -> String? { "Tokens burned" }
+    override func accessibilityValue() -> Any? { summaryAttr.string }
+}
+
+/// The Refresh Now row as a custom view: the click routes to the same refresh path as
+/// the retained ⌘R key equivalent, without the menu's auto-dismiss, and the row
+/// briefly shows a "refreshing…" state as acknowledgment.
+final class RefreshRowView: NSView {
+    var onRefresh: (() -> Void)?
+    private(set) var refreshing = false
+    private(set) var normalAttr = NSAttributedString()
+    private(set) var refreshingAttr = NSAttributedString()
+
+    private static let side: CGFloat = 10
+    private static let pad: CGFloat = 4
+
+    override var isFlipped: Bool { true }
+
+    func configure(normal: NSAttributedString, refreshing: NSAttributedString) {
+        normalAttr = normal
+        refreshingAttr = refreshing
+        let width = max(normal.size().width, refreshing.size().width) + 2 * Self.side
+        let height = Self.pad + ceil(max(normal.size().height, refreshing.size().height)) + Self.pad
+        if frame.size.width < width || frame.size.height < height {
+            frame.size = NSSize(width: max(frame.size.width, width), height: max(frame.size.height, height))
+        }
+        needsDisplay = true
+    }
+
+    /// Brief visual acknowledgment of a refresh click; the status row updates in place
+    /// on the next tick as well. Reverts after ~1s even if no tick follows.
+    func flashRefreshing() {
+        refreshing = true
+        needsDisplay = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) { [weak self] in
+            self?.refreshing = false
+            self?.needsDisplay = true
+        }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        refreshing ? refreshingAttr.draw(at: NSPoint(x: Self.side, y: Self.pad))
+                   : normalAttr.draw(at: NSPoint(x: Self.side, y: Self.pad))
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        onRefresh?()
+    }
+
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { .button }
+    override func accessibilityLabel() -> String? { refreshing ? "Refreshing" : "Refresh Now" }
+}
+
 // MARK: - App
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
@@ -2043,12 +2144,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let warmingUp: Bool
 
         var delayed: Bool { (logAge ?? 0) > Config.graceLag }
-        var header: String {
-            if warmingUp { return "Live · waking up" }
-            guard hasRecentLogs else { return "Live · waiting for recent logs" }
-            let detail = delayed ? " · logs lagging \(Int(logAge ?? 0))s" : ""
-            return "Live · last \(Int(span.rounded()))s\(detail)"
-        }
     }
 
     struct LiveRates {
@@ -2083,6 +2178,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var wokeAt: Date?
     /// Last time a status-item click kicked a forced poll (2s re-click guard).
     var lastClickPoll = Date.distantPast
+    /// Summary block's period — the in-memory mirror of the persisted "historyRange"
+    /// (cycled in place; see cycleSummarySpan). Clamped to the cycle subset: a legacy
+    /// stored 3 Months / All Time reads as 1 Week.
+    private(set) var summarySpan: HistoryStore.Span = {
+        let stored = HistoryStore.Span(rawValue: UserDefaults.standard.string(forKey: "historyRange") ?? "") ?? .week
+        return HistoryStore.Span.cycleOrder.contains(stored) ? stored : .week
+    }()
+    /// The open menu's keep-open rows (nil whenever the menu is closed — items are
+    /// rebuilt on every open).
+    private weak var summaryViewRef: SummaryBlockView?
+    private weak var refreshRowRef: RefreshRowView?
 
     init(history: HistoryStore = HistoryStore()) {
         self.history = history
@@ -2267,11 +2373,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         HistoryStore.Span(rawValue: UserDefaults.standard.string(forKey: "historyRange") ?? HistoryStore.Span.week.rawValue) ?? .week
     }
 
-    @objc func selectRange(_ sender: NSMenuItem) {
-        if let r = sender.representedObject as? String {
-            UserDefaults.standard.set(r, forKey: "historyRange")
-            rebuild()
-        }
+    /// Summary block click: advance the period (1 Day → 1 Week → 1 Month → 1 Year →
+    /// back), persist the choice on the shared "historyRange" key, and redraw the block
+    /// in place. The view-item click never dismisses the menu.
+    func cycleSummarySpan() {
+        let order = HistoryStore.Span.cycleOrder
+        let idx = order.firstIndex(of: summarySpan) ?? order.firstIndex(of: .week)!
+        summarySpan = order[(idx + 1) % order.count]
+        UserDefaults.standard.set(summarySpan.rawValue, forKey: "historyRange")
+        feedSummaryView()
+    }
+
+    /// Attributed summary line — the QA-pinned styling contract: muted label run
+    /// ("Tokens burned · 1 Week: ") and a systemOrange semibold value run ("13.42B tok").
+    func summaryAttributed(span: HistoryStore.Span, tokens: String) -> NSAttributedString {
+        attrRow([
+            styledRun("Tokens burned · \(span.rawValue): ", .secondaryLabelColor),
+            styledRun(tokens, .systemOrange, semibold: true),
+        ])
+    }
+
+    /// Feed the summary block its current content: the tokens-burned line for the cycled
+    /// period plus that period's daily-bars sparkline. Called on menu open (rebuild),
+    /// on every 1s tick while the menu is open (updateLiveMenuItems), and after each
+    /// cycle click — so an open menu always shows fresh history numbers.
+    func feedSummaryView() {
+        guard let view = summaryViewRef else { return }
+        let histPending = history.loadPending
+        let chart = histPending ? HistoryStore.Chart() : history.chart(summarySpan)
+        let tokens = histPending ? "…" : bigFmt(chart.rangeTok) + " tok"
+        // Empty bars render as just the indent — the view reserves the sparkline line so
+        // a late decode never shifts the open menu's layout.
+        view.configure(summary: summaryAttributed(span: summarySpan, tokens: tokens),
+                       bars: attributedBars(chart.bars, peakIdx: chart.peakIdx, prefix: "  "))
     }
 
     /// End at the newest completed log, even if the last successful poll was later.
@@ -2454,7 +2588,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     var menuOpen = false
     private var menuBuiltOnce = false   // TOKENBURN_TRACE one-shot mark
-    private var modelMoneyWidth = 8
     func menuWillOpen(_ menu: NSMenu) {
         let rates = refresh(openingMenu: true)
         menuOpen = true
@@ -2465,295 +2598,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // MARK: - Live in-place menu updates
 
     /// Tags (stored in NSMenuItem.representedObject by line(live:)) for items whose text
-    /// carries live numbers. updateLiveMenuItems() matches them by tag on the 1s tick
-    /// while the menu is open. Items with actions (range picker, controls) are never
-    /// tagged, so nothing clickable ever changes under the cursor.
+    /// carries live numbers. updateLiveMenuItems() matches them on the 1s tick while the
+    /// menu is open. Items with actions (controls) are never tagged, so nothing
+    /// clickable ever changes under the cursor.
     private enum MenuLive {
-        static let header          = "live.header"        // "Live · last Ns…" (+ lag note)
-        static let output          = "live.output"        // Output tok/s row
-        static let burn            = "live.burn"          // Burn tok/s row
-        static let all             = "live.all"           // All (incl. cache re-reads) row [Details]
-        static let five            = "live.five"          // 5-min avg + peak merged row
-        static let cost            = "live.cost"          // Cost row (rate, 5-min, today)
-        static let system          = "live.system"        // RAM used/total · CPU %
-        static let clients         = "live.clients"       // top ≤3 clients row
-        static let stall           = "live.stall"         // "request may still be running" note
-        static let platRow         = "plat.row."          // + full source name; item.tag = column width
-        static let platEmpty       = "plat.empty"         // "no requests in the last Ns"
-        static let modelRow        = "model.row."         // + full model name; item.tag = column width
-        static let modelAll        = "model.all"
-        static let histHeader      = "hist.header"        // History totals header
-        static let histChart       = "hist.chart"         // sparkline bars row (tinted)
-        static let histCaption     = "hist.caption"       // "min · avg · max /day" caption
-        static let histSummary     = "hist.summary"       // chart range summary row
-        static let histPeak        = "hist.peak"          // chart peak row
-        static let histAge         = "hist.age"           // "(history data N min old)" note
-        static let status          = "status.proxy"       // connection status, independent of log age
+        static let status = "status.proxy"   // connection status, independent of log age
     }
 
-    /// In-place refresh of the visible menu's live-number titles. Runs on the 1s tick
-    /// while the menu is open AND nothing is highlighted (refresh() holds the gate —
-    /// the same one the per-tick full rebuild used).
-    ///
-    /// - Structure is frozen from menuWillOpen: this never adds, removes, or reorders
-    ///   items. New sources and notes appear the next time the menu opens.
-    /// - Numbers come from the same per-tick totalsLive() walk refresh() already ran
-    ///   (live/five, plus the Cost "today" top-up window).
-    /// - Platform and model rows keep their positions and update by full name.
-    /// - While the background history decode is still merging (loadPending), history
-    ///   rows keep their placeholders; they fill in on the next menu open.
+    /// In-place refresh of the visible menu's live content. Runs on the 1s tick while
+    /// the menu is open AND nothing is highlighted (refresh() holds the gate — the same
+    /// one the per-tick full rebuild used). Structure is frozen from menuWillOpen: this
+    /// never adds, removes, or reorders items. The live surfaces are the status row and
+    /// the summary block view (fed via feedSummaryView); the warning rows are static.
     func updateLiveMenuItems(_ rates: LiveRates) {
-        let t = rates.totals.all
-        let window = rates.window
-        let now = window.now
-        let span = window.span
-        let histPending = history.loadPending
-        let todaySpend = (history.days[HistoryStore.dayKey.string(from: now)]?.spend ?? 0) + (rates.todayExtra?.spend ?? 0)
-        // Chart rows recompute from the days dict (cheap); not a totals() pass.
-        let chart = histPending ? HistoryStore.Chart() : history.chart(currentRange)
-        var flat: [NSMenuItem] = []
-        appendLiveWalk(menu.items, into: &flat)
-        for item in flat {
-            guard let tag = item.representedObject as? String else { continue }
-            var text = ""
-            var styled: NSAttributedString?
-            var barsAttr: NSAttributedString?
-            switch tag {
-            case MenuLive.header:
-                text = window.header
-            case MenuLive.output:
-                styled = rateRow("Output", rates.output, "generated", window)
-            case MenuLive.burn:
-                styled = rateRow("Burn", t.fresh / span, "uncached in + out", window, valueColor: .systemOrange)
-            case MenuLive.all:
-                styled = rateRow("All", t.tokens / span, "incl. cache re-reads", window)
-            case MenuLive.five:
-                styled = fivePeakRow(rates)
-            case MenuLive.cost:
-                styled = costRow(rates, todaySpend: todaySpend)
-            case MenuLive.system:
-                styled = systemRow()
-            case MenuLive.clients:
-                styled = clientsRow(rates)
-            case MenuLive.stall:
-                text = stallNote(rates) ?? "  Rates use completed requests only"
-            case MenuLive.platEmpty:
-                text = rates.totals.groups.isEmpty ? "  waiting for recent logs" : "  reopen for current platforms"
-            case MenuLive.modelAll:
-                text = modelRow("all models", t, window: window, nameW: item.tag)
-            case MenuLive.histHeader:
-                guard !histPending else { continue }
-                text = "History (\(currentRange.rawValue)): \(bigFmt(chart.rangeTok)) tok · \(histSpendLabel(chart.rangeSpend))"
-            case MenuLive.histChart:
-                guard !histPending, !chart.bars.isEmpty else { continue }
-                text = "  " + chart.bars
-                barsAttr = attributedBars(chart.bars, peakIdx: chart.peakIdx, prefix: "  ")
-            case MenuLive.histCaption:
-                guard !histPending else { continue }
-                text = "  " + chart.caption
-            case MenuLive.histSummary:
-                guard !histPending else { continue }
-                text = "  " + chart.summary
-            case MenuLive.histPeak:
-                guard !histPending else { continue }
-                text = "  " + chart.peak
-            case MenuLive.histAge:
-                guard let f = history.lastFetched else { continue }
-                text = "  (history data \(Int(now.timeIntervalSince(f) / 60)) min old)"
-            case MenuLive.status:
-                styled = statusRow(window)
-            default:
-                if tag.hasPrefix(MenuLive.platRow) {
-                    let name = String(tag.dropFirst(MenuLive.platRow.count))
-                    text = platformRow(name, rates.totals.groups[name] ?? Totals(), window: window, nameW: item.tag)
-                } else if tag.hasPrefix(MenuLive.modelRow) {
-                    let name = String(tag.dropFirst(MenuLive.modelRow.count))
-                    text = modelRow(name, rates.totals.groups2[name] ?? Totals(), window: window, nameW: item.tag)
-                } else { continue }
-            }
-            // Styled rows come from the same shared helpers rebuild() uses, so their
-            // attributes always match a fresh build; skip only when both views agree.
-            if let styled {
-                if styled.string == item.title, item.attributedTitle?.string == styled.string { continue }
-                item.title = styled.string
-                item.attributedTitle = styled
-                continue
-            }
-            if text == item.title && barsAttr == nil { continue }
-            // title keeps the same text for accessibility/fallback; attributedTitle is
-            // what actually renders (line() sets it), so it is set too — LAST, in case
-            // setting title ever resets it. Plain rows keep run 0's attributes (bold
-            // headers, history rows) so their in-place updates never flatten styling.
-            item.title = text
-            if let barsAttr {
-                item.attributedTitle = barsAttr
-            } else if let old = item.attributedTitle, old.length > 0 {
-                item.attributedTitle = NSAttributedString(string: text, attributes: old.attributes(at: 0, effectiveRange: nil))
-            }
+        for item in menu.items {
+            guard let tag = item.representedObject as? String, tag == MenuLive.status else { continue }
+            let styled = statusRow(rates.window)
+            // Styled rows come from the same shared helper rebuild() uses, so attributes
+            // always match a fresh build; skip only when both views agree.
+            if styled.string == item.title, item.attributedTitle?.string == styled.string { continue }
+            item.title = styled.string
+            item.attributedTitle = styled
         }
+        feedSummaryView()
     }
 
-    /// updateLiveMenuItems targets: the main menu plus every submenu (Details), so live
-    /// rows keep updating in place after the restructure. Submenus are frozen too — this
-    /// only ever rewrites titles, never adds/removes items.
-    private func appendLiveWalk(_ items: [NSMenuItem], into out: inout [NSMenuItem]) {
-        for i in items {
-            if let sub = i.submenu { appendLiveWalk(sub.items, into: &out) }
-            out.append(i)
-        }
-    }
-
-    /// The live System row: RAM used/total in GiB and the all-core CPU percentage.
-    /// Either probe failing degrades that figure to "—" without touching the other.
-    private func systemRow() -> NSAttributedString {
-        let totalGB = Double(ProcessInfo.processInfo.physicalMemory) / 1_073_741_824.0
-        let ram: String
-        if let used = SystemMeter.ramUsedBytes() {
-            var usedGB = Double(used) / 1_073_741_824.0
-            if usedGB > totalGB { usedGB = totalGB }   // one-decimal rounding can tip over the total
-            ram = "RAM \(String(format: "%.1f", usedGB))/\(String(format: "%.1f", totalGB)) GB"
-        } else {
-            ram = "RAM —"
-        }
-        let cpu = SystemMeter.cpuUsage().map { String(format: "%.0f%%", $0 * 100) } ?? "—"
-        return attrRow([
-            styledRun("  " + padLabel("System", 10), .secondaryLabelColor),
-            styledRun(ram + " · CPU ", .systemGreen),
-            styledRun(cpu, .systemGreen, semibold: true),
-        ])
-    }
-
-    /// Merged "5m avg + peak" row (one live tag carries both recomputed numbers).
-    private func fivePeakRow(_ rates: LiveRates) -> NSAttributedString {
-        let ago = Int(rates.window.now.timeIntervalSince(peakAt))
-        let live = rates.window.hasRecentLogs
-        let num = live ? padNum(fmt(rates.five.fresh / 300), 6) + " tok/s" : "     —"
-        return attrRow([
-            styledRun("  " + padLabel("5m avg", 10), .secondaryLabelColor),
-            styledRun(num, live ? .labelColor : .secondaryLabelColor, semibold: live),
-            styledRun("  ·  ", .secondaryLabelColor),
-            styledRun("peak " + fmt(peak), .labelColor, semibold: true),
-            styledRun(ago < 60 ? " (just now)" : " (\(ago / 60)m ago)", .secondaryLabelColor),
-        ])
-    }
-
-    /// Compact top-clients row: ≤3 sources by burn in the live window. The Platforms
-    /// table with the full breakdown lives in Details; per-source totals are empty
-    /// exactly when the live window has no recent logs, so one check covers both.
-    private func clientsRow(_ rates: LiveRates) -> NSAttributedString {
-        let rows = rates.totals.groups.sorted { $0.value.fresh > $1.value.fresh }.prefix(3)
-        guard !rows.isEmpty else { return styledRun("  waiting for recent logs", .secondaryLabelColor) }
-        let parts = rows.map { name, g -> String in
-            let label = displayWidth(name) > 14 ? String(name.prefix(13)) + "…" : name
-            return label + " " + fmt(g.fresh / rates.window.span)
-        }
-        return attrRow([
-            styledRun("  clients: ", .labelColor, semibold: true),
-            styledRun(parts.joined(separator: " · "), .secondaryLabelColor),
-        ])
-    }
-
-    /// Details-only extras: swap in use and free space on the home volume. One sysctl
-    /// plus one volume stat, both best-effort; the row vanishes when neither is
-    /// readable rather than showing a misleading placeholder.
-    private func swapDiskRow() -> String? {
-        var swapGB: Double?
-        var size = 0
-        if sysctlbyname("vm.swapusage", nil, &size, nil, 0) == 0, size > 0 {
-            var buf = [CChar](repeating: 0, count: size)
-            if sysctlbyname("vm.swapusage", &buf, &size, nil, 0) == 0,
-               let s = String(validatingCString: buf),
-               let r = s.range(of: "used = ") {
-                let fields = String(s[r.upperBound...]).split(separator: " ")
-                if fields.count >= 2, let v = Double(fields[0]) {
-                    let mult: Double
-                    switch fields[1].first {
-                    case "K": mult = 1_024
-                    case "M": mult = 1_048_576
-                    case "G": mult = 1_073_741_824
-                    case "T": mult = 1_099_511_627_776
-                    default: mult = 0
-                    }
-                    swapGB = v * mult / 1_073_741_824.0
-                }
-            }
-        }
-        var freeGB: Double?
-        if let vals = try? URL(fileURLWithPath: NSHomeDirectory())
-            .resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]),
-           let free = vals.volumeAvailableCapacityForImportantUsage {
-            freeGB = Double(free) / 1_073_741_824.0
-        }
-        var parts: [String] = []
-        if let s = swapGB { parts.append("Swap \(String(format: "%.1f", s)) GB used") }
-        if let f = freeGB { parts.append("Disk \(String(format: "%.1f", f)) GB free") }
-        return parts.isEmpty ? nil : "  " + parts.joined(separator: " · ")
-    }
-
-    /// Single wording for the no-billing case so the top History row and any future
-    /// callers can never drift apart (QA pins this exact string).
+    /// Single wording for the no-billing case (QA pins this exact string). The menu
+    /// render sites (History headline row, Cost row) were removed with the summary
+    /// rework; the wording and the proxyBillsNothing invariant are retained rather than
+    /// deleted (the CLI/--once path prints raw dollar amounts, not this text).
     private func histSpendLabel(_ spend: Double) -> String {
         proxyBillsNothing ? "self-hosted (no spend reported)" : money(spend)
-    }
-
-    private func groupLabel(_ name: String, width: Int) -> String {
-        let label = displayWidth(name) > width ? String(name.prefix(width - 1)) + "…" : name
-        return "  " + padLabel(label, width)
-    }
-
-    private func platformRow(_ name: String, _ g: Totals, window: RateWindow, nameW: Int) -> String {
-        let values = [g.fresh, g.completion, g.tokens].map {
-            padNum(window.hasRecentLogs ? fmt($0 / window.span) : "—", 7)
-        }
-        return groupLabel(name, width: nameW) + values.joined(separator: " ")
-    }
-
-    private func modelRow(_ name: String, _ g: Totals, window: RateWindow, nameW: Int) -> String {
-        let cost = window.hasRecentLogs ? money(g.spend / window.span * 3600) + "/hr" : "—"
-        let requests = window.hasRecentLogs ? fmt(g.requests) : "—"
-        return groupLabel(name, width: nameW) + padNum(cost, modelMoneyWidth) + " " + padNum(requests, 4)
-    }
-
-    private func rateRow(_ name: String, _ rate: Double, _ note: String, _ window: RateWindow,
-                         valueColor: NSColor = .labelColor) -> NSAttributedString {
-        let label = styledRun("  " + padLabel(name, 10), .secondaryLabelColor)
-        guard window.hasRecentLogs else {
-            return attrRow([label, styledRun("     —", .secondaryLabelColor)])
-        }
-        return attrRow([
-            label,
-            styledRun(padNum(fmt(rate), 6) + " tok/s", valueColor, semibold: true),
-            styledRun("  " + note, .secondaryLabelColor),
-        ])
-    }
-
-    private func costRow(_ rates: LiveRates, todaySpend: Double) -> NSAttributedString {
-        let label = styledRun("  " + padLabel("Cost", 10), .secondaryLabelColor)
-        if proxyBillsNothing {
-            return attrRow([label, styledRun("self-hosted (no spend reported)", .secondaryLabelColor)])
-        }
-        // "$2.40 today": amount in ink, the trailing word muted — same split the mock shows.
-        let todayRuns = attrRow([
-            styledRun(money(todaySpend), .labelColor, semibold: true),
-            styledRun(" today", .secondaryLabelColor),
-        ])
-        guard rates.window.hasRecentLogs else {
-            return attrRow([label, styledRun("—", .secondaryLabelColor),
-                            styledRun(" · ", .labelColor, semibold: true), todayRuns])
-        }
-        return attrRow([
-            label,
-            styledRun(padNum(money(rates.totals.all.spend / rates.window.span * 3600) + "/hr", 10), .labelColor, semibold: true),
-            styledRun(" 5-min " + money(rates.five.spend / 300 * 3600) + "/hr", .secondaryLabelColor),
-            styledRun(" · ", .labelColor, semibold: true),
-            todayRuns,
-        ])
-    }
-
-    private func stallNote(_ rates: LiveRates) -> String? {
-        let fiveBurn = rates.five.fresh / 300
-        guard fiveBurn > 0.5, rates.totals.all.fresh / rates.window.span < fiveBurn * 0.4 else { return nil }
-        return "  ~\(fmt(fiveBurn)) tok/s recent avg · a request may still be running (not yet logged)"
     }
 
     /// Status row as a single secondary-colored run — the shared attributed builder for
@@ -2800,50 +2675,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return out
     }
 
-    /// Single-run form of line() for tags whose text is one color (the updater's plain
-    /// rows and swap/disk notes) — matches the attributes line(_:bold:) builds.
+    /// Single-run form for static informational rows (the conditional warnings) —
+    /// matches the attributes line(_:bold:) used to build.
     private func plainRow(_ text: String, bold: Bool = false) -> NSAttributedString {
         NSAttributedString(string: text, attributes: [.font: bold ? Self.headFont : Self.rowFont,
                                                       .foregroundColor: NSColor.labelColor])
     }
 
-    func line(_ text: String, bold: Bool = false, toolTip: String? = nil, live: String? = nil,
-              liveWidth: Int = 0, into target: NSMenu? = nil) {
-        line(plainRow(text, bold: bold), toolTip: toolTip, live: live, liveWidth: liveWidth, into: target)
-    }
-
-    /// Attributed rows arrive pre-styled from the shared helpers (rateRow, fivePeakRow,
-    /// costRow, systemRow, clientsRow, statusRow) — the exact NSAttributedString the 1s
-    /// updater regenerates, so rebuild and live updates render identically. The plain
-    /// title stays as the accessibility/fallback view of the same text.
-    func line(_ attr: NSAttributedString, toolTip: String? = nil, live: String? = nil,
-              liveWidth: Int = 0, into target: NSMenu? = nil) {
+    /// Attributed rows arrive pre-styled from the shared helpers (statusRow,
+    /// summaryAttributed) — the exact NSAttributedString the 1s updater regenerates, so
+    /// rebuild and live updates render identically. The plain title stays as the
+    /// accessibility/fallback view of the same text.
+    func line(_ attr: NSAttributedString, toolTip: String? = nil, live: String? = nil) {
         let i = NSMenuItem(title: attr.string, action: nil, keyEquivalent: "")
         i.attributedTitle = attr
         if let toolTip { i.toolTip = toolTip }
         if let live { i.representedObject = live }
-        if liveWidth != 0 { i.tag = liveWidth }
-        (target ?? menu).addItem(i)
-    }
-
-    /// History sparkline with the peak cell tinted systemOrange, gap cells dimmed.
-    /// line() is already attributed, so a plain string cell can't carry a per-cell tint —
-    /// this emits the bars with attributed runs: the peak cell in orange, zero/gap cells
-    /// in secondaryLabelColor, everything else labelColor. Mixed-run attributed lines
-    /// render fine in NSMenu; the plain title is kept as fallback (screenshots/AX).
-    /// `live:` tags the item for in-place updates (updateLiveMenuItems); the updater
-    /// regenerates the tint via attributedBars instead of flattening it to one color.
-    func chartBars(_ chart: HistoryStore.Chart, live: String? = nil, into target: NSMenu? = nil) {
-        let i = NSMenuItem(title: chart.bars, action: nil, keyEquivalent: "")
-        if !chart.bars.isEmpty { i.attributedTitle = attributedBars(chart.bars, peakIdx: chart.peakIdx, prefix: "  ") }
-        if let live { i.representedObject = live }
-        // Bars glyphs mean nothing to VoiceOver; give the sparkline a spoken label.
-        i.setAccessibilityLabel("History sparkline")
-        (target ?? menu).addItem(i)
+        menu.addItem(i)
     }
 
     /// Attributed runs for the sparkline: peak cell orange, gap cells dimmed, an optional
-    /// plain prefix (the menu's two-space indent) kept in labelColor.
+    /// plain prefix (the menu's two-space indent) kept in labelColor. Consumed by the
+    /// summary block view (rebuild/feedSummaryView) — the only sparkline surface left.
     private func attributedBars(_ bars: String, peakIdx: Int, prefix: String = "") -> NSAttributedString {
         let a = NSMutableAttributedString()
         if !prefix.isEmpty {
@@ -2873,38 +2726,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private static let statusFont = NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .medium)
     private static let statusFontSemibold = NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .semibold)
 
-    /// Display-cell width: emoji-presentation and East Asian Wide/Fullwidth scalars count 2;
-    /// combining marks and variation selectors count 0.
-    func displayWidth(_ s: String) -> Int {
-        var w = 0
-        for u in s.unicodeScalars {
-            switch u.value {
-            case 0x0300...0x036F, 0x1AB0...0x1AFF, 0x1DC0...0x1DFF, 0x20D0...0x20FF,
-                 0xFE00...0xFE0F, 0xFE20...0xFE2F, 0xE0100...0xE01EF:
-                continue
-            case 0x1100...0x115F, 0x2E80...0x33FF, 0x3400...0x4DBF, 0x4E00...0x9FFF,
-                 0xA000...0xA4CF, 0xAC00...0xD7A3, 0xF900...0xFAFF, 0xFE30...0xFE4F,
-                 0xFF00...0xFF60, 0xFFE0...0xFFE6, 0x1F300...0x1FAFF, 0x20000...0x3FFFD:
-                w += 2
-            default:
-                w += 1
-            }
-        }
-        return w
-    }
-
-    /// Right-align `s` into a `width`-char column (digits are tabular in monospacedDigit).
-    func padNum(_ s: String, _ width: Int) -> String {
-        let w = displayWidth(s)
-        return w >= width ? s : String(repeating: " ", count: width - w) + s
-    }
-
-    /// Left-align `s` into a `width`-char column.
-    func padLabel(_ s: String, _ width: Int) -> String {
-        let w = displayWidth(s)
-        return w >= width ? s : s + String(repeating: " ", count: width - w)
-    }
-
     func rebuild(rates: LiveRates? = nil) {
         menu.removeAllItems()
         if !menuBuiltOnce {
@@ -2913,152 +2734,65 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         let rates = rates ?? liveRates(window: windowSpan(), includeToday: true)
         let window = rates.window
-        let wSpan = window.span
-        let (t, perSource, perModel) = rates.totals
-        // Live rates: one aligned label column; every rate ends in "tok/s". When logs lag,
-        // the window stretches so every rate is tokens ÷ real span — say so in the header.
-        // Output first (matches the bar), Burn second (the money row).
-        line(window.header, bold: true,
-             toolTip: "Rates use completed LiteLLM logs. When new logs arrive late, the window stretches up to five minutes. Unlogged output is not counted.",
-             live: MenuLive.header)
-        line(rateRow("Output", rates.output, "generated", window), live: MenuLive.output)
-        line(rateRow("Burn", t.fresh / wSpan, "uncached in + out", window, valueColor: .systemOrange),
-             toolTip: "Uncached input plus output tokens per second. Cached input re-reads only show under All; spend comes from LiteLLM.",
-             live: MenuLive.burn)
-        line(fivePeakRow(rates),
-             toolTip: "Five-minute burn average and the session peak of Output, plus how long ago the peak was hit.",
-             live: MenuLive.five)
-        let todaySpend = (history.days[HistoryStore.dayKey.string(from: window.now)]?.spend ?? 0) + (rates.todayExtra?.spend ?? 0)
-        line(costRow(rates, todaySpend: todaySpend), live: MenuLive.cost)
-        line(systemRow(),
-             toolTip: "RAM is total minus free/inactive/purgeable pages (wired + compressed + active), matching Activity Monitor's Memory Used. CPU is the instantaneous 1-second delta across all cores; — until the second sample.",
-             live: MenuLive.system)
-        menu.addItem(.separator())
-        line(clientsRow(rates),
-             toolTip: "Top clients in the live window. Full breakdown in Details.",
-             live: MenuLive.clients)
-        // History: headline row + sparkline only; caption, range summary, peak, the
-        // by-source list and the range picker live in Details. The section is only
-        // built on menu open (menuWillOpen -> rebuild()), so sparkline/by-source
-        // computation is already off the launch path; while the background decode is
-        // still merging, show "loading…" — an empty days dict here would read as "no
-        // data yet", which is untrue whenever history.json exists.
-        let histPending = history.loadPending
-        let chart = histPending ? HistoryStore.Chart() : history.chart(currentRange)
-        let histTok = histPending ? "…" : bigFmt(chart.rangeTok) + " tok"
-        let histSpend = histPending ? "…" : histSpendLabel(chart.rangeSpend)
-        line("History (\(currentRange.rawValue)): \(histTok) · \(histSpend)", bold: true, live: MenuLive.histHeader)
-        if !chart.bars.isEmpty { chartBars(chart, live: MenuLive.histChart) }
-        menu.addItem(.separator())
+
+        // Summary block: ONE view item carrying the tokens-burned line and the period
+        // sparkline. Set as item.view, its mouseDown cycles the period without the
+        // menu's auto-dismiss (the keep-open pattern). Built only on menu open
+        // (menuWillOpen -> rebuild()), so chart computation stays off the launch path;
+        // while the background history decode is still merging, the value shows "…".
+        let block = SummaryBlockView()
+        block.onCycle = { [weak self] in self?.cycleSummarySpan() }
+        block.toolTip = "Tokens burned for the selected range. Click to cycle day/week/month/year."
+        let blockItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+        blockItem.view = block
+        menu.addItem(blockItem)
+        summaryViewRef = block
+        feedSummaryView()
+
+        // Static hint under the block. Disabled so a stray click neither cycles nor
+        // dismisses the menu. Title matches the attributed string (AppKit syncs it).
+        let hint = NSMenuItem(title: "  click to cycle · day/week/month/year", action: nil, keyEquivalent: "")
+        hint.attributedTitle = styledRun("  click to cycle · day/week/month/year", .secondaryLabelColor)
+        hint.isEnabled = false
+        menu.addItem(hint)
+
         line(statusRow(window), live: MenuLive.status)
-
-        // Details submenu: every informational row the top-level menu used to carry.
-        // Structures are frozen on tick like the top level (updateLiveMenuItems walks
-        // submenus), and autoenablesItems must be off here too or AppKit dims the
-        // information-only rows it deems "disabled".
-        let details = NSMenu()
-        details.autoenablesItems = false
-        line(rateRow("All", t.tokens / wSpan, "incl. cache re-reads", window),
-             toolTip: "Total token throughput per second, including cached input.",
-             live: MenuLive.all, into: details)
-        if let note = stallNote(rates) { line(note, live: MenuLive.stall, into: details) }
-        if let sd = swapDiskRow() {
-            line(sd, toolTip: "Swap in use from vm.swapusage; free space on the home volume.",
-                 into: details)
-        }
-
-        // Platforms: header carries the column semantics once, so rows stay ≤ ~51 chars
-        // even with long alias names (NSMenu widens to the longest item).
-        line("Platforms · tok/s: burn / out / all", bold: true, into: details)
-        if perSource.isEmpty {
-            line("  waiting for recent logs", live: MenuLive.platEmpty, into: details)
-        } else {
-            let nameW = min(20, max(16, perSource.map { displayWidth($0.key) }.max() ?? 0))
-            for (name, g) in perSource.sorted(by: { $0.value.fresh > $1.value.fresh }).prefix(5) {
-                line(platformRow(name, g, window: window, nameW: nameW), live: MenuLive.platRow + name, liveWidth: nameW, into: details)
-            }
-        }
-        // Models use the same window and keep their identities while the menu is open.
-        if !proxyBillsNothing, !perModel.isEmpty {
-            line("Models · live: $/hr / reqs", bold: true,
-                 toolTip: "Spend per hour by model and logged requests in the live window shown above. Counts can be fractional at the window edges.",
-                 into: details)
-            let top = perModel.sorted { $0.value.spend > $1.value.spend }.prefix(5)
-            let nameW = min(20, max(16, top.map { displayWidth($0.key) }.max() ?? 0))
-            modelMoneyWidth = max(8, ([t] + top.map(\.value)).map {
-                displayWidth(money($0.spend / wSpan * 3600) + "/hr")
-            }.max() ?? 0)
-            for (name, g) in top {
-                line(modelRow(name, g, window: window, nameW: nameW), live: MenuLive.modelRow + name, liveWidth: nameW, into: details)
-            }
-            line(modelRow("all models", t, window: window, nameW: nameW), live: MenuLive.modelAll, liveWidth: nameW, into: details)
-        }
-        details.addItem(.separator())
-        if !chart.caption.isEmpty { line("  " + chart.caption, live: MenuLive.histCaption, into: details) }
-        if !chart.summary.isEmpty { line("  " + chart.summary, live: MenuLive.histSummary, into: details) }
-        if !chart.peak.isEmpty { line("  " + chart.peak, live: MenuLive.histPeak, into: details) }
-        let srcLines = histPending ? [HistoryStore.SourceLine]() : history.sourceLines(currentRange)
-        if !srcLines.isEmpty {
-            line("  by source (\(currentRange.rawValue)):", bold: true, into: details)
-            let nameW = min(20, max(12, srcLines.map { displayWidth($0.name) }.max() ?? 0))
-            for s in srcLines {
-                var row = "    " + padLabel(s.name, nameW) + padNum(fmt(s.tokens), 9) + " tok"
-                if s.spend > 0 { row += " · " + money(s.spend) }
-                line(row, into: details)
-            }
-        }
-        if let e = history.lastError {
-            line("  ⚠︎ history: \(e)", into: details)
-        } else if let f = history.lastFetched, Date().timeIntervalSince(f) > 3600 {
-            line("  (history data \(Int(Date().timeIntervalSince(f) / 60)) min old)", live: MenuLive.histAge, into: details)
-        }
-        if let e = litellm.deepIssue { line("⚠︎ \(e)", into: details) }
-        if let w = Config.baseURLWarning { line("⚠︎ \(w)", into: details) }
-        details.addItem(.separator())
-        line("chart range:", into: details)
-        for span in HistoryStore.Span.allCases {
-            let mi = NSMenuItem(title: span.rawValue, action: #selector(selectRange(_:)), keyEquivalent: "")
-            mi.target = self
-            mi.representedObject = span.rawValue
-            mi.state = (currentRange == span) ? NSControl.StateValue.on : .off
-            details.addItem(mi)
-        }
-        details.addItem(.separator())
-        let openHist = NSMenuItem(title: "Open History File", action: #selector(revealHistory), keyEquivalent: "")
-        openHist.target = self
-        details.addItem(openHist)
-        if notifications.denied {
-            // requestAuthorization never re-prompts; deep-link System Settings instead.
-            let notifItem = NSMenuItem(title: "Enable Notifications…", action: #selector(openNotificationSettingsPane), keyEquivalent: "")
-            notifItem.target = self
-            details.addItem(notifItem)
-        }
-        let detailsItem = NSMenuItem(title: "Details", action: nil, keyEquivalent: "")
-        detailsItem.attributedTitle = styledRun("Details", .labelColor, semibold: true)
-        detailsItem.submenu = details
-        menu.addItem(detailsItem)
+        if let e = litellm.deepIssue { line(plainRow("⚠︎ \(e)")) }
+        if let w = Config.baseURLWarning { line(plainRow("⚠︎ \(w)")) }
         menu.addItem(.separator())
 
-        // Controls.
+        // Refresh Now: custom view row — clicks run the refresh path without dismissing
+        // the menu (and flash a "refreshing…" state); the item keeps ⌘R for the keyboard.
+        let row = RefreshRowView()
+        row.onRefresh = { [weak self] in self?.refreshNow() }
+        row.configure(normal: attrRow([
+                          styledRun("  Refresh Now", .labelColor),
+                          styledRun("      ⌘R", .secondaryLabelColor),
+                      ]),
+                      refreshing: styledRun("  refreshing…", .secondaryLabelColor))
         let refreshItem = NSMenuItem(title: "Refresh Now", action: #selector(refreshNow), keyEquivalent: "r")
         refreshItem.target = self
+        refreshItem.view = row
         menu.addItem(refreshItem)
+        refreshRowRef = row
+
+        // Controls.
         let copyItem = NSMenuItem(title: "Copy Summary", action: #selector(copySummary), keyEquivalent: "c")
         copyItem.target = self
         copyItem.toolTip = "Copy the one-line snapshot: output tok/s · burn tok/s · $/hr."
         menu.addItem(copyItem)
-        let spikeAlertsOn = UserDefaults.standard.object(forKey: "spikeAlerts") == nil
-            || UserDefaults.standard.bool(forKey: "spikeAlerts")
-        let spikeItem = NSMenuItem(title: "Burn-spike alerts", action: #selector(toggleSpikeAlerts), keyEquivalent: "")
-        spikeItem.target = self
-        spikeItem.state = spikeAlertsOn ? NSControl.StateValue.on : .off
-        menu.addItem(spikeItem)
         let exportItem = NSMenuItem(title: "Export CSV…", action: #selector(exportCSV), keyEquivalent: "")
         exportItem.target = self
         menu.addItem(exportItem)
         let prefs = NSMenuItem(title: "Preferences…", action: #selector(editConfig), keyEquivalent: ",")
         prefs.target = self
         menu.addItem(prefs)
+        let spikeAlertsOn = UserDefaults.standard.object(forKey: "spikeAlerts") == nil
+            || UserDefaults.standard.bool(forKey: "spikeAlerts")
+        let spikeItem = NSMenuItem(title: "Burn-spike alerts", action: #selector(toggleSpikeAlerts), keyEquivalent: "")
+        spikeItem.target = self
+        spikeItem.state = spikeAlertsOn ? NSControl.StateValue.on : .off
+        menu.addItem(spikeItem)
         let login = NSMenuItem(title: "Launch at Login", action: #selector(toggleLogin), keyEquivalent: "")
         login.target = self
         login.state = SMAppService.mainApp.status == .enabled ? .on : .off
@@ -3068,6 +2802,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc func refreshNow() {
+        refreshRowRef?.flashRefreshing()
         litellm.forcePoll()
         history.fetch()
         refresh()
@@ -3107,18 +2842,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         editor.run()
     }
 
-    @objc func revealHistory() {
-        // Reveal in Finder (activateFileViewer is unavailable in current SDKs; opening the
-        // containing folder is equivalent in practice).
-        let dir = URL(fileURLWithPath: history.historyFileURL).deletingLastPathComponent()
-        NSWorkspace.shared.open(dir)
-    }
-
     /// "Export CSV…" — NSSavePanel-driven export of the all-time daily history in the
     /// same format as --export-csv (BOM, UTF-8, RFC-4180, dynamic per-model columns).
     /// The save panel is modal (like Preferences); the write itself is instant (a small
-    /// file), and on success the containing folder is revealed, matching "Open History
-    /// File". Nothing is written until the user confirms a destination.
+    /// file), and on success the containing folder is revealed. Nothing is written
+    /// until the user confirms a destination.
     @objc func exportCSV() {
         let panel = NSSavePanel()
         panel.title = "Export TokenBurn History CSV"
@@ -3158,12 +2886,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             ? true : UserDefaults.standard.bool(forKey: "spikeAlerts")
         UserDefaults.standard.set(!on, forKey: "spikeAlerts")
         rebuild()
-    }
-
-    /// Recovery path for a missed/declined authorization prompt (requestAuthorization
-    /// never re-prompts once answered): System Settings > Notifications.
-    @objc func openNotificationSettingsPane() {
-        notifications.openSettings()
     }
 
     /// Notification click (default action): activate the app, then open the TokenBurn

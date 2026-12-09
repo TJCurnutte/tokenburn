@@ -54,24 +54,37 @@ func tick(_ app: AppDelegate, at now: Date = clock, uptime: Double = 10) -> AppD
 }
 
 func menuRow(_ app: AppDelegate, _ tag: String) -> NSMenuItem {
-    // Live rows may live in a submenu (Details) since the menu condensing; search
-    // depth-first instead of pinning tests to item positions.
-    func find(_ items: [NSMenuItem]) -> NSMenuItem? {
-        for i in items {
-            if i.representedObject as? String == tag { return i }
-            if let sub = i.submenu, let hit = find(sub.items) { return hit }
-        }
-        return nil
-    }
-    guard let item = find(app.menu.items) else {
+    // Live rows are matched by their MenuLive tag, never by position.
+    guard let item = app.menu.items.first(where: { $0.representedObject as? String == tag }) else {
         fputs("FAIL: missing menu row \(tag)\n", stderr)
         exit(1)
     }
     return item
 }
 
-/// Top-level items plus every submenu item, depth-first (menu structure guard + the
-/// network-symbol sweep must see inside Details).
+/// The summary block's custom view — the one menu item whose view draws the
+/// tokens-burned summary line and the period sparkline (clicks never dismiss the menu).
+func summaryView(_ app: AppDelegate) -> SummaryBlockView {
+    guard let item = app.menu.items.first(where: { $0.view is SummaryBlockView }),
+          let view = item.view as? SummaryBlockView else {
+        fputs("FAIL: summary block view missing\n", stderr)
+        exit(1)
+    }
+    return view
+}
+
+/// The Refresh Now row's custom view (clicks never dismiss the menu; ⌘R stays live).
+func refreshRow(_ app: AppDelegate) -> RefreshRowView {
+    guard let item = app.menu.items.first(where: { $0.view is RefreshRowView }),
+          let view = item.view as? RefreshRowView else {
+        fputs("FAIL: refresh row view missing\n", stderr)
+        exit(1)
+    }
+    return view
+}
+
+/// Top-level items plus every submenu item, depth-first (the network-symbol sweep must
+/// see inside any future submenu).
 func allMenuItems(_ items: [NSMenuItem]) -> [NSMenuItem] {
     items.flatMap { [$0] + ($0.submenu.map { allMenuItems($0.items) } ?? []) }
 }
@@ -95,6 +108,7 @@ func fgRuns(_ s: NSAttributedString?) -> [(String, NSColor)] {
 NSApplication.shared.setActivationPolicy(.accessory)
 
 // High cache traffic can legitimately hit 33k under All, but only 217 is output.
+UserDefaults.standard.removeObject(forKey: "historyRange")
 withApp { app in
     app.litellm.replay([row("cache", output: 13_020, prompt: 1_966_980, cached: 1_966_980)], at: clock)
     let rates = tick(app)
@@ -102,29 +116,17 @@ withApp { app in
     near(app.peak, 217, "output-only peak")
     check(app.item.button?.title.hasSuffix("217 tok/s") == true, "headline must show 217")
     app.rebuild(rates: rates)
-    // Styling contract (docs/hero.svg): muted labels, orange burn value, green system
-    // values, amber bolt on the status item. Text content is pinned by the checks
-    // above; only colors/weights may vary with styling.
-    let burnRuns = fgRuns(menuRow(app, "live.burn").attributedTitle)
-    check(burnRuns.contains { (text, color) in color == NSColor.systemOrange && text.contains("217 tok/s") },
-          "burn value run is systemOrange")
-    check(burnRuns.contains { (text, color) in color == NSColor.secondaryLabelColor && text.contains("uncached") },
-          "burn note run is muted")
-    check(menuRow(app, "live.burn").attributedTitle?.string == menuRow(app, "live.burn").title,
-          "burn title and attributed title agree")
-    check(fgRuns(menuRow(app, "live.system").attributedTitle)
-        .contains { (text, color) in color == NSColor.systemGreen && text.contains("CPU") },
-          "system value run is systemGreen")
-    check((menuRow(app, "live.output").attributedTitle?.attribute(.foregroundColor, at: 0, effectiveRange: nil)
-        as? NSColor) == NSColor.secondaryLabelColor, "row labels are secondaryLabelColor")
-    check(fgRuns(menuRow(app, "live.five").attributedTitle)
-        .contains { (text, color) in color == NSColor.labelColor && text.contains("peak 217") },
-          "5m peak value stays ink")
-    check(fgRuns(menuRow(app, "live.five").attributedTitle)
-        .contains { (text, color) in color == NSColor.secondaryLabelColor && text.contains("(just now)") },
-          "5m ago note is muted")
-    check((menuRow(app, "live.five").attributedTitle?.attribute(.foregroundColor, at: 0, effectiveRange: nil)
-        as? NSColor) == NSColor.secondaryLabelColor, "5m label is muted")
+    // Summary block: ONE view item (summary line + sparkline); the rest is the compact
+    // status/controls menu. Styling contract (docs/hero.svg): muted label run,
+    // systemOrange value run, muted status row, amber bolt on the status item.
+    let summary = summaryView(app)
+    let runs = fgRuns(summary.summaryAttr)
+    check(runs.contains { (text, color) in color == NSColor.secondaryLabelColor && text.hasPrefix("Tokens burned · 1 Week: ") },
+          "summary label run is muted with the period")
+    check(runs.contains { (text, color) in color == NSColor.systemOrange && text.hasSuffix(" tok") },
+          "summary value run is systemOrange")
+    check(summary.summaryAttr.string.hasSuffix(": 0 tok"), "empty history reads 0 tok")
+    check(summary.barsAttr.string == "  ", "empty history renders no bars, only the indent")
     check((menuRow(app, "status.proxy").attributedTitle?.attribute(.foregroundColor, at: 0, effectiveRange: nil)
         as? NSColor) == NSColor.secondaryLabelColor, "status row is muted")
     check(fgRuns(app.item.button?.attributedTitle)
@@ -133,19 +135,26 @@ withApp { app in
     check(app.item.button?.attributedTitle.string == app.item.button?.title,
           "status title and attributed title agree")
     check(app.item.button?.layer != nil, "status pill layer exists")
-    check(menuRow(app, "live.output").title.contains("217 tok/s  generated"), "menu output")
-    check(menuRow(app, "live.burn").title.contains("217 tok/s  uncached"), "cache must not inflate burn")
-    check(menuRow(app, "live.all").title.contains("33k tok/s"), "cache stays in All")
-    check(menuRow(app, "live.five").title.contains("43 tok/s  ·  peak 217 (just now)"), "merged 5m/peak row")
-    check(menuRow(app, "live.system").title.hasPrefix("  System    RAM "), "system row prefix")
-    check(menuRow(app, "live.system").title.contains(" GB · CPU "), "system row shape")
-    check(menuRow(app, "live.clients").title.contains("clients: fixture 217"), "top-clients row")
-    check(app.menu.items.first { $0.title == "Details" } != nil, "Details submenu present")
-    check(app.menu.items.count == 20, "condensed top-level menu (17 items + 3 separators, no history data)")
-    let details = app.menu.items.first { $0.title == "Details" }?.submenu
-    check(details?.items.contains { $0.title.hasPrefix("Platforms ·") } == true, "Details carries platforms")
-    check(details?.items.contains { $0.title == "chart range:" } == true, "Details carries range picker")
-    check(details?.items.contains { $0.representedObject as? String == "live.all" } == true, "Details carries All row")
+    // Cache accounting invariants, now pinned at the data surface (the All rate row is gone).
+    near(rates.totals.all.tokens / rates.window.span, 33_000, "cache stays in All totals")
+    near(rates.totals.all.fresh / rates.window.span, 217, "cache must not inflate burn")
+    near(rates.five.completion / 300, 43.4, "five-minute average from the same anchor")
+    check(rates.totals.groups["fixture"] != nil, "per-source totals survive the condensing")
+    // One menu, no submenu: summary block + hint + status (+ warnings) + separator + 7 controls.
+    check(app.menu.items.allSatisfy { $0.submenu == nil }, "one menu, no submenu")
+    check(app.menu.items.count == 11, "one compact menu (summary block, hint, status, separator, 7 controls)")
+    check(app.menu.items.contains { $0.title.contains("click to cycle · day/week/month/year") }, "cycle hint row present")
+    for name in ["Refresh Now", "Copy Summary", "Export CSV…", "Preferences…", "Burn-spike alerts", "Launch at Login", "Quit TokenBurn"] {
+        check(app.menu.items.contains { $0.title == name }, "control \(name) present")
+    }
+    check(app.menu.items.last?.title == "Quit TokenBurn", "quit stays last")
+    check(app.menu.items.first { $0.title == "Refresh Now" }?.keyEquivalent == "r", "⌘R equivalent retained")
+    check(app.menu.items.first { $0.title == "Copy Summary" }?.keyEquivalent == "c", "⌘C equivalent retained")
+    check(app.menu.items.first { $0.title == "Preferences…" }?.keyEquivalent == ",", "⌘, equivalent retained")
+    check(refreshRow(app).onRefresh != nil, "refresh row wired to the refresh path")
+    refreshRow(app).flashRefreshing()
+    check(refreshRow(app).refreshing, "refresh row acknowledges with a refreshing state")
+    check(app.menu.items.filter { $0.title == "Details" }.isEmpty, "Details submenu removed")
     check(rates.summary.contains("217 tok/s out · 217 tok/s burn"), "copy uses the raw window")
     for item in allMenuItems(app.menu.items) {
         let title = item.title.lowercased()
@@ -180,7 +189,6 @@ withApp { app in
     check(app.item.button?.title.hasSuffix("~100 tok/s") == true, "delayed rate marker")
     check(app.item.button?.toolTip?.contains("120s window · newest log 75s ago") == true, "actual log age tooltip")
     app.rebuild(rates: rates)
-    check(menuRow(app, "live.header").title == "Live · last 120s · logs lagging 75s", "live heading age")
     check(menuRow(app, "status.proxy").title.hasSuffix("polled 0s ago"), "poll age is not log age")
     check(rates.summary.hasPrefix("TokenBurn: 100 tok/s out"), "copy shares stretched window")
     for (age, span) in [(0.0, 60.0), (15, 60), (15.5, 60.5), (254.5, 299.5), (255, 300), (599.5, 300)] {
@@ -192,11 +200,9 @@ withApp { app in
     app.litellm.replay([], at: stale)
     app.menuOpen = true
     let status = menuRow(app, "status.proxy")
-    let output = menuRow(app, "live.output")
     let waiting = tick(app, at: stale, uptime: 11)
     check(app.item.button?.title == "waiting" && app.headlineEMA == 0, "stale window clears headline")
     check(!waiting.window.hasRecentLogs && waiting.summary.contains("waiting"), "no stale summary rate")
-    check(output === menuRow(app, "live.output") && !output.title.contains("tok/s"), "stale output unavailable in open menu")
     check(status.title.hasSuffix("polled 0s ago"), "HTTP works with an expired log window")
 }
 print("PASS: equal first/end preserves 12k output; delayed window 120s/100 tok/s; stale waits")
@@ -312,31 +318,30 @@ print("PASS: wake, clock rollback, repeated refresh, and elapsed EMA")
 withApp { app in
     let a = "identical source prefix A", b = "identical source prefix B"
     app.litellm.replay([row("a", output: 600, spend: 0.1, source: a, model: "alpha"),
-                       row("b", output: 60, spend: 0.01, source: b, model: "beta")], at: clock)
+                        row("b", output: 60, spend: 0.01, source: b, model: "beta")], at: clock)
     app.rebuild(rates: tick(app))
     app.menuOpen = true
-    let aItem = menuRow(app, "plat.row." + a), bItem = menuRow(app, "plat.row." + b)
-    let model = menuRow(app, "model.row.beta")
+    let summary = summaryView(app)
+    let before = summary.summaryAttr.string
     let layout = itemIdentityPath(app.menu.items)
-    let titleAtOpen = aItem.title
     app.litellm.replay([row("b-more", output: 1_200, spend: 0.2, source: b, model: "beta")], at: clock)
-    tick(app, uptime: 11)
+    let rates = tick(app, uptime: 11)
     check(itemIdentityPath(app.menu.items) == layout, "open menu structure must not change on rank flip")
-    check(aItem.title == titleAtOpen, "the original A platform did not change")
-    check(bItem.title.split(separator: " ").suffix(3).allSatisfy { $0 == "21" }, "full B identity updated")
-    check(model.title.contains("$12.60/hr") && model.title.hasSuffix("2.0"), "model rate updates from same sample")
-    check(model.attributedTitle?.string == model.title, "AppKit visual and accessibility titles agree")
+    check(summary.summaryAttr.string == before, "live-window churn never rewrites the summary block")
+    check(rates.totals.groups[b]!.fresh > rates.totals.groups[a]!.fresh, "per-source totals flip with the new data")
     let later = clock.addingTimeInterval(90)
     app.litellm.replay([row("c", end: later, duration: 1, output: 60, source: "third")], at: later)
-    tick(app, at: later, uptime: 101)
-    check(aItem.title.split(separator: " ").suffix(3).allSatisfy { $0 == "0" }, "departed source clears in place")
-    check(model.title.contains("$0.00/hr"), "departed model clears in place")
+    let churned = tick(app, at: later, uptime: 101)
+    check(churned.totals.groups.keys.contains("third") && churned.totals.groups2.keys.contains("fixture"),
+          "new sources/models aggregate in place")
+    check(itemIdentityPath(app.menu.items) == layout, "open menu structure must not change on source churn")
     let stale = later.addingTimeInterval(600)
     app.litellm.replay([], at: stale)
-    tick(app, at: stale, uptime: 701)
-    check(!model.title.contains("/hr") && bItem.title.hasSuffix("—"), "no old model/source rates in expired window")
+    let expired = tick(app, at: stale, uptime: 701)
+    check(!expired.window.hasRecentLogs && expired.totals.all.fresh == 0, "expired window zeroes live totals")
+    check(itemIdentityPath(app.menu.items) == layout, "open menu structure must not change on expiry")
 }
-print("PASS: open menu keeps full source/model identities on reorder, disappearance and expiry")
+print("PASS: open menu structure stays frozen across reorder, churn and expiry")
 
 let day = HistoryStore.dayKey.string(from: Date())
 let legacyURL = testDir.appendingPathComponent("legacy.json")
@@ -349,18 +354,55 @@ withApp(history: "legacy.json") { app in
     near(app.history.totalTokens, 850, "history total excludes estimates")
     check(app.history.chart(.all).summary.contains("850 tok"), "chart excludes estimates")
     app.rebuild(rates: tick(app))
-    check(menuRow(app, "hist.header").title.contains("850 tok"), "menu history excludes estimates")
-    check(menuRow(app, "hist.header").title.hasPrefix("History ("), "condensed history headline")
-    check(app.menu.items.count == 21, "history adds the sparkline row to the condensed menu")
-    check(menuRow(app, "hist.chart").attributedTitle?.string.contains("█") == true
-            || menuRow(app, "hist.chart").title.contains("█"), "sparkline survives the condensing")
+    app.menuOpen = true
+    let summary = summaryView(app)
+    check(summary.onCycle != nil, "summary block wired to the cycle handler")
+    check(summary.summaryAttr.string.hasPrefix("Tokens burned · 1 Week: "), "summary shows the persisted period")
+    check(summary.summaryAttr.string.contains("850 tok"), "summary excludes estimates")
+    check(!summary.summaryAttr.string.contains("1.98B"), "grok estimate stays out of the summary")
+    check(fgRuns(summary.summaryAttr).contains { (text, color) in
+        color == NSColor.systemOrange && text.contains("850 tok")
+    }, "summary value run is systemOrange")
+    check(fgRuns(summary.barsAttr).contains { (text, color) in
+        color == NSColor.systemOrange && text == "█"
+    }, "sparkline keeps the amber peak")
+    check(app.menu.items.count == 11, "history data lives inside the summary view (menu stays compact)")
+    // In-place stability on an open menu: live per-source attribution (credit) never
+    // touches the day aggregate, so the summary must stay put; structure stays frozen.
+    // (The aggregate only moves via the server daily-refresh path; the in-place redraw
+    // of the view itself is pinned by the cycle block below.)
+    let before = summary.summaryAttr.string
+    let layout = itemIdentityPath(app.menu.items)
+    app.history.credit(Req(start: Date(), end: Date().addingTimeInterval(1), genStart: Date(),
+                           prompt: 0, completion: 4_150, cached: 0, spend: 0.1,
+                           source: "fixture", model: "m"), 4_150, 0.1)
+    tick(app, uptime: 11)
+    check(itemIdentityPath(app.menu.items) == layout, "open menu structure must not change on history credit")
+    check(summary.summaryAttr.string == before && summary.summaryAttr.string.contains("850 tok"),
+          "per-source credit never inflates the summary aggregate")
     let csv = app.history.csvDocument()
     check(csv.components(separatedBy: "\r\n").dropFirst(2).prefix(2) ==
             ["date,tokens,completion,spend,requests", "\(day),850.0,100.0,1.250000,2"], "CSV reports only measured usage")
     app.history.save()
     check((try? Data(contentsOf: legacyURL)) == legacy, "diagnostic must not rewrite valid history")
 }
-print("PASS: legacy estimates stay on disk but do not appear in history totals, chart or CSV")
+print("PASS: legacy estimates stay on disk but do not appear in history totals, summary or CSV")
+
+// Cycle contract: the summary block cycles 1 Day → 1 Week → 1 Month → 1 Year → back on
+// its click handler and persists each choice on the shared "historyRange" key.
+UserDefaults.standard.set("1 Day", forKey: "historyRange")
+withApp { app in
+    check(app.summarySpan == .day, "stored 1 Day seeds the summary period")
+    app.rebuild(rates: tick(app))
+    let summary = summaryView(app)
+    for raw in ["1 Week", "1 Month", "1 Year", "1 Day"] {
+        app.cycleSummarySpan()
+        check(UserDefaults.standard.string(forKey: "historyRange") == raw, "cycle persists \(raw)")
+        check(summary.summaryAttr.string.hasPrefix("Tokens burned · \(raw): "), "summary shows \(raw) after the cycle")
+    }
+    UserDefaults.standard.set("1 Week", forKey: "historyRange")
+}
+print("PASS: summary cycle contract — day → week → month → year → back, persisted on historyRange")
 '''
 
 
