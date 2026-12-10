@@ -5,6 +5,7 @@
 #   build.sh                build, back up old app, codesign, relaunch
 #   build.sh --no-launch    build and codesign only, do not relaunch
 #   build.sh --launch-only  relaunch the existing build without rebuilding
+#   build.sh --release      build (no launch) + zip + checksum + stamp site versions
 #   build.sh --status       show build/run state and exit
 set -eu
 cd "$(dirname "$0")"
@@ -14,6 +15,7 @@ APP="$HOME/Applications/TokenBurn.app"
 BAK="$APP.bak"
 BIN="$APP/Contents/MacOS/TokenBurn"
 TMPOUT="$APP/Contents/MacOS/.TokenBurn.tmp.$$"
+ZIP=site/downloads/TokenBurn.zip
 
 die() {
   echo "ERROR: $*" >&2
@@ -24,7 +26,9 @@ src_hash() {
   shasum -a 256 "$SRC" | awk '{print $1}'
 }
 
-# Stop any running instance and give it a moment to exit.
+# Stop any running instance and give it a moment to exit. If the graceful wait
+# expires (a wedged process that ignores SIGTERM), force-kill so `open` cannot
+# merely activate the stale instance and have wait_for_launch bless the old pid.
 stop_running() {
   pkill -x TokenBurn 2>/dev/null || true
   n=0
@@ -32,6 +36,14 @@ stop_running() {
     sleep 0.25
     n=$((n + 1))
   done
+  if pgrep -x TokenBurn >/dev/null 2>&1; then
+    pkill -9 -x TokenBurn 2>/dev/null || true
+    n=0
+    while pgrep -x TokenBurn >/dev/null 2>&1 && [ "$n" -lt 4 ]; do
+      sleep 0.25
+      n=$((n + 1))
+    done
+  fi
 }
 
 # Wait up to 5s for the process to appear, then confirm it stays alive.
@@ -71,8 +83,9 @@ do_build() {
   rm -f "$APP/Contents/MacOS/".TokenBurn.tmp.* 2>/dev/null || true
 
   # Compile to a temp file, then swap it in; a failed compile leaves the
-  # previous (possibly running) binary untouched.
-  if ! BUILD_OUT=$(swiftc -O -swift-version 5 -o "$TMPOUT" "$SRC" 2>&1); then
+  # previous (possibly running) binary untouched. Deployment target pinned to the
+  # plist's LSMinimumSystemVersion so system-API availability matches the bundle.
+  if ! BUILD_OUT=$(MACOSX_DEPLOYMENT_TARGET=13.0 swiftc -O -swift-version 5 -o "$TMPOUT" "$SRC" 2>&1); then
     echo "ERROR: swiftc failed. First error lines:" >&2
     printf '%s\n' "$BUILD_OUT" | head -n 5 >&2
     rm -f "$TMPOUT"
@@ -89,8 +102,8 @@ do_build() {
   <key>CFBundleIdentifier</key><string>local.tokenburn</string>
   <key>CFBundleExecutable</key><string>TokenBurn</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>1.4</string>
-  <key>CFBundleVersion</key><string>5</string>
+  <key>CFBundleShortVersionString</key><string>1.5</string>
+  <key>CFBundleVersion</key><string>6</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>LSUIElement</key><true/>
   <key>NSAppTransportSecurity</key>
@@ -102,6 +115,31 @@ EOF
   codesign --force --sign - "$APP"
   stop_running
   echo "Built $APP"
+}
+
+# Package a release: build (no launch), zip the app, write the checksum, and stamp
+# the release version across the site files. The Info.plist heredoc above is the
+# single source of truth — the version is read back from the built bundle so the
+# site stamps can never drift from the app.
+do_release() {
+  do_build
+  echo "Not launching (--release). Zipping and stamping..."
+  mkdir -p site/downloads
+  ditto -c -k --keepParent "$APP" "$ZIP"
+  HASH=$(shasum -a 256 "$ZIP" | awk '{print $1}')
+  printf '%s  %s\n' "$HASH" "$ZIP" > "$ZIP.sha256"
+  VERSION=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")
+  /usr/bin/sed -i '' \
+    -e "s/\"softwareVersion\":\"[0-9.]*\"/\"softwareVersion\":\"$VERSION\"/" \
+    -e "s/Version [0-9.]* is not notarized/Version $VERSION is not notarized/" \
+    -e "s/<span>v[0-9.]*<\/span>/<span>v$VERSION<\/span>/" \
+    -e "s|<code id=\"sha-line\">[0-9a-f]*</code>|<code id=\"sha-line\">$HASH</code>|" \
+    site/index.html
+  /usr/bin/sed -i '' -e "s/Current version: [0-9]*\.[0-9]*/Current version: $VERSION/" site/index.md
+  /usr/bin/sed -i '' -e "s/downloads\/TokenBurn\.zip): v[0-9]*\.[0-9]*,/downloads\/TokenBurn.zip): v$VERSION,/" site/llms.txt
+  echo "Release artifacts:"
+  echo "  $ZIP (+ .sha256)"
+  echo "  site/index.html, site/index.md, site/llms.txt stamped v$VERSION"
 }
 
 do_status() {
@@ -139,6 +177,9 @@ case "${1:-}" in
   --status)
     do_status
     ;;
+  --release)
+    do_release
+    ;;
   --launch-only)
     [ -f "$BIN" ] || die "$BIN not found; run ./build.sh first to build."
     echo "Relaunching without rebuild..."
@@ -156,6 +197,6 @@ case "${1:-}" in
     wait_for_launch
     ;;
   *)
-    die "unknown flag: $1 (usage: build.sh [--no-launch | --launch-only | --status])"
+    die "unknown flag: $1 (usage: build.sh [--no-launch | --launch-only | --release | --status])"
     ;;
 esac

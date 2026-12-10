@@ -140,12 +140,26 @@ withApp { app in
     near(rates.totals.all.fresh / rates.window.span, 217, "cache must not inflate burn")
     near(rates.five.completion / 300, 43.4, "five-minute average from the same anchor")
     check(rates.totals.groups["fixture"] != nil, "per-source totals survive the condensing")
-    // One menu, no submenu: summary block + hint + status (+ warnings) + separator + 7 controls.
+    // One menu, no submenu: summary block + hint + status (+ warnings) + separator + 9 controls.
     check(app.menu.items.allSatisfy { $0.submenu == nil }, "one menu, no submenu")
-    check(app.menu.items.count == 11, "one compact menu (summary block, hint, status, separator, 7 controls)")
+    check(app.menu.items.count == 13, "one compact menu (summary block, hint, status, separator, 9 controls)")
     check(app.menu.items.contains { $0.title.contains("click to cycle · day/week/month/year") }, "cycle hint row present")
-    for name in ["Refresh Now", "Copy Summary", "Export CSV…", "Preferences…", "Burn-spike alerts", "Launch at Login", "Quit TokenBurn"] {
+    for name in ["Refresh Now", "Copy Summary", "Export CSV…", "Open History File", "Preferences…",
+                 "Notification Settings…", "Burn-spike alerts", "Launch at Login", "Quit TokenBurn"] {
         check(app.menu.items.contains { $0.title == name }, "control \(name) present")
+    }
+    // Restored v1.4 rows keep their old neighbors, in order, as always-enabled actions.
+    let controlIdx = { (name: String) in app.menu.items.firstIndex { $0.title == name }! }
+    check(controlIdx("Export CSV…") < controlIdx("Open History File")
+            && controlIdx("Open History File") < controlIdx("Preferences…"),
+          "Open History File sits between Export CSV and Preferences")
+    check(controlIdx("Preferences…") < controlIdx("Notification Settings…")
+            && controlIdx("Notification Settings…") < controlIdx("Burn-spike alerts"),
+          "Notification Settings sits after Preferences")
+    for name in ["Open History File", "Notification Settings…"] {
+        let restored = app.menu.items.first { $0.title == name }!
+        check(restored.isEnabled && restored.action != nil && restored.target != nil,
+              "\(name) is an always-enabled action item")
     }
     check(app.menu.items.last?.title == "Quit TokenBurn", "quit stays last")
     check(app.menu.items.first { $0.title == "Refresh Now" }?.keyEquivalent == "r", "⌘R equivalent retained")
@@ -366,7 +380,7 @@ withApp(history: "legacy.json") { app in
     check(fgRuns(summary.barsAttr).contains { (text, color) in
         color == NSColor.systemOrange && text == "█"
     }, "sparkline keeps the amber peak")
-    check(app.menu.items.count == 11, "history data lives inside the summary view (menu stays compact)")
+    check(app.menu.items.count == 13, "history data lives inside the summary view (menu stays compact)")
     // In-place stability on an open menu: live per-source attribution (credit) never
     // touches the day aggregate, so the summary must stay put; structure stays frozen.
     // (The aggregate only moves via the server daily-refresh path; the in-place redraw
@@ -403,6 +417,91 @@ withApp { app in
     UserDefaults.standard.set("1 Week", forKey: "historyRange")
 }
 print("PASS: summary cycle contract — day → week → month → year → back, persisted on historyRange")
+
+// P0: relaunch re-credit — reqs is in-memory only, so a relaunch re-ingests the
+// deep-sweep window as first-seen. The per-day credit watermark must keep bySource
+// stable across the re-ingest while the day aggregates stay untouched.
+do {
+    let store = HistoryStore(fileURL: testDir.appendingPathComponent("empty.json"))
+    func wire(_ source: LiteLLMSource) {
+        source.onCredit = { req, tokens, spend, resnap in store.credit(req, tokens, spend, resnapshot: resnap) }
+    }
+    let launched = LiteLLMSource()
+    wire(launched)
+    let rows = [row("wm-a", output: 1_000, prompt: 0, spend: 0.1, source: "alpha"),
+                row("wm-b", end: clock.addingTimeInterval(-3), output: 2_000, prompt: 0, spend: 0.2, source: "beta")]
+    launched.replay(rows, at: clock)
+    let key = HistoryStore.dayKey.string(from: clock)
+    check(store.days[key]?.bySource?["alpha"]?.t == 1_000, "first-seen credit lands in bySource")
+    check(store.days[key]?.bySource?["beta"]?.t == 2_000, "first-seen credit lands in bySource")
+    check(store.days[key]?.tokens == 0, "credit never touches the day aggregate")
+    // Relaunch: a fresh source re-ingests the same rows as first-seen.
+    let relaunched = LiteLLMSource()
+    wire(relaunched)
+    relaunched.replay(rows, at: clock.addingTimeInterval(1))
+    check(store.days[key]?.bySource?["alpha"]?.t == 1_000, "re-ingested rows must not re-credit bySource")
+    check(store.days[key]?.bySource?["beta"]?.t == 2_000, "re-ingested rows must not re-credit bySource")
+    check(store.days[key]?.tokens == 0, "day aggregate stays equal across the re-ingest")
+    // New traffic past the watermark still credits.
+    relaunched.replay([row("wm-c", end: clock.addingTimeInterval(-2), output: 500, prompt: 0, spend: 0.05, source: "gamma")], at: clock.addingTimeInterval(2))
+    check(store.days[key]?.bySource?["gamma"]?.t == 500, "new traffic past the watermark still credits")
+    // Richer re-snapshot of an already-credited row: the growth passes the gate.
+    var richer = row("wm-a", output: 3_000, prompt: 0, spend: 0.3, source: "alpha")
+    richer["endTime"] = clock.addingTimeInterval(-4).timeIntervalSince1970
+    relaunched.replay([richer], at: clock.addingTimeInterval(3))
+    check(store.days[key]?.bySource?["alpha"]?.t == 3_000, "re-snapshot growth credits exactly the delta")
+    // And the watermark round-trips through the day record for the next launch.
+    check(store.days[key]?.creditedWatermark != nil, "credit watermark persists on the day record")
+}
+print("PASS: relaunch re-credit gated by the per-day watermark; deltas and new traffic still credit")
+
+// P0: one shared env-file parser — a file the Preferences validation accepts
+// (export prefix, quotes, comments) must yield the same key to the poller path.
+do {
+    let envURL = testDir.appendingPathComponent("fixture.env")
+    try! Data("export LITELLM_API_KEY=sk-test\n# comment line\n".utf8).write(to: envURL)
+    UserDefaults.standard.set(envURL.path, forKey: "envFile")
+    defer {
+        UserDefaults.standard.removeObject(forKey: "envFile")
+        Config.invalidateKeyCache()
+    }
+    Config.invalidateKeyCache()
+    check(Config.envFileHasAPIKey(envURL.path), "Preferences validation accepts an export-prefixed key")
+    check(Config.apiKey() == "sk-test", "the poller resolves the same key from the same file")
+    try! Data("LITELLM_API_KEY=\"sk-quoted\"\n".utf8).write(to: envURL)
+    Config.invalidateKeyCache()
+    check(Config.apiKey() == "sk-quoted", "quoted entries parse identically on both paths")
+}
+print("PASS: shared env-file parser — validation and the poller agree on export/quoted files")
+
+// P0: a present-but-undecodable history file is quarantined (copy), never overwritten,
+// and the store reports the failure — the same gate the --once/--export-csv CLI paths
+// check before proceeding.
+do {
+    let corruptURL = testDir.appendingPathComponent("corrupt.json")
+    let garbage = Data("this is not json at all \u{FFFD}\n".utf8)
+    try! garbage.write(to: corruptURL)
+    let store = HistoryStore(fileURL: corruptURL)
+    check(store.lastReadError != nil, "garbage history reports a read failure")
+    check(store.days.isEmpty, "garbage history loads empty")
+    check((try? Data(contentsOf: corruptURL)) == garbage, "the damaged file is left in place")
+    let quarantined = (try? FileManager.default.contentsOfDirectory(atPath: testDir.path))?
+        .filter { $0.hasPrefix("corrupt.corrupt-") && $0.hasSuffix(".json") } ?? []
+    check(quarantined.count == 1, "exactly one quarantine copy exists: \(quarantined)")
+    // A save attempt with the read failure set must not touch the damaged original.
+    store.save(synchronous: true)
+    check((try? Data(contentsOf: corruptURL)) == garbage, "save() skips over an unreadable file")
+    // And a partially salvageable file keeps its good days while still quarantining.
+    let partialURL = testDir.appendingPathComponent("partial.json")
+    try! Data("{\"\(HistoryStore.dayKey.string(from: clock))\":{\"tokens\":120,\"spend\":0.4},\"bad\":3}".utf8).write(to: partialURL)
+    let salvaged = HistoryStore(fileURL: partialURL)
+    check(salvaged.lastReadError != nil, "partial salvage still reports the failure")
+    check(salvaged.days[HistoryStore.dayKey.string(from: clock)]?.tokens == 120, "salvage keeps the parseable day")
+    let salvagedCopies = (try? FileManager.default.contentsOfDirectory(atPath: testDir.path))?
+        .filter { $0.hasPrefix("partial.corrupt-") && $0.hasSuffix(".json") } ?? []
+    check(salvagedCopies.count == 1, "salvage quarantines the damaged file: \(salvagedCopies)")
+}
+print("PASS: unreadable history quarantined and preserved; saves hold off until a good read")
 '''
 
 

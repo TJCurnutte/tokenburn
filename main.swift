@@ -180,21 +180,15 @@ enum Config {
     }
 
     static func apiKey() -> String? {
-        // Re-read only when ~/.hermes/.env changes (mtime+size cache); used every second.
+        // Re-read only when the env file changes (mtime+size cache); used every second.
+        // Shares keyFromFile() with Preferences validation, so a file the connection test
+        // accepts (export prefix, quotes, comments) is the same file the poller reads.
         if let attrs = try? FileManager.default.attributesOfItem(atPath: envFile),
            let mtime = attrs[.modificationDate] as? Date {
             let size = (attrs[.size] as? NSNumber)?.intValue ?? -1
             if let cached = cachedKey, cached.mtime == mtime, cached.size == size { return cached.value }
-            var found: String?
-            if var text = try? String(contentsOfFile: envFile, encoding: .utf8) {
-                if text.hasPrefix("\u{FEFF}") { text = String(text.dropFirst()) }   // UTF-8 BOM breaks hasPrefix
-                for line in text.split(separator: "\n") where line.hasPrefix("LITELLM_API_KEY=") {
-                    let v = line.dropFirst("LITELLM_API_KEY=".count)
-                        .trimmingCharacters(in: CharacterSet(charactersIn: " \"'\r"))
-                    if !v.isEmpty { found = v; break }
-                }
-            }
-            let resolved = found ?? ProcessInfo.processInfo.environment["LITELLM_API_KEY"]
+            let resolved = keyFromFile(envFile)
+                ?? ProcessInfo.processInfo.environment["LITELLM_API_KEY"]
                 ?? ProcessInfo.processInfo.environment["OPENAI_API_KEY"]
             cachedKey = (resolved, mtime, size)
             return resolved
@@ -237,7 +231,7 @@ func bigFmt(_ n: Double) -> String {
 
 // MARK: - Model
 
-struct Req {
+struct Req: Equatable {
     let start: Date
     let end: Date
     let genStart: Date   // completionStartTime: when the first output token arrived
@@ -348,6 +342,8 @@ final class LiteLLMSource {
     private var fastErrorStreak = 0
     private var nextFastAttempt = Date.distantPast
     private var lastEvict = Date.distantPast
+    /// Serial queue for the off-main eviction walk/sort (retention never races itself).
+    private let evictQueue = DispatchQueue(label: "tokenburn.evict", qos: .utility)
     private var fastTasks: [URLSessionTask] = []   // in-flight fast-page tasks (Refresh Now)
     /// Generation of the current fast poll. Every launch (pollFast, including the one
     /// forcePoll triggers) bumps it; the completion closure captures the generation it
@@ -381,8 +377,11 @@ final class LiteLLMSource {
     }
     /// Set by AppDelegate: forwards each first-seen request (and positive re-snapshot
     /// deltas) to HistoryStore for the per-source daily rollup. Always called on main
-    /// (ingest runs on main), matching HistoryStore's main-thread confinement.
-    var onCredit: ((Req, Double, Double) -> Void)?
+    /// (ingest runs on main), matching HistoryStore's main-thread confinement. The
+    /// trailing Bool marks the richer-re-snapshot delta path (already-tracked row,
+    /// cumulative growth only) so HistoryStore can credit it without the relaunch
+    /// watermark gate.
+    var onCredit: ((Req, Double, Double, Bool) -> Void)?
     private let query: DateFormatter = {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
@@ -543,15 +542,31 @@ final class LiteLLMSource {
             // allocating and scanning per second; still rides the fast poll, so retention
             // keeps not depending on deep-sweep health. Expired entries overlap no queried
             // window, so a <=60s eviction delay is unobservable. The count trigger bounds
-            // worst-case RSS under a log flood (20k entries ≈ 10 MB).
+            // worst-case RSS under a log flood (20k entries ≈ 10 MB). The expired-id walk
+            // and the 20k sort run off main on a serial queue; main only removes the ids
+            // that are still unchanged since the snapshot, so rows added or enriched
+            // there in between always survive.
             if Date().timeIntervalSince(lastEvict) > 60 || self.reqs.count > 20_000 {
                 lastEvict = Date()
                 let cutoff = Date().addingTimeInterval(-(Config.retain + Config.logLag))
-                self.reqs = self.reqs.filter { $0.value.end > cutoff }
-                if self.reqs.count > 20_000 {
-                    self.reqs = Dictionary(uniqueKeysWithValues: self.reqs
-                        .sorted { $0.value.end > $1.value.end }.prefix(20_000)
-                        .map { ($0.key, $0.value) })
+                let snapshot = self.reqs
+                evictQueue.async { [weak self] in
+                    let expired = snapshot.filter { $0.value.end <= cutoff }.map(\.key)
+                    var overCap: Set<String>?
+                    if snapshot.count - expired.count > 20_000 {
+                        overCap = Set(snapshot.filter { $0.value.end > cutoff }
+                            .sorted { $0.value.end > $1.value.end }.prefix(20_000).map(\.key))
+                    }
+                    DispatchQueue.main.async { [weak self] in
+                        guard let self else { return }
+                        for id in expired where snapshot[id] == self.reqs[id] {
+                            self.reqs.removeValue(forKey: id)   // unchanged since snapshot: still expired
+                        }
+                        if let keep = overCap {
+                            let doomed = self.reqs.filter { snapshot[$0.key] == $0.value && !keep.contains($0.key) }.map(\.key)
+                            for id in doomed { self.reqs.removeValue(forKey: id) }
+                        }
+                    }
                 }
             }
             if let err {
@@ -820,10 +835,10 @@ final class LiteLLMSource {
                 if old.end == newestEnd, incoming.end < old.end {
                     newestEnd = reqs.values.lazy.map(\.end).max()
                 }
-                onCredit?(incoming, max(incoming.total - old.total, 0), max(incoming.spend - old.spend, 0))
+                onCredit?(incoming, max(incoming.total - old.total, 0), max(incoming.spend - old.spend, 0), true)
             } else {
                 reqs[id] = incoming
-                onCredit?(incoming, incoming.total, incoming.spend)
+                onCredit?(incoming, incoming.total, incoming.spend, false)
             }
             if end > (newestEnd ?? .distantPast) { newestEnd = end }
         }
@@ -984,6 +999,13 @@ struct DayRec: Codable {
     /// build has run during that day; nil/absent = no per-source data (old files).
     /// Synthesized encode uses encodeIfPresent, so nil days serialize exactly as v1.
     var bySource: [String: SourceTotals]?
+    /// Per-day bySource credit watermark: the max record startTime folded into this
+    /// day's per-source rollup (canonical UTC ISO with fractional seconds). `reqs` is
+    /// in-memory only, so every relaunch re-ingests the deep-sweep window as
+    /// first-seen; records at or before this watermark were already credited in a
+    /// previous run and must not fold again. Optional so older files decode unchanged;
+    /// nil = nothing credited for this day yet.
+    var creditedWatermark: String?
 
     init() {}
 
@@ -1009,6 +1031,7 @@ struct DayRec: Codable {
         if let raw = try? c.decodeIfPresent([String: SourceTotals].self, forKey: .bySource) {
             bySource = SourceTotals.capped(raw)
         }
+        creditedWatermark = (try? c.decodeIfPresent(String.self, forKey: .creditedWatermark)) ?? nil
     }
 }
 
@@ -1035,6 +1058,10 @@ final class HistoryStore {
     private(set) var days: [String: DayRec] = [:]
     private(set) var lastFetched: Date?
     private(set) var lastError: String?
+    /// Non-nil when the history file was present but unreadable/undecodable at launch:
+    /// its bytes were copied to history.corrupt-<stamp>.json and saves hold off until a
+    /// successful read (next launch) or a successful history fetch clears it.
+    private(set) var lastReadError: String?
     /// Bumped on every days mutation (credit, accrueModels, applyResults, fetchDay,
     /// applyLoaded merge, prune). Memoized firstDay/chart recompute only when
     /// this changes — the chart additionally keys on the UTC day, which anchors its
@@ -1056,10 +1083,15 @@ final class HistoryStore {
     var loadPending: Bool { !mergeDone }
     private let onceMode = CommandLine.arguments.contains("--once") || CommandLine.arguments.contains("--export-csv")   // QA/export runs never persist
     private var saveTimer: Timer?
+    /// Serial queue for the off-main JSON encode + file write in save(); keeps save
+    /// ordering while the main queue stays free for menu work.
+    private let saveQueue = DispatchQueue(label: "tokenburn.history.save", qos: .utility)
     private var verifyCursor: [Date] = []     // rotating re-verification of stored days
     private var zeroVotes: [String: Int] = [:] // consecutive zero responses per day
     private var firstRunPaged = false   // the one-time full history walk has completed
     private let fileURL: URL
+    /// The persisted history file, for the menu's "Open History File" action.
+    var historyFileURL: URL { fileURL }
     private let session: URLSession = {
         let c = URLSessionConfiguration.ephemeral
         c.timeoutIntervalForRequest = 60
@@ -1091,11 +1123,27 @@ final class HistoryStore {
         dayLabel.string(from: d.addingTimeInterval(12 * 3600))
     }
 
+    /// Canonical stamp for DayRec.creditedWatermark: UTC ISO with fractional seconds.
+    /// Compared as Dates, never lexicographically — ISO strings of differing fractional
+    /// precision do not order correctly as plain strings.
+    private static let watermarkFmt: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = TimeZone(identifier: "UTC")
+        f.dateFormat = "yyyy-MM-dd'T'HH:mm:ss.SSSSSS'Z'"
+        return f
+    }()
+
+    private static func watermarkDate(_ stamp: String) -> Date? {
+        watermarkFmt.date(from: stamp)
+    }
+
     init(fileURL: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("TokenBurn/history.json")) {
         self.fileURL = fileURL
         if onceMode {
-            applyLoaded(decodeFromDisk().days)   // --once: keep the synchronous load
+            let decoded = decodeFromDisk()
+            applyLoaded(decoded.days, decodeError: decoded.error, readFailed: decoded.readFailed)
             traceMark("history decode complete (sync, --once)")
         } else {
             traceMark("history decode queued (background)")
@@ -1103,22 +1151,32 @@ final class HistoryStore {
                 guard let store = self else { return }
                 let decoded = store.decodeFromDisk()
                 DispatchQueue.main.async {
-                    store.applyLoaded(decoded.days, decodeError: decoded.error)
+                    store.applyLoaded(decoded.days, decodeError: decoded.error, readFailed: decoded.readFailed)
                 }
             }
         }
     }
 
     /// Read + decode history.json. Runs off-main on a normal launch; synchronously in
-    /// --once. File quarantine (move of a corrupt file) happens here on the decode
+    /// --once. File quarantine (copy of an unreadable file) happens here on the decode
     /// queue — safe because save() is gated on mergeDone, so nothing on main touches
     /// that path until the merge has run. `lastError` is returned and applied on the
     /// main queue so no cross-thread state is written.
-    private func decodeFromDisk() -> (days: [String: DayRec], error: String?) {
-        guard let data = try? Data(contentsOf: fileURL) else { return ([:], nil) }
+    /// `readFailed` distinguishes "file missing" (legit first run) from "file present
+    /// but unreadable/undecodable": on the latter the store must not save over the
+    /// damaged file until a successful read or a successful history fetch clears it.
+    private func decodeFromDisk() -> (days: [String: DayRec], error: String?, readFailed: Bool) {
+        guard FileManager.default.fileExists(atPath: fileURL.path) else { return ([:], nil, false) }
+        let data: Data
+        do {
+            data = try Data(contentsOf: fileURL)
+        } catch {
+            let name = Self.quarantineUnreadable(fileURL) ?? "(quarantine failed)"
+            return ([:], "history file unreadable; copied to \(name)", true)
+        }
         traceMark("history file read (\(data.count) B)")
         do {
-            return (try JSONDecoder().decode([String: DayRec].self, from: data), nil)
+            return (try JSONDecoder().decode([String: DayRec].self, from: data), nil, false)
         } catch {
             // Lenient salvage: keep every day entry that still parses instead of
             // discarding all history over one bad record. Fields zeroed here are
@@ -1135,27 +1193,39 @@ final class HistoryStore {
                     rec.grokTokens = Self.num(f["grokTokens"])
                     rec.models = Self.modelRecs(f["models"])
                     rec.bySource = SourceTotals.capped(Self.parseBySource(f["bySource"]))
+                    rec.creditedWatermark = f["creditedWatermark"] as? String
                     salvaged[key] = rec
                 }
             }
+            // Quarantine FIRST (copy — the damaged original stays in place until saves
+            // are unblocked, and these bytes are the only surviving record of whatever
+            // the salvage could not parse).
+            let name = Self.quarantineUnreadable(fileURL) ?? "(quarantine failed)"
             if !salvaged.isEmpty {
-                return (salvaged, "history file had unreadable entries; salvage-loaded \(salvaged.count) days")
+                return (salvaged, "history file had unreadable entries; salvage-loaded \(salvaged.count) days; copied to \(name)", true)
             }
-            // Nothing salvageable: quarantine the damaged file under a unique, timestamped
-            // name — never clobbers a previous quarantine, and nothing pre-created at the
-            // destination can be followed or overwritten.
-            let f = DateFormatter()
-            f.locale = Locale(identifier: "en_US_POSIX")
-            f.timeZone = TimeZone(identifier: "UTC")
-            f.dateFormat = "yyyyMMdd-HHmmss"
-            let stamp = f.string(from: Date())
-            let bak = fileURL
-                .deletingPathExtension()
-                .appendingPathExtension("corrupt-\(stamp)")
-                .appendingPathExtension("json")   // history.corrupt-20260101-120000.json
-            try? FileManager.default.moveItem(at: fileURL, to: bak)
+            return ([:], "history file unreadable; copied to \(name)", true)
+        }
+    }
+
+    /// Copy a damaged history file to history.corrupt-<stamp>.json — unique, timestamped
+    /// name (never clobbers a previous quarantine), 0600 perms, original left in place.
+    private static func quarantineUnreadable(_ fileURL: URL) -> String? {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = TimeZone(identifier: "UTC")
+        f.dateFormat = "yyyyMMdd-HHmmss"
+        let stamp = f.string(from: Date())
+        let bak = fileURL
+            .deletingPathExtension()
+            .appendingPathExtension("corrupt-\(stamp)")
+            .appendingPathExtension("json")   // history.corrupt-20260101-120000.json
+        do {
+            try FileManager.default.copyItem(at: fileURL, to: bak)
             try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: bak.path)
-            return ([:], "history file unreadable; moved to history.corrupt-\(stamp).json")
+            return bak.lastPathComponent
+        } catch {
+            return nil
         }
     }
 
@@ -1171,7 +1241,7 @@ final class HistoryStore {
     ///     credit() deltas -> sum per source.
     ///   - models: only accrueModels writes it, and its first fold is post-merge, so
     ///     whichever side is non-empty is the complete value.
-    private func applyLoaded(_ loadedDays: [String: DayRec], decodeError: String? = nil) {
+    private func applyLoaded(_ loadedDays: [String: DayRec], decodeError: String? = nil, readFailed: Bool = false) {
         guard !mergeDone else { return }
         mergeDone = true
         for (key, rec) in loadedDays {
@@ -1190,11 +1260,15 @@ final class HistoryStore {
                 }
                 merged.bySource = SourceTotals.capped(by)
             }   // else: both nil — merged keeps cur's (nil)
+            // No in-run credit has run yet (mergeDone gates every post-merge writer),
+            // so the disk-loaded watermark is the survivor whenever it exists.
+            merged.creditedWatermark = cur.creditedWatermark ?? rec.creditedWatermark
             merged.models = cur.models.isEmpty ? rec.models : cur.models
             days[key] = merged
         }
         daysRevision += 1
         if let e = decodeError { lastError = e }
+        lastReadError = readFailed ? decodeError : nil
         traceMark("history decode merged (\(loadedDays.count) days)")
         fetchIfNeeded()   // launch poll()'s history fetch was deferred until now
     }
@@ -1221,9 +1295,10 @@ final class HistoryStore {
                 case .failure(let msg):
                     self.busy = false
                     self.lastError = msg.message
-                case .success(let (obj, results)):
-                    self.applyResults(results, todayKey: Self.dayKey.string(from: Date()))
+                case .success(let (obj, results, unchanged)):
+                    if !unchanged { self.applyResults(results, todayKey: Self.dayKey.string(from: Date())) }
                     self.lastError = nil
+                    self.lastReadError = nil   // a good fetch re-establishes the store; saves may resume
                     self.lastFetched = Date()
                     if firstRun {
                         self.firstRunPaged = true   // walk once; later refreshes stay single-page
@@ -1268,8 +1343,8 @@ final class HistoryStore {
             DispatchQueue.main.async {
                 guard let self else { return }
                 var stopWalk = false
-                if case .success(let (obj, results)) = res {
-                    self.applyResults(results, todayKey: Self.dayKey.string(from: Date()))
+                if case .success(let (obj, results, unchanged)) = res {
+                    if !unchanged { self.applyResults(results, todayKey: Self.dayKey.string(from: Date())) }
                     let meta = obj["metadata"] as? [String: Any] ?? [:]
                     if let more = meta["has_more"] as? Bool, !more { stopWalk = true }
                     if results.isEmpty { stopWalk = true }
@@ -1284,8 +1359,15 @@ final class HistoryStore {
 
     private struct HistoryFailure: Error { let message: String }
 
+    /// Last byte-identical daily-activity response (URL → raw body + prior parse). The
+    /// 5-min poller re-fetches the same page all day; when the body is unchanged the
+    /// prior parse is reused and the merge is skipped (only one history fetch is ever
+    /// in flight — busy() gates the poll, the walk is sequential — so this state is
+    /// single-writer on the session completion queue).
+    private var lastHistoryBody: (url: String, data: Data, obj: [String: Any], results: [[String: Any]])?
+
     private func fetchHistoryPage(_ page: Int, key: String,
-                                  done: @escaping (Result<(obj: [String: Any], results: [[String: Any]]), HistoryFailure>) -> Void) {
+                                  done: @escaping (Result<(obj: [String: Any], results: [[String: Any]], unchanged: Bool), HistoryFailure>) -> Void) {
         var comps = URLComponents(string: Config.baseURL + "/user/daily/activity")
         comps?.queryItems = [
             URLQueryItem(name: "start_date", value: Self.dayKey.string(from: Date().addingTimeInterval(-800 * 86400))),
@@ -1295,16 +1377,26 @@ final class HistoryStore {
         guard let url = comps?.url else { done(.failure(HistoryFailure(message: "bad history URL"))); return }
         var r = URLRequest(url: url)
         r.setValue("Bearer " + key, forHTTPHeaderField: "Authorization")
-        session.dataTask(with: r) { data, resp, err in
+        session.dataTask(with: r) { [weak self] data, resp, err in
             let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
             if code == 401 || code == 403 { Config.invalidateKeyCache() }
-            guard err == nil, code == 200, let data,
-                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let results = obj["results"] as? [[String: Any]] else {
+            guard err == nil, code == 200, let data else {
                 done(.failure(HistoryFailure(message: err?.localizedDescription ?? "history HTTP \(code)")))
                 return
             }
-            done(.success((obj, results)))
+            // Byte-identical page: skip the re-decode AND the re-merge; the caller still
+            // refreshes lastFetched/verification from the cached parse.
+            if let last = self?.lastHistoryBody, last.url == url.absoluteString, last.data == data {
+                done(.success((last.obj, last.results, unchanged: true)))
+                return
+            }
+            guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let results = obj["results"] as? [[String: Any]] else {
+                done(.failure(HistoryFailure(message: "history HTTP \(code)")))
+                return
+            }
+            self?.lastHistoryBody = (url.absoluteString, data, obj, results)
+            done(.success((obj, results, unchanged: false)))
         }.resume()
     }
 
@@ -1525,15 +1617,31 @@ final class HistoryStore {
     /// Coverage is intentionally partial: only traffic the app saw while running is
     /// attributed; hours before launch (or logs aged out of the 1h window) stay in
     /// "other" — past days cannot be reconstructed retroactively.
-    func credit(_ r: Req, _ tokens: Double, _ spend: Double) {
+    ///
+    /// `resnapshot` marks the richer-re-snapshot delta path: the row is already tracked
+    /// in the live cache and only its growth is credited, so it can never double count
+    /// and always passes. First-seen folds are gated on the day's credit watermark:
+    /// a relaunch re-ingests the deep-sweep window as first-seen, and records at or
+    /// before the watermark were folded in a previous run. Every fold advances the
+    /// watermark to the record's startTime (never lowers it), so the same row cannot
+    /// re-credit across a relaunch.
+    func credit(_ r: Req, _ tokens: Double, _ spend: Double, resnapshot: Bool = false) {
         guard tokens.isFinite, spend.isFinite, tokens > 0 || spend > 0 else { return }
         let key = Self.dayKey.string(from: r.start)
         var rec = days[key] ?? DayRec()
+        if let mark = rec.creditedWatermark.flatMap(Self.watermarkDate), r.start <= mark, !resnapshot {
+            return   // already credited in a previous run
+        }
         var by = rec.bySource ?? [:]
         let name = String(r.source.prefix(Config.maxSourceLabelChars))
         let cur = by[name] ?? SourceTotals()
         by[name] = SourceTotals(t: cur.t + max(tokens, 0), s: cur.s + max(spend, 0))
         rec.bySource = Self.capBySource(by)
+        if let mark = rec.creditedWatermark.flatMap(Self.watermarkDate), mark > r.start {
+            // keep the later watermark; this fold must not lower it
+        } else {
+            rec.creditedWatermark = Self.watermarkFmt.string(from: r.start)
+        }
         days[key] = rec
         daysRevision += 1
         saveSoon()
@@ -1638,24 +1746,44 @@ final class HistoryStore {
         daysRevision += 1
     }
 
-    func save() {
+    func save(synchronous: Bool = false) {
         guard !onceMode else { return }   // --once must not race the live app's history.json
         guard mergeDone else { saveSoon(); return }   // re-scheduled; merge completes in ms
+        // A failed read holds saves off: the unreadable/undecodable file must not be
+        // overwritten until a successful read (next launch) or a successful history
+        // fetch re-establishes the in-memory store (its bytes survive in the quarantine).
+        guard lastReadError == nil else { return }
         pruneOldZeroDays()
         let dir = fileURL.deletingLastPathComponent()
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        do {
-            // Persist at most the day's top-8 models by spend (the on-disk cap; the
-            // in-memory accumulator keeps everything so intra-day merges stay additive).
-            var payload = days
-            for (key, rec) in payload where rec.models.count > 8 {
-                payload[key]?.models = Array(rec.models.sorted { $0.spend > $1.spend }.prefix(8))
+        // Persist at most the day's top-8 models by spend (the on-disk cap; the
+        // in-memory accumulator keeps everything so intra-day merges stay additive).
+        var payload = days
+        for (key, rec) in payload where rec.models.count > 8 {
+            payload[key]?.models = Array(rec.models.sorted { $0.spend > $1.spend }.prefix(8))
+        }
+        if synchronous {
+            do {
+                let data = try JSONEncoder().encode(payload)
+                try data.write(to: fileURL, options: [.atomic])   // temp+rename: no torn file on crash
+                try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileURL.path)
+            } catch {
+                lastError = "history save failed: \(error.localizedDescription)"
             }
-            let data = try JSONEncoder().encode(payload)
-            try data.write(to: fileURL, options: [.atomic])   // temp+rename: no torn file on crash
-            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileURL.path)
-        } catch {
-            lastError = "history save failed: \(error.localizedDescription)"
+            return
+        }
+        // Encode + write off main on a dedicated serial queue: saves stay ordered, the
+        // payload snapshot is taken on main, and only the error report hops back.
+        saveQueue.async { [weak self, fileURL] in
+            do {
+                let data = try JSONEncoder().encode(payload)
+                try data.write(to: fileURL, options: [.atomic])   // temp+rename: no torn file on crash
+                try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileURL.path)
+            } catch {
+                DispatchQueue.main.async { [weak self] in
+                    self?.lastError = "history save failed: \(error.localizedDescription)"
+                }
+            }
         }
     }
 
@@ -2170,11 +2298,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var lastRateTick: TimeInterval?
     let started = Date()
     var uiTimer: DispatchSourceTimer?
-    var activity: NSObjectProtocol?
+    /// NSWorkspace wake-observer registration token, kept so the observer can be torn
+    /// down cleanly at terminate instead of leaking the registration.
+    private var wakeObserver: NSObjectProtocol?
     private enum BarState { case offline, waiting, streaming, average, idle }
     private var barState: BarState = .idle
     private var pendingState: BarState?
     private var pendingSince = 0.0
+    /// Last formatted status-item title; refresh() rewrites the button only when it
+    /// changes, so an unchanged second cannot churn the pill every tick.
+    private var lastStatusTitle: String?
     var wokeAt: Date?
     /// Last time a status-item click kicked a forced poll (2s re-click guard).
     var lastClickPoll = Date.distantPast
@@ -2240,9 +2373,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 guard p > 0, let p32 = Int32(exactly: p), p32 != me else { return false }
                 return kill(p32, 0) == 0
             }
+            // A recycled pid can belong to an unrelated process: treat liveness without
+            // a TokenBurn name as a stale pidfile and replace it instead of refusing to
+            // start. NSRunningApplication returns nil for live non-app processes.
+            func sameApp(_ p: Int) -> Bool {
+                guard alive(p), let p32 = Int32(exactly: p) else { return false }
+                return NSRunningApplication(processIdentifier: p32)?.localizedName == "TokenBurn"
+            }
             if let data = try? Data(contentsOf: URL(fileURLWithPath: pidPath)),
                let pid = Int(String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)),
-               alive(pid) {
+               sameApp(pid) {
                 let already = NSAlert()
                 already.messageText = "TokenBurn is already running"
                 already.runModal()
@@ -2267,7 +2407,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             } else if errno == EEXIST {
                 if let d = try? Data(contentsOf: URL(fileURLWithPath: pidPath)),
                    let pid = Int(String(decoding: d, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)),
-                   alive(pid) {
+                   sameApp(pid) {
                     let already = NSAlert()
                     already.messageText = "TokenBurn is already running"
                     already.runModal()
@@ -2319,8 +2459,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         item.menu = menu
         // Per-source history: every first-seen log row (and positive re-snapshot deltas)
         // buckets into history by its request's start day. Runs on main (ingest is main).
-        litellm.onCredit = { [weak history] req, tokens, spend in
-            history?.credit(req, tokens, spend)
+        litellm.onCredit = { [weak history] req, tokens, spend, resnapshot in
+            history?.credit(req, tokens, spend, resnapshot: resnapshot)
         }
         // Burn-spike notifications: the delegate must be set before the app finishes
         // launching (verified-safe) so cold-launch clicks reach didReceive. setup()
@@ -2342,18 +2482,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self.history.accrueModels(from: self.litellm)
         }
         RunLoop.main.add(t3, forMode: .common)
-        // 1-second display updates: a dispatch timer with no leeway resists run-loop coalescing,
-        // and the user-initiated activity disables App Nap while the app is launched.
-        activity = ProcessInfo.processInfo.beginActivity(options: .userInitiated, reason: "TokenBurn 1s updates")
+        // 1-second display updates: a dispatch timer with no leeway resists run-loop
+        // coalescing. Each tick brackets its work with a user-initiated activity
+        // assertion so the app can nap between ticks instead of holding the assertion
+        // (and never napping) for its whole lifetime.
         let src = DispatchSource.makeTimerSource(queue: .main)
         src.schedule(deadline: .now(), repeating: 1.0, leeway: .seconds(0))
-        src.setEventHandler { [weak self] in self?.refresh() }
+        src.setEventHandler { [weak self] in
+            guard let self else { return }
+            let activity = ProcessInfo.processInfo.beginActivity(options: .userInitiated, reason: "TokenBurn 1s updates")
+            self.refresh()
+            ProcessInfo.processInfo.endActivity(activity)
+        }
         src.resume()
         uiTimer = src
         // Wake-from-sleep: zero the EMA (a pre-sleep rate must never replay as "live"),
         // force a poll so fresh data lands ASAP, and hold the calm idle state until fresh
-        // logs arrive (the 30s waking window covers slow proxy reconnects).
-        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+        // logs arrive (the 30s waking window covers slow proxy reconnects). The returned
+        // token is kept and removed at terminate.
+        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
             self?.handleWake()
         }
         traceMark("timers armed; first refresh")
@@ -2361,7 +2508,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        history.save()
+        if let wakeObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver)
+            self.wakeObserver = nil
+        }
+        history.save(synchronous: true)   // terminate-time save must not race process exit
     }
 
     func poll() {
@@ -2550,22 +2701,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // dark translucent pill. The value run carries NO explicit color so it inherits
         // the status bar's adaptive ink — readable on light and dark menu bars; only the
         // bolt is tinted systemOrange. title stays the plain string for AX/fallback.
+        // The button is only rewritten when the formatted string differs: an unchanged
+        // second must not churn the title, pill, or layer every tick.
         let full = glyph.isEmpty ? body : glyph + " " + body
-        item.button?.title = full
-        var glyphAttrs: [NSAttributedString.Key: Any] = [.font: Self.statusFont]
-        if glyph == bolt { glyphAttrs[.foregroundColor] = NSColor.systemOrange }
-        let pill = NSMutableAttributedString()
-        if !glyph.isEmpty {
-            pill.append(NSAttributedString(string: glyph + " ", attributes: glyphAttrs))
-        }
-        pill.append(NSAttributedString(string: body, attributes: [.font: Self.statusFontSemibold]))
-        item.button?.attributedTitle = pill
-        // Pill background on the button's layer; if layer backing is unavailable the
-        // text above still renders with the system status-bar tint (graceful fallback).
-        item.button?.wantsLayer = true
-        if let layer = item.button?.layer {
-            layer.cornerRadius = layer.bounds.height > 0 ? layer.bounds.height / 2 : 10
-            layer.backgroundColor = NSColor.black.withAlphaComponent(0.25).cgColor
+        if full != lastStatusTitle {
+            lastStatusTitle = full
+            item.button?.title = full
+            var glyphAttrs: [NSAttributedString.Key: Any] = [.font: Self.statusFont]
+            if glyph == bolt { glyphAttrs[.foregroundColor] = NSColor.systemOrange }
+            let pill = NSMutableAttributedString()
+            if !glyph.isEmpty {
+                pill.append(NSAttributedString(string: glyph + " ", attributes: glyphAttrs))
+            }
+            pill.append(NSAttributedString(string: body, attributes: [.font: Self.statusFontSemibold]))
+            item.button?.attributedTitle = pill
+            // Pill background on the button's layer; if layer backing is unavailable the
+            // text above still renders with the system status-bar tint (graceful fallback).
+            item.button?.wantsLayer = true
+            if let layer = item.button?.layer {
+                layer.cornerRadius = layer.bounds.height > 0 ? layer.bounds.height / 2 : 10
+                layer.backgroundColor = NSColor.black.withAlphaComponent(0.25).cgColor
+            }
         }
         let logRecency = window.logAge.map { "newest log \(Int($0))s ago" } ?? "no completed logs yet"
         let averageSpan = barState == .average ? 300 : Int(span.rounded())
@@ -2784,9 +2940,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let exportItem = NSMenuItem(title: "Export CSV…", action: #selector(exportCSV), keyEquivalent: "")
         exportItem.target = self
         menu.addItem(exportItem)
+        let openHistoryItem = NSMenuItem(title: "Open History File", action: #selector(openHistoryFile), keyEquivalent: "")
+        openHistoryItem.target = self
+        menu.addItem(openHistoryItem)
         let prefs = NSMenuItem(title: "Preferences…", action: #selector(editConfig), keyEquivalent: ",")
         prefs.target = self
         menu.addItem(prefs)
+        let notifItem = NSMenuItem(title: "Notification Settings…", action: #selector(openNotificationSettings), keyEquivalent: "")
+        notifItem.target = self
+        menu.addItem(notifItem)
         let spikeAlertsOn = UserDefaults.standard.object(forKey: "spikeAlerts") == nil
             || UserDefaults.standard.bool(forKey: "spikeAlerts")
         let spikeItem = NSMenuItem(title: "Burn-spike alerts", action: #selector(toggleSpikeAlerts), keyEquivalent: "")
@@ -2863,6 +3025,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return
         }
         NSWorkspace.shared.open(url.deletingLastPathComponent())
+    }
+
+    /// "Open History File" — opens the persisted history.json with the default editor
+    /// so the local history stays inspectable and easy to back up.
+    @objc func openHistoryFile() {
+        NSWorkspace.shared.open(history.historyFileURL)
+    }
+
+    /// "Notification Settings…" — deep-links to this app's pane in macOS notification
+    /// settings (the ?id= query needs macOS 13+, this bundle's minimum); the plain
+    /// notifications pane is the fallback when the deep link does not open.
+    @objc func openNotificationSettings() {
+        let pane = "x-apple.systempreferences:com.apple.Notifications-Settings.extension"
+        if let deep = URL(string: pane + "?id=local.tokenburn"), NSWorkspace.shared.open(deep) { return }
+        if let url = URL(string: pane) { NSWorkspace.shared.open(url) }
     }
 
     @objc func toggleLogin() {
@@ -3119,6 +3296,10 @@ if let csvIdx = CommandLine.arguments.firstIndex(of: "--export-csv") {
         exit(2)
     }
     let store = HistoryStore()
+    if let readErr = store.lastReadError {
+        FileHandle.standardError.write(Data("--export-csv: \(readErr)\n".utf8))
+        exit(1)
+    }
     do {
         try store.csvDocument().write(toFile: args[csvIdx + 1], atomically: true, encoding: .utf8)
     } catch {
@@ -3138,6 +3319,10 @@ app.setActivationPolicy(.accessory)
 if CommandLine.arguments.contains("--once") {
     // Diagnostic mode: poll for a few seconds, print the numbers, exit.
     // (Output format is parsed by tests/ab_check.py — keep these lines stable.)
+    if let readErr = delegate.history.lastReadError {
+        FileHandle.standardError.write(Data("TokenBurn --once: \(readErr)\n".utf8))
+        exit(1)
+    }
     delegate.poll()
     for t in stride(from: 1.0, through: 14.0, by: 1.0) {
         DispatchQueue.main.asyncAfter(deadline: .now() + t) { delegate.poll() }
