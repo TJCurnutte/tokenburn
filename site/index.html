@@ -135,7 +135,7 @@
                 <button class="mi tb-summary" id="tbSummary" type="button" title="Click to cycle: day, week, month, year">
                   <span class="sum-head">Tokens burned · <span id="tbPeriod">1 Week</span>: <span class="sum-val" id="tbTotal">15.74B tok</span></span>
                   <span class="spark" id="tbSpark" aria-hidden="true">
-                    <i style="--h:.42"></i><i style="--h:.38"></i><i style="--h:.55"></i><i style="--h:.47"></i><i style="--h:.62"></i><i style="--h:.51"></i><i style="--h:.44"></i><i style="--h:.58"></i><i style="--h:.66"></i><i style="--h:.52"></i><i style="--h:.71"></i><i style="--h:.63"></i><i style="--h:.78"></i><i style="--h:.84"></i>
+                    <i style="--h:.42"></i><i style="--h:.38"></i><i style="--h:.55"></i><i style="--h:.47"></i><i style="--h:.62"></i><i style="--h:.51"></i><i style="--h:.44"></i><i style="--h:.58"></i><i style="--h:.66"></i><i style="--h:.52"></i><i style="--h:.71"></i><i style="--h:.63"></i><i style="--h:.78"></i><i style="--h:.84" class="peak"></i>
                   </span>
                   <span class="sum-detail" id="tbDetail">$11.03 burned · 142k reqs · top: Factory Droid</span>
                 </button>
@@ -143,11 +143,11 @@
                 <div class="mi tb-status"><span id="tbStatusLabel">LiteLLM</span> · polled <span id="tbPolled">0s</span> ago</div>
                 <div class="tb-models" id="tbModels">
                   <div class="mi models-title">Top models</div>
-                  <div class="mi model"><span class="m-name">claude-sonnet-4</span><span class="m-tok">6.8M tok</span><span class="m-cost">$4.20</span></div>
-                  <div class="mi model"><span class="m-name">claude-opus-4-1</span><span class="m-tok">3.1M tok</span><span class="m-cost">$3.90</span></div>
-                  <div class="mi model"><span class="m-name">GLM-5.3</span><span class="m-tok">2.4M tok</span><span class="m-cost">$1.10</span></div>
-                  <div class="mi model"><span class="m-name">gpt-4o</span><span class="m-tok">1.9M tok</span><span class="m-cost">$1.20</span></div>
-                  <div class="mi model"><span class="m-name">gemini-2.5-pro</span><span class="m-tok">1.5M tok</span><span class="m-cost">$0.63</span></div>
+                  <div class="mi model"><span class="m-name">claude-sonnet-4</span><span class="m-line">6.8M tok · $4.20</span></div>
+                  <div class="mi model"><span class="m-name">claude-opus-4-1</span><span class="m-line">3.1M tok · $3.90</span></div>
+                  <div class="mi model"><span class="m-name">GLM-5.3</span><span class="m-line">2.4M tok · $1.10</span></div>
+                  <div class="mi model"><span class="m-name">gpt-4o</span><span class="m-line">1.9M tok · $1.20</span></div>
+                  <div class="mi model"><span class="m-name">gemini-2.5-pro</span><span class="m-line">1.5M tok · $0.63</span></div>
                 </div>
                 <div class="mi sep" role="separator"></div>
                 <button class="mi tb-row" id="tbDashBtn" type="button">Open Dashboard…<span class="sc" aria-hidden="true">⌘D</span></button>
@@ -336,7 +336,7 @@
       {
         label: "1 Day", total: "2.13B tok", burned: 1.58, reqs: "21.4k", list: 1258,
         top: "Factory Droid",
-        bars: [0.50, 0.36, 0.44, 0.58, 0.40, 0.52, 0.66, 0.48, 0.55, 0.62, 0.45, 0.58, 0.70, 0.60],
+        bars: [0.50, 0.36, 0.44, 0.58, 0.40, 0.52, 0.66, 0.48, 0.55, 0.62, 0.45, 0.58, 0.70, 0.74],
         models: [
           ["claude-sonnet-4", "0.97M tok", "$0.60"],
           ["claude-opus-4-1", "0.44M tok", "$0.56"],
@@ -362,7 +362,7 @@
       {
         label: "1 Month", total: "64.2B tok", burned: 47.76, reqs: "589k", list: 37969,
         top: "Factory Droid",
-        bars: [0.30, 0.45, 0.38, 0.52, 0.60, 0.44, 0.58, 0.50, 0.65, 0.55, 0.70, 0.62, 0.75, 0.68],
+        bars: [0.30, 0.45, 0.38, 0.52, 0.60, 0.44, 0.58, 0.50, 0.65, 0.55, 0.70, 0.62, 0.75, 0.78],
         models: [
           ["claude-sonnet-4", "29.4M tok", "$18.19"],
           ["claude-opus-4-1", "13.4M tok", "$16.89"],
@@ -456,9 +456,13 @@
     var sparkBars = spark.children;
 
     function setSpark(p) {
+      // Peak = tallest bucket (the current one in every period), tinted systemOrange
+      // like the app's sparkline peak cell; earlier buckets stay muted gray.
+      var peak = p.bars.indexOf(Math.max.apply(null, p.bars));
       for (var i = 0; i < sparkBars.length; i++) {
         sparkBars[i].style.transitionDelay = (i * 24) + "ms";
         sparkBars[i].style.setProperty("--h", p.bars[i]);
+        sparkBars[i].classList.toggle("peak", i === peak);
       }
     }
 
@@ -476,9 +480,8 @@
         row.className = "mi model enter";
         row.style.animationDelay = (i * 40) + "ms";
         var name = document.createElement("span"); name.className = "m-name"; name.textContent = m[0];
-        var toks = document.createElement("span"); toks.className = "m-tok"; toks.textContent = m[1];
-        var cost = document.createElement("span"); cost.className = "m-cost"; cost.textContent = m[2];
-        row.appendChild(name); row.appendChild(toks); row.appendChild(cost);
+        var line = document.createElement("span"); line.className = "m-line"; line.textContent = m[1] + " · " + m[2];
+        row.appendChild(name); row.appendChild(line);
         models.appendChild(row);
       });
     }

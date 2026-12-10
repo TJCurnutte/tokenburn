@@ -547,22 +547,25 @@ code {
   .card:hover, .download:hover, .star:hover { transform: none; }
 }
 
-/* ---------- Interactive hero demo ---------- */
+/* ---------- Interactive hero demo (native macOS parity) ---------- */
+
+/* The demo frame mirrors a plain dark desktop: no amber bezel ring. */
+.demo-bezel {
+  border-color: rgba(255, 255, 255, 0.14);
+  background: #111113;
+}
 
 .demo {
   position: relative;
   overflow: hidden;
   border-radius: 0.65rem;
-  min-height: 505px;
-  font-size: 12px;
-  line-height: 1.45;
+  min-height: 540px;
+  font-size: 13px;
+  line-height: 1.35;
   color: var(--ink);
   user-select: none;
   -webkit-user-select: none;
-  background:
-    radial-gradient(60rem 30rem at 85% -10%, rgba(224, 109, 26, 0.16), transparent 60%),
-    radial-gradient(40rem 26rem at 8% 110%, rgba(255, 179, 64, 0.08), transparent 55%),
-    linear-gradient(180deg, #16120e, #0b0a09);
+  background: linear-gradient(180deg, #2a2a2e 0%, #1b1b1f 44%, #101013 100%);
 }
 
 /* A hint of a window behind the menu, for depth. */
@@ -601,7 +604,7 @@ code {
   justify-content: space-between;
   padding-inline: 10px;
   color: rgba(255, 255, 255, 0.88);
-  background: rgba(22, 21, 24, 0.55);
+  background: rgba(28, 28, 30, 0.55);
   -webkit-backdrop-filter: blur(14px) saturate(140%);
   backdrop-filter: blur(14px) saturate(140%);
   box-shadow: inset 0 -1px 0 rgba(0, 0, 0, 0.35), 0 1px 0 rgba(255, 255, 255, 0.05);
@@ -618,68 +621,57 @@ code {
   background: linear-gradient(150deg, #59b7ff, #2f6bff);
   box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.25);
 }
-.mb-name { font-weight: 700; letter-spacing: -0.01em; }
-.mb-item { opacity: 0.85; white-space: nowrap; }
+.mb-name { font-weight: 600; font-size: 13px; letter-spacing: -0.01em; }
+.mb-item { font-size: 13px; opacity: 0.88; white-space: nowrap; }
 .mb-icons { display: inline-flex; align-items: center; gap: 9px; opacity: 0.85; }
-.mb-clock { font: 500 11.5px var(--mono); opacity: 0.85; white-space: nowrap; }
+.mb-clock { font: 400 13px -apple-system, BlinkMacSystemFont, system-ui, sans-serif; font-variant-numeric: tabular-nums; opacity: 0.9; white-space: nowrap; }
 
 /* --- the live pill --- */
+/* Parity with main.swift's status item: dark translucent pill, no tier border ring —
+   only the bolt is orange, and only the $/hr run tints by burn tier. */
 
 .tb-pill {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 3.5px 10px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
+  gap: 5px;
+  padding: 2px 9px;
+  border: 0;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.07);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.09);
-  font: 600 11.5px var(--mono);
+  background: rgba(0, 0, 0, 0.32);
+  font: 600 12.5px -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
   letter-spacing: -0.01em;
   cursor: pointer;
   white-space: nowrap;
-  transition: background-color 0.2s, border-color 0.3s, color 0.3s, transform 0.15s;
+  transition: background-color 0.2s, color 0.3s, transform 0.15s;
 }
-.tb-pill:hover { background: rgba(255, 255, 255, 0.13); }
+.tb-pill:hover { background: rgba(0, 0, 0, 0.45); }
 .tb-pill:active { transform: scale(0.97); }
 .tb-pill .bolt { cursor: pointer; line-height: 1; transition: transform 0.25s; }
 .tb-pill .bolt:hover { transform: scale(1.18); }
-.pill-dot { opacity: 0.45; }
-.t-calm { color: #e9e3d6; }
-.t-calm .bolt { color: var(--amber); }
-.t-warm {
-  color: var(--amber);
-  border-color: rgba(255, 179, 64, 0.42);
-  background: rgba(255, 179, 64, 0.10);
-}
-.t-warm .bolt { color: var(--amber); }
-.t-hot {
-  color: var(--hot);
-  border-color: rgba(255, 92, 71, 0.48);
-  background: rgba(255, 92, 71, 0.12);
-}
-.t-hot .bolt { color: var(--hot); }
+.pill-dot { opacity: 0.5; }
+.tb-pill .bolt { color: #ff9f0a; }
+.t-warm #tbCost { color: #ff9f0a; }
+.t-hot #tbCost { color: #ff453a; }
 
-/* --- dropdown menu --- */
+/* --- dropdown menu (native NSMenu parity) --- */
 
 .tb-menu {
   position: absolute;
   top: 31px;
   right: 14px;
   z-index: 2;
-  width: min(330px, calc(100% - 28px));
+  width: min(306px, calc(100% - 28px));
   max-height: calc(100% - 38px);
   overflow-y: auto;
   padding: 5px;
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.14);
   border-radius: 10px;
-  background: rgba(30, 29, 33, 0.88);
-  -webkit-backdrop-filter: blur(22px) saturate(160%);
-  backdrop-filter: blur(22px) saturate(160%);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.10),
-    0 18px 40px rgba(0, 0, 0, 0.55),
-    0 4px 12px rgba(0, 0, 0, 0.35);
+  background: rgba(36, 36, 38, 0.90);
+  -webkit-backdrop-filter: blur(24px) saturate(150%);
+  backdrop-filter: blur(24px) saturate(150%);
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.55);
+  font: 400 13px/1.35 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
   opacity: 0;
   visibility: hidden;
   transform: translateY(-9px) scale(0.95);
@@ -694,12 +686,12 @@ code {
 }
 .tb-menu.dash-mode { width: min(352px, calc(100% - 28px)); }
 
-.mi { padding: 4.5px 10px; border-radius: 6px; }
+.mi { padding: 4px 10px; border-radius: 6px; }
 .mi.sep {
   height: 1px;
   padding: 0;
   margin: 4px 6px;
-  background: rgba(255, 255, 255, 0.09);
+  background: rgba(255, 255, 255, 0.10);
 }
 button.mi { cursor: pointer; }
 .tb-row {
@@ -709,53 +701,51 @@ button.mi { cursor: pointer; }
   gap: 10px;
   width: 100%;
 }
-.tb-row:hover { background: rgba(255, 179, 64, 0.16); }
-.tb-row .sc { flex: none; color: rgba(255, 255, 255, 0.45); font: 600 11px var(--mono); }
+.tb-row:hover { background: rgba(255, 255, 255, 0.10); }
+.tb-row .sc { flex: none; color: rgba(235, 235, 245, 0.45); font-size: 12.5px; }
 
 /* summary block */
 .tb-summary { display: block; width: 100%; transition: background-color 0.15s; }
-.tb-summary:hover { background: rgba(255, 179, 64, 0.10); }
-.sum-head { display: block; font-size: 12.5px; font-weight: 680; letter-spacing: -0.01em; }
-.sum-head .sum-val { color: var(--amber); font-variant-numeric: tabular-nums; }
-.sum-detail { display: block; margin-top: 7px; color: rgba(242, 237, 226, 0.62); font: 11px var(--mono); }
-.tb-hint { color: rgba(255, 255, 255, 0.45); font: 10.5px var(--mono); letter-spacing: 0.02em; }
-.tb-status { color: rgba(255, 255, 255, 0.55); font: 11px var(--mono); }
-.tb-status #tbStatusLabel { color: rgba(255, 255, 255, 0.8); }
-.tb-status #tbStatusLabel.is-busy { color: var(--amber); }
+.tb-summary:hover { background: rgba(255, 255, 255, 0.10); }
+.sum-head { display: block; font-size: 13px; color: rgba(235, 235, 245, 0.6); }
+.sum-head .sum-val { color: #ff9f0a; font-weight: 600; font-variant-numeric: tabular-nums; }
+.sum-detail { display: block; margin-top: 5px; color: rgba(235, 235, 245, 0.6); font-size: 12px; font-variant-numeric: tabular-nums; }
+.tb-hint { padding-inline-start: 21px; color: rgba(235, 235, 245, 0.6); font-size: 12px; }
+.tb-status { color: rgba(235, 235, 245, 0.6); font-size: 12.5px; }
+.tb-status #tbStatusLabel.is-busy { color: rgba(255, 255, 255, 0.82); }
 .tb-status #tbPolled { font-variant-numeric: tabular-nums; }
 
-/* sparkline */
-.spark { display: flex; align-items: flex-end; gap: 3px; height: 46px; margin: 8px 2px 9px; }
+/* sparkline: compact 16px block-bar ramp, like the app's ▁▂▃▅▆█ run —
+   muted gray bars, the peak (current) bucket in systemOrange */
+.spark { display: flex; align-items: flex-end; gap: 2px; height: 16px; margin: 6px 0 7px; }
 .spark i {
-  flex: 1;
+  flex: 1 0 auto;
+  width: 5px;
   min-height: 2px;
   height: calc(var(--h, 0) * 100%);
-  border-radius: 2px 2px 1px 1px;
-  background: linear-gradient(180deg, var(--amber), var(--ember));
-  opacity: 0.88;
-  transition: height 0.38s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.3s;
+  border-radius: 1px;
+  background: rgba(255, 255, 255, 0.55);
+  transition: height 0.38s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.3s;
 }
-.spark i:last-child { opacity: 1; box-shadow: 0 0 10px rgba(255, 179, 64, 0.55); }
+.spark i.peak { background: #ff9f0a; }
 
-/* top models */
+/* top models: uniform label ink, shared name column — like the real menu rows */
 .tb-models { display: flex; flex-direction: column; gap: 1px; }
 .models-title {
-  padding-top: 5px;
-  color: rgba(255, 255, 255, 0.38);
-  font: 600 10px var(--mono);
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
+  padding-top: 4px;
+  color: rgba(235, 235, 245, 0.6);
+  font-size: 12px;
 }
 .model {
-  display: grid;
-  grid-template-columns: minmax(7.5rem, 1fr) 4.9rem 3.2rem;
-  align-items: baseline;
-  font: 11.5px var(--mono);
+  display: block;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  color: rgba(255, 255, 255, 0.88);
   padding-block: 2.5px;
+  white-space: nowrap;
 }
-.m-name { color: rgba(255, 255, 255, 0.88); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.m-tok { text-align: right; color: rgba(255, 255, 255, 0.55); }
-.m-cost { text-align: right; color: var(--amber); font-variant-numeric: tabular-nums; }
+.m-name { display: inline-block; min-width: 15ch; margin-right: 10px; }
+.m-line { color: inherit; }
 @keyframes modelRise {
   from { opacity: 0; transform: translateY(4px); }
   to { opacity: 1; transform: none; }
@@ -763,9 +753,9 @@ button.mi { cursor: pointer; }
 .model.enter { animation: modelRise 0.3s cubic-bezier(0.22, 1, 0.36, 1) both; }
 
 /* toggle rows */
-.tb-toggle .tick { display: inline-block; width: 15px; color: var(--amber); font-weight: 700; }
+.tb-toggle .tick { display: inline-block; width: 16px; color: rgba(255, 255, 255, 0.9); font-weight: 400; }
 .tb-toggle:not(.is-on) .tick { visibility: hidden; }
-.tb-toggle:hover { background: rgba(255, 179, 64, 0.16); }
+.tb-toggle:hover { background: rgba(255, 255, 255, 0.10); }
 
 /* --- inline dashboard view --- */
 
@@ -858,7 +848,7 @@ button.mi { cursor: pointer; }
 /* --- demo responsive + motion --- */
 
 @media (max-width: 36rem) {
-  .demo { font-size: 11.5px; min-height: 490px; }
+  .demo { font-size: 12.5px; min-height: 525px; }
   .mb-left { gap: 8px; }
   .mb-item { display: none; }
   .mb-clock { display: none; }
