@@ -102,8 +102,8 @@ do_build() {
   <key>CFBundleIdentifier</key><string>local.tokenburn</string>
   <key>CFBundleExecutable</key><string>TokenBurn</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>1.7</string>
-  <key>CFBundleVersion</key><string>9</string>
+  <key>CFBundleShortVersionString</key><string>1.8</string>
+  <key>CFBundleVersion</key><string>10</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>LSUIElement</key><true/>
   <key>NSAppTransportSecurity</key>

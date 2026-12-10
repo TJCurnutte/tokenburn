@@ -83,6 +83,17 @@ func refreshRow(_ app: AppDelegate) -> RefreshRowView {
     return view
 }
 
+/// The Top Models block's custom view — the one menu item whose view draws the period's
+/// most-used models (a keep-open row; content is fed in place, never via menu.items).
+func topModelsView(_ app: AppDelegate) -> TopModelsView {
+    guard let item = app.menu.items.first(where: { $0.view is TopModelsView }),
+          let view = item.view as? TopModelsView else {
+        fputs("FAIL: top models view missing\n", stderr)
+        exit(1)
+    }
+    return view
+}
+
 /// Top-level items plus every submenu item, depth-first (the network-symbol sweep must
 /// see inside any future submenu).
 func allMenuItems(_ items: [NSMenuItem]) -> [NSMenuItem] {
@@ -144,9 +155,9 @@ withApp { app in
     near(rates.totals.all.fresh / rates.window.span, 217, "cache must not inflate burn")
     near(rates.five.completion / 300, 43.4, "five-minute average from the same anchor")
     check(rates.totals.groups["fixture"] != nil, "per-source totals survive the condensing")
-    // One menu, no submenu: summary block + hint + status (+ warnings) + separator + 10 controls.
+    // One menu, no submenu: summary block + hint + status (+ warnings) + top models + separator + 10 controls.
     check(app.menu.items.allSatisfy { $0.submenu == nil }, "one menu, no submenu")
-    check(app.menu.items.count == 14, "one compact menu (summary block, hint, status, separator, 10 controls)")
+    check(app.menu.items.count == 15, "one compact menu (summary block, hint, status, top models, separator, 10 controls)")
     check(app.menu.items.contains { $0.title.contains("click to cycle · day/week/month/year") }, "cycle hint row present")
     for name in ["Open Dashboard…", "Refresh Now", "Copy Summary", "Export CSV…", "Open History File", "Preferences…",
                  "Notification Settings…", "Burn-spike alerts", "Launch at Login", "Quit TokenBurn"] {
@@ -173,6 +184,14 @@ withApp { app in
     let dashIdx = app.menu.items.firstIndex { $0.title == "Open Dashboard…" }!
     check(app.menu.items[dashIdx - 1].isSeparatorItem && app.menu.items[dashIdx + 1].title == "Refresh Now",
           "Open Dashboard… sits right after the separator and right before Refresh Now")
+    // The Top Models block is one keep-open view item sitting immediately above that
+    // separator — hence above Open Dashboard… and Refresh Now. With no model usage in
+    // the period it hides and collapses to zero height (no empty menu row).
+    check(app.menu.items[dashIdx - 2].view is TopModelsView,
+          "top models view sits right above the actions separator (above Open Dashboard… / Refresh Now)")
+    let top = topModelsView(app)
+    check(top.rowAttrs.isEmpty && top.headerAttr.length == 0, "empty period renders no top-models rows")
+    check(top.isHidden && top.frame.height == 0, "empty top-models view collapses to zero height")
     check(app.menu.items.last?.title == "Quit TokenBurn", "quit stays last")
     check(app.menu.items.first { $0.title == "Refresh Now" }?.keyEquivalent == "r", "⌘R equivalent retained")
     check(app.menu.items.first { $0.title == "Open Dashboard…" }?.keyEquivalent == "d", "⌘D equivalent for Open Dashboard…")
@@ -478,7 +497,7 @@ withApp(history: "legacy.json") { app in
     check(summary.detailAttr.string.contains("$1.25 burned") && summary.detailAttr.string.contains("2 reqs"),
           "detail line shows period spend and requests")
     check(!summary.detailAttr.string.contains("top:"), "detail line omits the top app when none is attributed")
-    check(app.menu.items.count == 14, "history data lives inside the summary view (menu stays compact)")
+    check(app.menu.items.count == 15, "history data lives inside the summary view (menu stays compact)")
     // In-place stability on an open menu: live per-source attribution (credit) never
     // touches the day aggregate, so the summary must stay put; structure stays frozen.
     // (The aggregate only moves via the server daily-refresh path; the in-place redraw
@@ -515,6 +534,61 @@ withApp { app in
     UserDefaults.standard.set("1 Week", forKey: "historyRange")
 }
 print("PASS: summary cycle contract — day → week → month → year → back, persisted on historyRange")
+
+// Top Models block: the period's most-used models in the menu, right above the actions
+// separator. The helper on HistoryStore is the single shared calculation with the
+// dashboard's per-range rollup: tokens descending, spend tie-breaker, capped at five
+// for the menu while the dashboard takes the full ranked list.
+do {
+    let url = testDir.appendingPathComponent("topmodels.json")
+    let day = HistoryStore.dayKey.string(from: Date())
+    let record = "{\"tokens\":15500,\"spend\":20.1,\"requests\":70,\"models\":[" +
+        "[\"anthropic/claude-opus-4-1\",3.0,5000],[\"openai/gpt-5\",2.5,4000]," +
+        "[\"anthropic/claude-sonnet-tie-hi\",9.0,3000],[\"openai/gpt-tie-lo\",4.0,3000]," +
+        "[\"anthropic/claude-haiku-4\",1.0,2000],[\"openai/gpt-4o-mini\",0.5,1000],[\"openai/o3\",0.1,500]]}"
+    try Data("{\"\(day)\":\(record)}".utf8).write(to: url)
+    withApp(history: "topmodels.json") { app in
+        let top = app.history.topModels(.week)
+        check(top.count == 5, "top-models helper caps at five (7 fixture models)")
+        check(top.map { $0.tokens } == [5000, 4000, 3000, 3000, 2000], "top models sorted by tokens descending")
+        check(top[2].name == "anthropic/claude-sonnet-tie-hi" && top[3].name == "openai/gpt-tie-lo",
+              "equal tokens tie-break on spend descending")
+        check(!top.contains { $0.name == "openai/gpt-4o-mini" || $0.name == "openai/o3" },
+              "models past the cap stay out")
+        check(app.history.topModels(.day).map { $0.tokens } == top.map { $0.tokens },
+              "1 Day window over the same fixture day ranks identically")
+        guard let stats = (try? JSONSerialization.jsonObject(with: Data(app.dashboardStatsJSON().utf8))) as? [String: Any],
+              let ranges = stats["ranges"] as? [String: Any],
+              let weekRange = ranges["1 Week"] as? [String: Any],
+              let dashModels = weekRange["models"] as? [[String: Any]] else {
+            fputs("FAIL: dashboard stats missing ranges/1 Week/models\n", stderr)
+            exit(1)
+        }
+        check(dashModels.count == 7, "dashboard rollup keeps every model (uncapped shared helper)")
+        check((dashModels.first?["name"] as? String) == "anthropic/claude-opus-4-1",
+              "dashboard ranks models by the same shared helper")
+        app.rebuild(rates: tick(app))
+        app.menuOpen = true
+        let view = topModelsView(app)
+        check(view.headerAttr.string == "  Top models", "muted top-models header")
+        check(view.rowAttrs.count == 5, "menu block renders five compact model rows")
+        check(view.rowAttrs[0].string == "  claude-opus-4-1        5.0k tok · $3.00",
+              "first model row formats name · tokens · spend")
+        check(view.rowAttrs[2].string == "  claude-sonnet-tie-hi   3.0k tok · $9.00",
+              "tie row keeps the spend segment")
+        check(!view.rowAttrs.contains { $0.string.contains("gpt-4o-mini") || $0.string.contains("o3") },
+              "menu block drops models past the cap")
+        check(view.headerAttr.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor
+            == NSColor.secondaryLabelColor, "top-models header is muted")
+        // The block is a menu item whose view sits right above the separator, so open
+        // menus can cycle periods with 2 vs 5 models without touching menu.items.
+        let layout = itemIdentityPath(app.menu.items)
+        app.cycleSummarySpan()
+        check(itemIdentityPath(app.menu.items) == layout, "cycling periods never mutates the open menu structure")
+        check(topModelsView(app) === view, "the top-models view is updated in place across cycles")
+    }
+}
+print("PASS: top-models helper caps at five, ties on spend; menu block renders compact rows")
 
 // P0: relaunch re-credit — reqs is in-memory only, so a relaunch re-ingests the
 // deep-sweep window as first-seen. The per-day credit watermark must keep bySource

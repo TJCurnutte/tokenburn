@@ -1735,6 +1735,46 @@ final class HistoryStore {
         return lines
     }
 
+    /// One aggregated model bucket for a span: the day-level accruals in DayRec.models
+    /// summed across the span's UTC day window. The legacy grokTokens estimate is not
+    /// part of models, so it can never leak into these totals.
+    struct ModelTotal: Equatable {
+        var name: String
+        var tokens: Double
+        var spend: Double
+    }
+
+    /// Per-model totals across the span's UTC day window, sorted by tokens descending
+    /// with a spend tie-breaker, capped at `limit`. The single top-models calculation
+    /// shared by the menu's Top Models block (limit 5) and the dashboard's per-range
+    /// model rollup (limit .max, which ranks nothing differently).
+    func topModels(_ r: Span, limit: Int = 5) -> [ModelTotal] {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "UTC")!
+        let end = cal.startOfDay(for: Date())
+        let first = cal.date(byAdding: .day, value: -(r.spanDays - 1), to: end) ?? end
+        var byModel: [String: (tokens: Double, spend: Double)] = [:]
+        var day = first
+        while day <= end {
+            if let rec = days[Self.dayKey.string(from: day)] {
+                for m in rec.models {
+                    var agg = byModel[m.name] ?? (0, 0)
+                    agg.tokens += m.tokens
+                    agg.spend += m.spend
+                    byModel[m.name] = agg
+                }
+            }
+            guard let next = cal.date(byAdding: .day, value: 1, to: day) else { break }
+            day = next
+        }
+        let totals = byModel.map { ModelTotal(name: $0.key, tokens: $0.value.tokens, spend: $0.value.spend) }
+            .sorted { a, b in
+                if a.tokens != b.tokens { return a.tokens > b.tokens }
+                return a.spend > b.spend
+            }
+        return Array(totals.prefix(limit))
+    }
+
     private func saveSoon() {
         // Schedule once so continuous updates cannot starve the save.
         guard !onceMode, saveTimer == nil else { return }
@@ -2299,6 +2339,70 @@ final class RefreshRowView: NSView {
     override func accessibilityLabel() -> String? { refreshing ? "Refreshing" : "Refresh Now" }
 }
 
+/// The Top 5 most-used models for the summary period, drawn by one custom view set as
+/// an NSMenuItem.view right above the actions separator. Like the summary block, a view
+/// item's mouseDown never triggers the menu's auto-dismiss, and content is fed in place
+/// by the AppDelegate (menu open, 1s tick, cycle click) — the menu's item structure
+/// never changes while open, so cycling between periods with 2 vs 5 models cannot
+/// add/remove rows. With no model usage in the period the view collapses to zero
+/// height, so the menu carries no empty row.
+final class TopModelsView: NSView {
+    /// The exact attributed rows the view draws. Exposed for QA: the muted "Top models"
+    /// header run and the monospaced per-model rows.
+    private(set) var headerAttr = NSAttributedString()
+    private(set) var rowAttrs: [NSAttributedString] = []
+
+    private static let side: CGFloat = 10
+    private static let pad: CGFloat = 4
+    private static let gap: CGFloat = 2
+
+    override var isFlipped: Bool { true }
+
+    /// Refresh the drawn content. The frame only ever grows within one open session
+    /// (the menu does not reflow while visible — same constraint as SummaryBlockView),
+    /// so a period cycling into fewer rows leaves the extra height blank until the
+    /// next open. A nil header with no rows hides the view (zero height on first build).
+    func configure(header: NSAttributedString?, rows: [NSAttributedString]) {
+        let header = header ?? NSAttributedString()
+        let same = header.isEqual(headerAttr) && rows.elementsEqual(rowAttrs) { $0.isEqual($1) }
+        headerAttr = header
+        rowAttrs = rows
+        isHidden = header.length == 0 && rows.isEmpty
+        guard !same else { return }
+        if !isHidden {
+            let width = max(headerAttr.size().width, rows.map { $0.size().width }.max() ?? 0) + 2 * Self.side
+            let height = Self.pad + ceil(headerAttr.size().height) + Self.gap
+                        + rows.reduce(0) { $0 + ceil($1.size().height) }
+                        + CGFloat(max(0, rows.count - 1)) * Self.gap + Self.pad
+            if frame.size.width < width || frame.size.height < height {
+                frame.size = NSSize(width: max(frame.size.width, width), height: max(frame.size.height, height))
+            }
+        }
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        var y = Self.pad
+        if headerAttr.length > 0 {
+            headerAttr.draw(at: NSPoint(x: Self.side, y: y))
+            y += ceil(headerAttr.size().height) + Self.gap
+        }
+        for row in rowAttrs {
+            row.draw(at: NSPoint(x: Self.side, y: y))
+            y += ceil(row.size().height) + Self.gap
+        }
+    }
+
+    // VoiceOver: the block reads as one static text element listing the period's most
+    // used models, not a set of loose rows.
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { .staticText }
+    override func accessibilityLabel() -> String? { "Top models" }
+    override func accessibilityValue() -> Any? {
+        rowAttrs.map { $0.string }.joined(separator: "\n")
+    }
+}
+
 // MARK: - App
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
@@ -2365,6 +2469,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// The open menu's keep-open rows (nil whenever the menu is closed — items are
     /// rebuilt on every open).
     private weak var summaryViewRef: SummaryBlockView?
+    private weak var topModelsRef: TopModelsView?
     private weak var refreshRowRef: RefreshRowView?
     /// Built-in local dashboard: a loopback-only HTTP server serving the live snapshot.
     /// The stats closure hops to the main queue — the dashboard queue never touches
@@ -2603,7 +2708,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// period, that period's daily-bars sparkline, and a compact muted detail line
     /// (spend · requests · top app). Called on menu open (rebuild), on every 1s tick
     /// while the menu is open (updateLiveMenuItems), and after each cycle click — so an
-    /// open menu always shows fresh history numbers.
+    /// open menu always shows fresh history numbers. The Top Models block rides the
+    /// same call sites via feedTopModelsView().
     func feedSummaryView() {
         guard let view = summaryViewRef else { return }
         let histPending = history.loadPending
@@ -2613,6 +2719,59 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         view.configure(summary: summaryAttributed(span: summarySpan, tokens: tokens),
                        bars: attributedBars(chart.bars, peakIdx: chart.peakIdx, prefix: "  "),
                        detail: detail.isEmpty ? nil : detailRow(detail))
+        feedTopModelsView()
+    }
+
+    /// The open menu's Top Models block — the same (revision, period) memoization as the
+    /// summary detail line, so unchanged history is recognized without rescanning the
+    /// day dict on every 1s tick.
+    private var topModelsCache: (rev: Int, span: HistoryStore.Span, list: [HistoryStore.ModelTotal])?
+
+    /// Feed the Top Models block: a muted "Top models" header plus up to five compact
+    /// monospaced rows — name · tokens · spend — for the current summary period, or
+    /// nothing when the period has no per-model usage (the view hides, keeping the menu
+    /// compact). Consumes the same shared HistoryStore.topModels calculation as the
+    /// dashboard's per-range rollup, so the two surfaces can never drift.
+    func feedTopModelsView() {
+        guard let view = topModelsRef else { return }
+        if history.loadPending {
+            view.configure(header: nil, rows: [])
+            return
+        }
+        let models: [HistoryStore.ModelTotal]
+        if let c = topModelsCache, c.rev == history.historyRevision, c.span == summarySpan {
+            models = c.list
+        } else {
+            models = history.topModels(summarySpan)
+            topModelsCache = (history.historyRevision, summarySpan, models)
+        }
+        guard !models.isEmpty else {
+            view.configure(header: nil, rows: [])
+            return
+        }
+        let width = min(models.map { Self.shortModelName($0.name).count }.max() ?? 0, 24)
+        view.configure(header: styledRun("  Top models", .secondaryLabelColor),
+                       rows: models.map { topModelRow($0, nameWidth: width) })
+    }
+
+    /// One compact menu row for a top model: display name padded to the block's shared
+    /// column, then tokens and — when the model billed anything — its spend.
+    private func topModelRow(_ m: HistoryStore.ModelTotal, nameWidth: Int) -> NSAttributedString {
+        var text = "  " + Self.shortModelName(m.name)
+            .padding(toLength: max(nameWidth, 1), withPad: " ", startingAt: 0) + "   "
+        text += bigFmt(m.tokens) + " tok"
+        if m.spend > 0 { text += " · " + money(m.spend) }
+        return styledRun(text, .labelColor)
+    }
+
+    /// Menu display name for a model: strip the common provider prefixes
+    /// ("anthropic/claude-…" → "claude-…") and cap the length for the compact row.
+    private static func shortModelName(_ name: String, max: Int = 24) -> String {
+        let prefixes = ["anthropic/", "openai/", "google/", "meta-llama/", "mistralai/",
+                        "deepseek-ai/", "x-ai/", "qwen/", "moonshotai/", "bedrock/", "azure/", "amazon/"]
+        let stripped = prefixes.first(where: { name.hasPrefix($0) })
+            .map { String(name.dropFirst($0.count)) } ?? name
+        return stripped.count > max ? String(stripped.prefix(max - 1)) + "…" : stripped
     }
 
     /// Compact period details under the sparkline: "$12.40 burned · 4.2k reqs · top:
@@ -2870,7 +3029,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// the menu is open AND nothing is highlighted (refresh() holds the gate — the same
     /// one the per-tick full rebuild used). Structure is frozen from menuWillOpen: this
     /// never adds, removes, or reorders items. The live surfaces are the status row and
-    /// the summary block view (fed via feedSummaryView); the warning rows are static.
+    /// the summary block view (fed via feedSummaryView, which also feeds the Top Models
+    /// block); the warning rows are static.
     func updateLiveMenuItems(_ rates: LiveRates) {
         for item in menu.items {
             guard let tag = item.representedObject as? String, tag == MenuLive.status else { continue }
@@ -3012,6 +3172,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         line(statusRow(window), live: MenuLive.status)
         if let e = litellm.deepIssue { line(plainRow("⚠︎ \(e)")) }
         if let w = Config.baseURLWarning { line(plainRow("⚠︎ \(w)")) }
+
+        // Top 5 models for the selected period: one keep-open view item sitting right
+        // above the actions separator (above Open Dashboard… / Refresh Now). Fed in
+        // place by feedSummaryView — menu open, 1s tick, each cycle click — so cycling
+        // between periods with 2 vs 5 models never mutates menu.items while open.
+        let topView = TopModelsView()
+        topView.toolTip = "Most-used models for the selected range."
+        let topItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+        topItem.view = topView
+        menu.addItem(topItem)
+        topModelsRef = topView
+        feedTopModelsView()
         menu.addItem(.separator())
 
         // Open Dashboard… — the built-in local dashboard in the default browser; the
@@ -3977,7 +4149,6 @@ extension AppDelegate {
         let end = cal.startOfDay(for: Date())
         let first = cal.date(byAdding: .day, value: -(span.spanDays - 1), to: end) ?? end
         var tokens = 0.0, completion = 0.0, spend = 0.0, requests = 0.0
-        var byModel: [String: (tokens: Double, spend: Double)] = [:]
         var daily: [[String: Any]] = []
         var day = first
         while day <= end {
@@ -3987,14 +4158,6 @@ extension AppDelegate {
             completion += rec?.completion ?? 0
             spend += rec?.spend ?? 0
             requests += rec?.requests ?? 0
-            if let rec = rec {
-                for m in rec.models {
-                    var agg = byModel[m.name] ?? (0, 0)
-                    agg.tokens += m.tokens
-                    agg.spend += m.spend
-                    byModel[m.name] = agg
-                }
-            }
             daily.append(["date": key, "tokens": rec?.tokens ?? 0,
                           "spend": rec?.spend ?? 0, "requests": rec?.requests ?? 0])
             guard let next = cal.date(byAdding: .day, value: 1, to: day) else { break }
@@ -4004,14 +4167,9 @@ extension AppDelegate {
             ["name": $0.name, "tokens": $0.tokens, "spend": $0.spend,
              "sharePct": tokens > 0 ? $0.tokens / tokens * 100 : 0]
         }
-        var modelList: [(name: String, tokens: Double, spend: Double)] = []
-        for (name, agg) in byModel {
-            modelList.append((name, agg.tokens, agg.spend))
-        }
-        modelList.sort { a, b in
-            if a.tokens != b.tokens { return a.tokens > b.tokens }
-            return a.spend > b.spend
-        }
+        // Same aggregation, ordering and cap the menu's Top Models block uses — one
+        // shared calculation on HistoryStore, so the two surfaces can never drift.
+        let modelList = history.topModels(span, limit: Int.max)
         var models: [[String: Any]] = []
         for m in modelList {
             let estimate = DashboardServer.estimateDirectPrice(model: m.name, tokens: m.tokens, actualSpend: m.spend)

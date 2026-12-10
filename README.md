@@ -10,7 +10,7 @@
 
 [![macOS](https://img.shields.io/badge/macOS-13%2B-black?logo=apple&logoColor=white)](https://tokenburn.neural-forge.io)
 [![Swift](https://img.shields.io/badge/Swift-5-orange?logo=swift&logoColor=white)](/main.swift)
-[![Version](https://img.shields.io/badge/version-1.7-blue)](https://tokenburn.neural-forge.io)
+[![Version](https://img.shields.io/badge/version-1.8-blue)](https://tokenburn.neural-forge.io)
 [![Download](https://img.shields.io/badge/download-zip-success)](https://tokenburn.neural-forge.io/downloads/TokenBurn.zip)
 [![Stars](https://img.shields.io/github/stars/TJCurnutte/tokenburn?style=social)](https://github.com/TJCurnutte/tokenburn/stargazers)
 [![Sponsor](https://img.shields.io/badge/sponsor-%E2%9D%A4-pink?logo=github)](https://github.com/sponsors/TJCurnutte)
