@@ -26,12 +26,14 @@
   <script type="application/ld+json">
   [
     {"@context":"https://schema.org","@type":"WebSite","name":"TokenBurn","url":"https://tokenburn.neural-forge.io/"},
-    {"@context":"https://schema.org","@type":"SoftwareApplication","name":"TokenBurn","operatingSystem":"macOS 13 or later","applicationCategory":"UtilitiesApplication","softwareVersion":"1.8","url":"https://tokenburn.neural-forge.io/","downloadUrl":"https://tokenburn.neural-forge.io/downloads/TokenBurn.zip","description":"TokenBurn shows your LiteLLM token usage live in the macOS menu bar: live tok/s and $/hr in the status bar, and one menu with tokens burned per day, week, month, or year — click to cycle, sparkline included. Free and open source.","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"author":{"@type":"Person","name":"Travis Curnutte"},"sameAs":["https://github.com/TJCurnutte/tokenburn"]},
+    {"@context":"https://schema.org","@type":"SoftwareApplication","name":"TokenBurn","operatingSystem":"macOS 13 or later","applicationCategory":"UtilitiesApplication","softwareVersion":"1.8","dateModified":"2026-12-10","screenshot":"https://tokenburn.neural-forge.io/app-menu.png","codeRepository":"https://github.com/TJCurnutte/tokenburn","featureList":["Live output tok/s and color-coded $/hr in the macOS menu bar","One flat menu with click-to-cycle Day, Week, Month, and Year burn totals and sparkline","Top 5 most used models per period","Built-in local HTTP dashboard (127.0.0.1) comparing Direct API list price vs. actual burned","Single Swift file, zero dependencies, local-only history with CSV export"],"url":"https://tokenburn.neural-forge.io/","downloadUrl":"https://tokenburn.neural-forge.io/downloads/TokenBurn.zip","description":"TokenBurn shows your LiteLLM token usage live in the macOS menu bar: live tok/s and $/hr in the status bar, and one menu with tokens burned per day, week, month, or year — click to cycle, sparkline included. Free and open source.","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"author":{"@type":"Person","name":"Travis Curnutte"},"sameAs":["https://github.com/TJCurnutte/tokenburn"]},
     {"@context":"https://schema.org","@type":"FAQPage","mainEntity":[
       {"@type":"Question","name":"What is TokenBurn?","acceptedAnswer":{"@type":"Answer","text":"A free, open-source macOS menu bar app that shows your LiteLLM token usage live: your tok/s and $/hr in the status bar and tokens burned per day, week, month, or year in one menu."}},
       {"@type":"Question","name":"How do I monitor LiteLLM token usage on macOS?","acceptedAnswer":{"@type":"Answer","text":"Install TokenBurn, point it at your LiteLLM proxy URL, and choose the file holding your LITELLM_API_KEY. Your burn rate appears in the menu bar right away."}},
       {"@type":"Question","name":"Does TokenBurn collect my data?","acceptedAnswer":{"@type":"Answer","text":"No. TokenBurn talks only to the LiteLLM proxy you configure, and usage history stays on your Mac as a local file."}},
-      {"@type":"Question","name":"What does the summary in the menu show?","acceptedAnswer":{"@type":"Answer","text":"Tokens burned over the last day, week, month, or year. Click the summary row to cycle through the periods; a sparkline charts the selected one. Your live output rate stays in the status bar."}}
+      {"@type":"Question","name":"What does the summary in the menu show?","acceptedAnswer":{"@type":"Answer","text":"Tokens burned over the last day, week, month, or year. Click the summary row to cycle through the periods; a sparkline charts the selected one. Your live output rate stays in the status bar."}},
+      {"@type":"Question","name":"How do I see what my AI agents are costing per hour?","acceptedAnswer":{"@type":"Answer","text":"TokenBurn displays your live $/hr right next to tok/s in the macOS menu bar and color-codes it by burn tier: default ink under $1/hr, amber from $1 to $5/hr, and red at $5/hr or above."}},
+      {"@type":"Question","name":"Does TokenBurn include a local usage dashboard?","acceptedAnswer":{"@type":"Answer","text":"Yes. TokenBurn automatically runs a loopback-only dashboard on 127.0.0.1 that opens from the menu bar (Open Dashboard…, ⌘D), showing per-application usage, top models, daily charts, and Direct API list price versus actual burned."}}
     ]}
   ]
   </script>
@@ -92,12 +94,94 @@
       </div>
 
       <figure class="preview">
-        <div class="bezel">
-          <img src="app-menu.png"
-               alt="TokenBurn's one menu open in the macOS menu bar: a tokens-burned summary that cycles between day, week, month, and year on click, a sparkline of the selected period, LiteLLM connection status, and quick actions"
-               width="1052" height="1120">
+        <div class="bezel demo-bezel">
+          <div class="demo" id="tbDemo" role="group"
+               aria-label="Interactive demo of TokenBurn's menu bar: a live status pill ticking tok/s and $/hr, and a dropdown menu with a tokens-burned summary that cycles day, week, month, and year, a sparkline, top models, and quick actions">
+            <div class="menubar">
+              <div class="mb-left">
+                <span class="mb-appicon" aria-hidden="true">
+                  <svg viewBox="0 0 16 16" width="11" height="11" aria-hidden="true">
+                    <circle cx="5.9" cy="6.4" r="1" fill="#0e2a4d"/><circle cx="10.1" cy="6.4" r="1" fill="#0e2a4d"/>
+                    <path d="M5.2 9.5c1.7 1.5 3.9 1.5 5.6 0" fill="none" stroke="#0e2a4d" stroke-width="1.2" stroke-linecap="round"/>
+                  </svg>
+                </span>
+                <span class="mb-name">TokenBurn</span>
+                <span class="mb-item">File</span>
+                <span class="mb-item">Edit</span>
+                <span class="mb-item">View</span>
+              </div>
+              <div class="mb-right">
+                <span class="tb-pill t-calm" id="tbPill" role="button" tabindex="0" aria-expanded="true" aria-controls="tbMenu"
+                      title="TokenBurn — click to open or close the menu">
+                  <span class="bolt" id="tbBolt" title="Click to test burn tiers">⚡︎</span><span id="tbRate">168 tok/s</span><span class="pill-dot" aria-hidden="true">·</span><span id="tbCost">$0.42/hr</span>
+                </span>
+                <span class="mb-icons" aria-hidden="true">
+                  <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round">
+                    <path d="M2.2 6.2a8.2 8.2 0 0 1 11.6 0M4.7 8.7a4.7 4.7 0 0 1 6.6 0"/>
+                    <circle cx="8" cy="12.4" r="1" fill="currentColor" stroke="none"/>
+                  </svg>
+                  <svg viewBox="0 0 22 12" width="20" height="11" fill="none" stroke="currentColor" stroke-width="1.2">
+                    <rect x="1" y="1.5" width="17" height="9" rx="2.4"/>
+                    <rect x="2.7" y="3.2" width="12.6" height="5.6" rx="1.2" fill="currentColor" stroke="none" opacity="0.85"/>
+                    <path d="M20 4.4v3.2" stroke-linecap="round"/>
+                  </svg>
+                </span>
+                <span class="mb-clock" id="tbClock">10:42 AM</span>
+              </div>
+            </div>
+
+            <div class="tb-menu open" id="tbMenu" role="group" aria-label="TokenBurn menu">
+              <div id="tbMenuBody">
+                <button class="mi tb-summary" id="tbSummary" type="button" title="Click to cycle: day, week, month, year">
+                  <span class="sum-head">Tokens burned · <span id="tbPeriod">1 Week</span>: <span class="sum-val" id="tbTotal">15.74B tok</span></span>
+                  <span class="spark" id="tbSpark" aria-hidden="true">
+                    <i style="--h:.42"></i><i style="--h:.38"></i><i style="--h:.55"></i><i style="--h:.47"></i><i style="--h:.62"></i><i style="--h:.51"></i><i style="--h:.44"></i><i style="--h:.58"></i><i style="--h:.66"></i><i style="--h:.52"></i><i style="--h:.71"></i><i style="--h:.63"></i><i style="--h:.78"></i><i style="--h:.84"></i>
+                  </span>
+                  <span class="sum-detail" id="tbDetail">$11.03 burned · 142k reqs · top: Factory Droid</span>
+                </button>
+                <div class="mi tb-hint" aria-hidden="true">click to cycle · day/week/month/year</div>
+                <div class="mi tb-status"><span id="tbStatusLabel">LiteLLM</span> · polled <span id="tbPolled">0s</span> ago</div>
+                <div class="tb-models" id="tbModels">
+                  <div class="mi models-title">Top models</div>
+                  <div class="mi model"><span class="m-name">claude-sonnet-4</span><span class="m-tok">6.8M tok</span><span class="m-cost">$4.20</span></div>
+                  <div class="mi model"><span class="m-name">claude-opus-4-1</span><span class="m-tok">3.1M tok</span><span class="m-cost">$3.90</span></div>
+                  <div class="mi model"><span class="m-name">GLM-5.3</span><span class="m-tok">2.4M tok</span><span class="m-cost">$1.10</span></div>
+                  <div class="mi model"><span class="m-name">gpt-4o</span><span class="m-tok">1.9M tok</span><span class="m-cost">$1.20</span></div>
+                  <div class="mi model"><span class="m-name">gemini-2.5-pro</span><span class="m-tok">1.5M tok</span><span class="m-cost">$0.63</span></div>
+                </div>
+                <div class="mi sep" role="separator"></div>
+                <button class="mi tb-row" id="tbDashBtn" type="button">Open Dashboard…<span class="sc" aria-hidden="true">⌘D</span></button>
+                <button class="mi tb-row" id="tbRefreshBtn" type="button">Refresh Now<span class="sc" aria-hidden="true">⌘R</span></button>
+                <button class="mi tb-row" id="tbCopyBtn" type="button">Copy Summary<span class="sc" aria-hidden="true">⌘C</span></button>
+                <div class="mi sep" role="separator"></div>
+                <button class="mi tb-row" type="button">Export CSV…</button>
+                <button class="mi tb-row" type="button">Open History File</button>
+                <button class="mi tb-row" type="button">Preferences…<span class="sc" aria-hidden="true">⌘,</span></button>
+                <button class="mi tb-row" type="button">Notification Settings…</button>
+                <button class="mi tb-row tb-toggle is-on" id="tbAlerts" type="button" aria-pressed="true"><span class="tick" aria-hidden="true">✓</span>Burn-spike alerts</button>
+                <button class="mi tb-row tb-toggle is-on" id="tbLogin" type="button" aria-pressed="true"><span class="tick" aria-hidden="true">✓</span>Launch at Login</button>
+                <div class="mi sep" role="separator"></div>
+                <button class="mi tb-row" type="button">Quit TokenBurn<span class="sc" aria-hidden="true">⌘Q</span></button>
+              </div>
+
+              <div class="tb-dash" id="tbDashBody" hidden>
+                <button class="tb-back" id="tbBack" type="button">←&nbsp;Back to menu</button>
+                <div class="dash-title">Local Dashboard<span class="dash-host">127.0.0.1</span></div>
+                <div class="dash-savings">
+                  <div class="savings-pair">
+                    <div class="savings-col"><span class="sc-label">Direct API list price</span><span class="sc-num" id="tbList">$8,770</span></div>
+                    <div class="savings-col"><span class="sc-label">Actual burned</span><span class="sc-num amber" id="tbBurnedNum">$11.03</span></div>
+                  </div>
+                  <div class="savings-bar" aria-hidden="true"><span class="savings-fill" id="tbSavingsFill"></span></div>
+                  <div class="savings-note"><strong id="tbSaved">99.8% saved</strong> this period</div>
+                </div>
+                <div class="dash-apps-title">Applications You Were Using</div>
+                <div class="dash-apps" id="tbApps" aria-label="Applications You Were Using"></div>
+              </div>
+            </div>
+          </div>
         </div>
-        <figcaption><span>The real menu, from the running app</span><span>v1.8</span></figcaption>
+        <figcaption><span>Interactive demo · click the pill or cycle periods</span><span>v1.8</span></figcaption>
       </figure>
     </section>
 
@@ -201,6 +285,8 @@
         <div><dt>How do I monitor LiteLLM token usage on macOS?</dt><dd>Install TokenBurn, point it at your LiteLLM proxy URL, and choose the file holding your LITELLM_API_KEY. Your burn rate appears in the menu bar right away.</dd></div>
         <div><dt>Does TokenBurn collect my data?</dt><dd>No. TokenBurn talks only to the LiteLLM proxy you configure, and usage history stays on your Mac as a local file.</dd></div>
         <div><dt>What does the summary in the menu show?</dt><dd>Tokens burned over the last day, week, month, or year. Click the summary row to cycle through the periods; a sparkline charts the selected one. Your live output rate stays in the status bar.</dd></div>
+        <div><dt>How do I see what my AI agents are costing per hour?</dt><dd>TokenBurn displays your live $/hr right next to tok/s in the macOS menu bar and color-codes it by burn tier: default ink under $1/hr, amber from $1 to $5/hr, and red at $5/hr or above.</dd></div>
+        <div><dt>Does TokenBurn include a local usage dashboard?</dt><dd>Yes. TokenBurn automatically runs a loopback-only dashboard on 127.0.0.1 that opens from the menu bar (Open Dashboard…, ⌘D), showing per-application usage, top models, daily charts, and Direct API list price versus actual burned.</dd></div>
       </dl>
     </section>
 
@@ -235,5 +321,279 @@
       </div>
     </div>
   </footer>
+
+  <script>
+  (function () {
+    "use strict";
+    var $ = function (id) { return document.getElementById(id); };
+    var demo = $("tbDemo");
+    if (!demo) return;
+    var pill = $("tbPill"), menu = $("tbMenu"), bolt = $("tbBolt");
+    var reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+    // Demo data: deterministic per-period numbers, one entry per cycle step.
+    var PERIODS = [
+      {
+        label: "1 Day", total: "2.13B tok", burned: 1.58, reqs: "21.4k", list: 1258,
+        top: "Factory Droid",
+        bars: [0.50, 0.36, 0.44, 0.58, 0.40, 0.52, 0.66, 0.48, 0.55, 0.62, 0.45, 0.58, 0.70, 0.60],
+        models: [
+          ["claude-sonnet-4", "0.97M tok", "$0.60"],
+          ["claude-opus-4-1", "0.44M tok", "$0.56"],
+          ["GLM-5.3", "0.34M tok", "$0.16"],
+          ["gpt-4o", "0.27M tok", "$0.17"],
+          ["gemini-2.5-pro", "0.21M tok", "$0.09"]
+        ],
+        apps: [["Factory Droid", 46], ["Claude Code", 22], ["Cursor", 15], ["Codex CLI", 11], ["Other", 6]]
+      },
+      {
+        label: "1 Week", total: "15.74B tok", burned: 11.03, reqs: "142k", list: 8770,
+        top: "Factory Droid",
+        bars: [0.42, 0.38, 0.55, 0.47, 0.62, 0.51, 0.44, 0.58, 0.66, 0.52, 0.71, 0.63, 0.78, 0.84],
+        models: [
+          ["claude-sonnet-4", "6.8M tok", "$4.20"],
+          ["claude-opus-4-1", "3.1M tok", "$3.90"],
+          ["GLM-5.3", "2.4M tok", "$1.10"],
+          ["gpt-4o", "1.9M tok", "$1.20"],
+          ["gemini-2.5-pro", "1.5M tok", "$0.63"]
+        ],
+        apps: [["Factory Droid", 41], ["Claude Code", 24], ["Cursor", 16], ["Codex CLI", 12], ["Other", 7]]
+      },
+      {
+        label: "1 Month", total: "64.2B tok", burned: 47.76, reqs: "589k", list: 37969,
+        top: "Factory Droid",
+        bars: [0.30, 0.45, 0.38, 0.52, 0.60, 0.44, 0.58, 0.50, 0.65, 0.55, 0.70, 0.62, 0.75, 0.68],
+        models: [
+          ["claude-sonnet-4", "29.4M tok", "$18.19"],
+          ["claude-opus-4-1", "13.4M tok", "$16.89"],
+          ["GLM-5.3", "10.4M tok", "$4.76"],
+          ["gpt-4o", "8.2M tok", "$5.19"],
+          ["gemini-2.5-pro", "6.5M tok", "$2.73"]
+        ],
+        apps: [["Factory Droid", 38], ["Claude Code", 27], ["Cursor", 17], ["Codex CLI", 11], ["Other", 7]]
+      },
+      {
+        label: "1 Year", total: "738.4B tok", burned: 573.56, reqs: "6.84M", list: 455980,
+        top: "Factory Droid",
+        bars: [0.25, 0.30, 0.35, 0.32, 0.40, 0.45, 0.42, 0.50, 0.55, 0.52, 0.60, 0.65, 0.70, 0.75],
+        models: [
+          ["claude-sonnet-4", "353.6M tok", "$218.40"],
+          ["claude-opus-4-1", "161.2M tok", "$202.80"],
+          ["GLM-5.3", "124.8M tok", "$57.20"],
+          ["gpt-4o", "98.8M tok", "$62.40"],
+          ["gemini-2.5-pro", "78.0M tok", "$32.76"]
+        ],
+        apps: [["Factory Droid", 36], ["Claude Code", 28], ["Cursor", 17], ["Codex CLI", 12], ["Other", 7]]
+      }
+    ];
+    var idx = 1; // open on 1 Week
+
+    // Burn tiers: calm (<$1/hr), warm ($1–$5/hr), hot ($5+/hr), like the real pill.
+    var TIERS = [
+      { cls: "t-calm", toks: [128, 300], rate: [0.0021, 0.0028] },
+      { cls: "t-warm", toks: [390, 640], rate: [0.0040, 0.0047] },
+      { cls: "t-hot", toks: [1000, 1500], rate: [0.0050, 0.0058] }
+    ];
+    var tier = 0, tok = 168, rate = 0.0025; // seeded to match the static copy
+
+    function rand(a, b) { return a + Math.random() * (b - a); }
+    function fmtToks(n) {
+      return (n >= 1000 ? (n / 1000).toFixed(1) + "k" : String(Math.round(n))) + " tok/s";
+    }
+    function fmtCost(n) { return "$" + n.toFixed(2) + "/hr"; }
+
+    function setPill() {
+      pill.classList.remove("t-calm", "t-warm", "t-hot");
+      pill.classList.add(TIERS[tier].cls);
+      $("tbRate").textContent = fmtToks(tok);
+      $("tbCost").textContent = fmtCost(tok * rate);
+    }
+
+    function tickPill(forceTier) {
+      if (forceTier !== undefined) {
+        tier = forceTier;
+      } else {
+        var roll = Math.random();
+        tier = roll < 0.72 ? 0 : roll < 0.95 ? 1 : 2;
+      }
+      var t = TIERS[tier];
+      if (tok < t.toks[0] || tok > t.toks[1]) tok = rand(t.toks[0], t.toks[1]);
+      else tok = Math.max(t.toks[0], Math.min(t.toks[1], tok + rand(-16, 16)));
+      rate = rand(t.rate[0], t.rate[1]);
+      setPill();
+    }
+
+    bolt.addEventListener("click", function (e) {
+      e.stopPropagation();
+      tickPill((tier + 1) % TIERS.length);
+    });
+
+    // Menu open/close with spring.
+    function setMenu(open) {
+      menu.classList.toggle("open", open);
+      pill.setAttribute("aria-expanded", open ? "true" : "false");
+      if (!open) showMenuView();
+    }
+    pill.addEventListener("click", function () {
+      setMenu(!menu.classList.contains("open"));
+    });
+    pill.addEventListener("keydown", function (e) {
+      if (e.key === "Enter" || e.key === " " || e.key === "Spacebar") {
+        e.preventDefault();
+        setMenu(!menu.classList.contains("open"));
+      }
+    });
+    document.addEventListener("keydown", function (e) {
+      if (e.key === "Escape") setMenu(false);
+    });
+    demo.addEventListener("click", function (e) {
+      if (e.target.closest(".tb-menu") || e.target.closest(".tb-pill")) return;
+      setMenu(false);
+    });
+
+    // Sparkline: 14 bars morph between periods.
+    var spark = $("tbSpark");
+    var sparkBars = spark.children;
+
+    function setSpark(p) {
+      for (var i = 0; i < sparkBars.length; i++) {
+        sparkBars[i].style.transitionDelay = (i * 24) + "ms";
+        sparkBars[i].style.setProperty("--h", p.bars[i]);
+      }
+    }
+
+    // Top models per period.
+    var models = $("tbModels");
+
+    function setModels(p) {
+      models.textContent = "";
+      var title = document.createElement("div");
+      title.className = "mi models-title";
+      title.textContent = "Top models";
+      models.appendChild(title);
+      p.models.forEach(function (m, i) {
+        var row = document.createElement("div");
+        row.className = "mi model enter";
+        row.style.animationDelay = (i * 40) + "ms";
+        var name = document.createElement("span"); name.className = "m-name"; name.textContent = m[0];
+        var toks = document.createElement("span"); toks.className = "m-tok"; toks.textContent = m[1];
+        var cost = document.createElement("span"); cost.className = "m-cost"; cost.textContent = m[2];
+        row.appendChild(name); row.appendChild(toks); row.appendChild(cost);
+        models.appendChild(row);
+      });
+    }
+
+    // Dashboard (Direct API list price vs. actual burned + app bars).
+    function setDash(p) {
+      $("tbList").textContent = "$" + p.list.toLocaleString("en-US");
+      $("tbBurnedNum").textContent = "$" + p.burned.toFixed(2);
+      $("tbSaved").textContent = (Math.floor((1 - p.burned / p.list) * 1000) / 10) + "% saved";
+      $("tbSavingsFill").style.width = Math.max(7, (p.burned / p.list) * 100) + "%";
+      var apps = $("tbApps");
+      apps.textContent = "";
+      p.apps.forEach(function (a) {
+        var row = document.createElement("div");
+        row.className = "app";
+        var name = document.createElement("span"); name.className = "a-name"; name.textContent = a[0];
+        var track = document.createElement("span"); track.className = "a-track";
+        var fill = document.createElement("span"); fill.className = "a-fill"; fill.style.width = a[1] + "%";
+        track.appendChild(fill);
+        var pct = document.createElement("span"); pct.className = "a-pct"; pct.textContent = a[1] + "%";
+        row.appendChild(name); row.appendChild(track); row.appendChild(pct);
+        apps.appendChild(row);
+      });
+    }
+
+    function applyPeriod() {
+      var p = PERIODS[idx];
+      $("tbPeriod").textContent = p.label;
+      $("tbTotal").textContent = p.total;
+      $("tbDetail").textContent = "$" + p.burned.toFixed(2) + " burned · " + p.reqs + " reqs · top: " + p.top;
+      setSpark(p);
+      setModels(p);
+      setDash(p);
+    }
+
+    $("tbSummary").addEventListener("click", function () {
+      idx = (idx + 1) % PERIODS.length;
+      applyPeriod();
+    });
+
+    // Dashboard <-> menu view swap inside the same dropdown.
+    var dashBody = $("tbDashBody"), menuBody = $("tbMenuBody");
+
+    function showMenuView() {
+      dashBody.hidden = true;
+      menuBody.hidden = false;
+      menu.classList.remove("dash-mode");
+    }
+    $("tbDashBtn").addEventListener("click", function () {
+      menuBody.hidden = true;
+      dashBody.hidden = false;
+      menu.classList.add("dash-mode");
+    });
+    $("tbBack").addEventListener("click", showMenuView);
+
+    // Refresh Now: flash + reset the polled counter.
+    var polled = 0;
+    $("tbRefreshBtn").addEventListener("click", function () {
+      var label = $("tbStatusLabel");
+      label.textContent = "Refreshing…";
+      label.classList.add("is-busy");
+      setTimeout(function () {
+        label.textContent = "LiteLLM";
+        label.classList.remove("is-busy");
+        polled = 0;
+        $("tbPolled").textContent = "0s";
+      }, 700);
+    });
+
+    // Copy Summary: real clipboard write when allowed, always flash feedback.
+    $("tbCopyBtn").addEventListener("click", function () {
+      var p = PERIODS[idx];
+      var text = "TokenBurn — Tokens burned · " + p.label + ": " + p.total +
+        " · $" + p.burned.toFixed(2) + " · " + p.reqs + " reqs · top app: " + p.top;
+      try { navigator.clipboard.writeText(text); } catch (err) { /* demo frame: feedback still shows */ }
+      var btn = $("tbCopyBtn");
+      btn.classList.add("flashed");
+      btn.childNodes[0].nodeValue = "Copied!";
+      setTimeout(function () {
+        btn.classList.remove("flashed");
+        btn.childNodes[0].nodeValue = "Copy Summary";
+      }, 800);
+    });
+
+    // Toggle rows.
+    ["tbAlerts", "tbLogin"].forEach(function (id) {
+      var el = $(id);
+      el.addEventListener("click", function () {
+        var on = el.classList.toggle("is-on");
+        el.setAttribute("aria-pressed", on ? "true" : "false");
+      });
+    });
+
+    // Clock in the menu bar.
+    function tickClock() {
+      var d = new Date();
+      var h = d.getHours() % 12 || 12;
+      var m = (d.getMinutes() < 10 ? "0" : "") + d.getMinutes();
+      $("tbClock").textContent = h + ":" + m + (d.getHours() < 12 ? " AM" : " PM");
+    }
+
+    applyPeriod();
+    setPill();
+    tickClock();
+    setMenu(true); // dropdown open by default, like the hero promise
+
+    if (!reduce) {
+      setInterval(tickPill, 1800);
+      setInterval(tickClock, 20000);
+      setInterval(function () {
+        polled = polled + 1 >= 60 ? 0 : polled + 1;
+        $("tbPolled").textContent = polled + "s";
+      }, 1000);
+    }
+  })();
+  </script>
 </body>
 </html>

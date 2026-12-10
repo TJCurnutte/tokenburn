@@ -4,9 +4,11 @@ TokenBurn shows your LiteLLM token usage live in the macOS menu bar: live tok/s 
 
 ## What the menu shows
 
-- **Status bar** — generated tokens per second and the live $/hr
+- **Status bar** — generated tokens per second and the live $/hr, color-coded by burn tier: default ink under $1/hr, amber from $1 to $5/hr, and red at $5/hr or above
 - **Tokens burned** — last day, week, month, or year; click the summary row to cycle through them
 - **Sparkline** — the selected period charted live, from your local history
+- **Top models** — the five most used models for the selected period, with tokens and cost for each
+- **Open Dashboard…** — a built-in local dashboard on 127.0.0.1 comparing Direct API list price vs. actual burned, with per-application usage
 - **Status** — LiteLLM connection state and how recently the proxy was polled
 - **History** — daily totals stay on your Mac and export to CSV
 
@@ -38,6 +40,12 @@ No. TokenBurn talks only to the LiteLLM proxy you configure, and usage history s
 
 **What does the summary in the menu show?**
 Tokens burned over the last day, week, month, or year. Click the summary row to cycle through the periods; a sparkline charts the selected one. Your live output rate stays in the status bar.
+
+**How do I see what my AI agents are costing per hour?**
+TokenBurn displays your live $/hr right next to tok/s in the macOS menu bar and color-codes it by burn tier: default ink under $1/hr, amber from $1 to $5/hr, and red at $5/hr or above.
+
+**Does TokenBurn include a local usage dashboard?**
+Yes. TokenBurn automatically runs a loopback-only dashboard on 127.0.0.1 that opens from the menu bar (Open Dashboard…, ⌘D), showing per-application usage, top models, daily charts, and Direct API list price versus actual burned.
 
 ## Source
 

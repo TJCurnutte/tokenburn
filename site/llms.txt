@@ -17,8 +17,11 @@
 ## Features
 
 - [Live tok/s and $/hr](https://tokenburn.neural-forge.io/#features): generated tok/s and live cost-per-hour in the status bar, updated every second.
+- [Color-coded burn tiers](https://tokenburn.neural-forge.io/#features): the $/hr pill shifts from default ink under $1/hr to amber from $1 to $5/hr to red at $5/hr or above.
 - [Tokens burned](https://tokenburn.neural-forge.io/#features): click the summary row to cycle through the last day, week, month, or year.
 - [Sparkline](https://tokenburn.neural-forge.io/#features): the selected period charted live from your local history.
+- [Top 5 models](https://tokenburn.neural-forge.io/#features): the most used models for the selected period, with tokens and cost per model.
+- [Local dashboard](https://tokenburn.neural-forge.io/#features): Open Dashboard… (⌘D) opens a loopback-only dashboard on 127.0.0.1 comparing Direct API list price vs. actual burned, with per-application usage.
 - [History](https://tokenburn.neural-forge.io/#features): daily totals stay on your Mac; exports to CSV.
 
 ## FAQ
@@ -27,3 +30,5 @@
 - [How do I monitor LiteLLM token usage on macOS?](https://tokenburn.neural-forge.io/#faq): install, point it at your proxy URL, pick your LITELLM_API_KEY file.
 - [Does TokenBurn collect my data?](https://tokenburn.neural-forge.io/#faq): no — only your configured proxy, history stays local.
 - [What does the summary in the menu show?](https://tokenburn.neural-forge.io/#faq): tokens burned over the last day, week, month, or year — click to cycle; sparkline included.
+- [How do I see what my AI agents are costing per hour?](https://tokenburn.neural-forge.io/#faq): the pill color-codes your live $/hr by burn tier — default ink under $1/hr, amber from $1 to $5/hr, red at $5/hr or above.
+- [Does TokenBurn include a local usage dashboard?](https://tokenburn.neural-forge.io/#faq): yes — a loopback-only dashboard on 127.0.0.1 opens from the menu bar (Open Dashboard…, ⌘D) with per-application usage, top models, and daily charts.
