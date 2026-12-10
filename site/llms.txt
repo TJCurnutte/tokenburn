@@ -10,7 +10,7 @@
 
 ## Get it
 
-- [Download TokenBurn](https://tokenburn.neural-forge.io/downloads/TokenBurn.zip): v1.6, zipped app bundle.
+- [Download TokenBurn](https://tokenburn.neural-forge.io/downloads/TokenBurn.zip): v1.7, zipped app bundle.
 - [SHA-256](https://tokenburn.neural-forge.io/downloads/TokenBurn.zip.sha256): verify the download before opening.
 - [Build from source](https://github.com/TJCurnutte/tokenburn#build-from-source): clone, then `./build.sh`.
 

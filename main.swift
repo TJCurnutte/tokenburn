@@ -1,4 +1,5 @@
 import AppKit
+import Network
 import ServiceManagement
 import UserNotifications
 
@@ -886,7 +887,9 @@ final class LiteLLMSource {
 
     /// One dict walk that yields the live-window totals (with the same optional
     /// groupings as totals()), the 5-minute-window totals, and — when `extraFrom` is
-    /// set — the totals over [extraFrom, to] (the Cost row's "today" top-up). Replaces
+    /// set — the totals over [extraFrom, to] (a generic extra window; the tick no
+    /// longer sets it, but the headline fixture still pins its parity with totals()).
+    /// Replaces
     /// the two or three separate totals() sweeps per tick with a single walk over the
     /// request cache: each window's per-request arithmetic is exactly totals()' formula,
     /// each accumulator only ever receives the same increments in the same order, and
@@ -1831,6 +1834,7 @@ final class HistoryStore {
         // can quote the picker's range without recomputing the bucket math.
         var rangeTok = 0.0
         var rangeSpend = 0.0
+        var rangeReqs = 0.0
     }
 
     /// Memoized chart. The bucket range anchors to the current UTC day, so the cache
@@ -1863,6 +1867,7 @@ final class HistoryStore {
         let count = min(30, max(1, span))
         var tok = [Double](repeating: 0, count: count)
         var spent = [Double](repeating: 0, count: count)
+        var reqs = [Double](repeating: 0, count: count)
         for (key, rec) in days {
             guard let d = Self.dayKey.date(from: key) else { continue }
             let off = cal.dateComponents([.day], from: first, to: d).day ?? -1
@@ -1870,6 +1875,7 @@ final class HistoryStore {
             let idx = min(off * count / span, count - 1)
             tok[idx] += rec.tokens
             spent[idx] += rec.spend
+            reqs[idx] += rec.requests
         }
         let maxV = tok.max() ?? 0
         let levels = Array("▁▂▃▄▅▆▇█")
@@ -1914,7 +1920,7 @@ final class HistoryStore {
             peakIdx = maxIdx
         }
         return Chart(bars: bars, summary: summary, peak: peak, caption: caption, peakIdx: peakIdx,
-                     rangeTok: rangeTok, rangeSpend: rangeSpend)
+                     rangeTok: rangeTok, rangeSpend: rangeSpend, rangeReqs: reqs.reduce(0, +))
     }
 
     // MARK: - CSV export (L6/L20)
@@ -2189,9 +2195,11 @@ private enum SystemMeter {
 final class SummaryBlockView: NSView {
     var onCycle: (() -> Void)?
     /// The exact attributed rows the view draws. Exposed for QA: the muted label run and
-    /// the systemOrange value run on the summary line, the amber-peak tint on the bars.
+    /// the systemOrange value run on the summary line, the amber-peak tint on the bars,
+    /// and the muted period-detail line under the bars.
     private(set) var summaryAttr = NSAttributedString()
     private(set) var barsAttr = NSAttributedString()
+    private(set) var detailAttr = NSAttributedString()
 
     private static let side: CGFloat = 10
     private static let pad: CGFloat = 5
@@ -2201,13 +2209,16 @@ final class SummaryBlockView: NSView {
 
     /// Refresh the drawn content. The frame only ever grows within one open session:
     /// the menu does not reflow while visible, so growing text must not be clipped by
-    /// a stale (smaller) frame.
-    func configure(summary: NSAttributedString, bars: NSAttributedString) {
-        if summary.isEqual(summaryAttr) && bars.isEqual(barsAttr) { return }
+    /// a stale (smaller) frame. A nil (or empty) detail renders no third line.
+    func configure(summary: NSAttributedString, bars: NSAttributedString, detail: NSAttributedString? = nil) {
+        let detail = detail ?? NSAttributedString()
+        if summary.isEqual(summaryAttr) && bars.isEqual(barsAttr) && detail.isEqual(detailAttr) { return }
         summaryAttr = summary
         barsAttr = bars
-        let width = max(summary.size().width, bars.size().width) + 2 * Self.side
-        let height = Self.pad + ceil(summary.size().height) + Self.gap + ceil(bars.size().height) + Self.pad
+        detailAttr = detail
+        let width = max(summary.size().width, max(bars.size().width, detail.size().width)) + 2 * Self.side
+        let height = Self.pad + ceil(summary.size().height) + Self.gap + ceil(bars.size().height)
+                    + (detail.length > 0 ? Self.gap + ceil(detail.size().height) : 0) + Self.pad
         if frame.size.width < width || frame.size.height < height {
             frame.size = NSSize(width: max(frame.size.width, width), height: max(frame.size.height, height))
         }
@@ -2216,7 +2227,11 @@ final class SummaryBlockView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         summaryAttr.draw(at: NSPoint(x: Self.side, y: Self.pad))
-        barsAttr.draw(at: NSPoint(x: Self.side, y: Self.pad + ceil(summaryAttr.size().height) + Self.gap))
+        let barsY = Self.pad + ceil(summaryAttr.size().height) + Self.gap
+        barsAttr.draw(at: NSPoint(x: Self.side, y: barsY))
+        if detailAttr.length > 0 {
+            detailAttr.draw(at: NSPoint(x: Self.side, y: barsY + ceil(barsAttr.size().height) + Self.gap))
+        }
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -2224,11 +2239,14 @@ final class SummaryBlockView: NSView {
     }
 
     // VoiceOver: the block reads as one static text element carrying the full summary
-    // ("Tokens burned · 1 Week: 13.42B tok"), not a pair of shape glyphs.
+    // ("Tokens burned · 1 Week: 13.42B tok" plus the period details), not a pair of
+    // shape glyphs.
     override func isAccessibilityElement() -> Bool { true }
     override func accessibilityRole() -> NSAccessibility.Role? { .staticText }
     override func accessibilityLabel() -> String? { "Tokens burned" }
-    override func accessibilityValue() -> Any? { summaryAttr.string }
+    override func accessibilityValue() -> Any? {
+        detailAttr.length > 0 ? summaryAttr.string + " " + detailAttr.string : summaryAttr.string
+    }
 }
 
 /// The Refresh Now row as a custom view: the click routes to the same refresh path as
@@ -2299,11 +2317,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let window: RateWindow
         let totals: (all: Totals, groups: [String: Totals], groups2: [String: Totals])
         let five: Totals
-        let todayExtra: Totals?
         var output: Double { totals.all.completion / window.span }
         /// Live burn cost: the same window-spend rate shown in the pill, the spike
         /// notification and the copy snapshot — one source of truth for $/hr.
         var perHour: Double { totals.all.spend / window.span * 3600 }
+        /// The 300s window's $/hr — the basis of the .average pill, whose tok/s figure
+        /// is the same window's average, so its money rate must come from it too.
+        var fivePerHour: Double { five.spend / 300 * 3600 }
         var summary: String {
             guard window.hasRecentLogs else { return "TokenBurn: waiting for recent LiteLLM logs" }
             let t = totals.all
@@ -2346,6 +2366,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// rebuilt on every open).
     private weak var summaryViewRef: SummaryBlockView?
     private weak var refreshRowRef: RefreshRowView?
+    /// Built-in local dashboard: a loopback-only HTTP server serving the live snapshot.
+    /// The stats closure hops to the main queue — the dashboard queue never touches
+    /// app state directly.
+    private lazy var dashboard: DashboardServer = DashboardServer(statsProvider: { [weak self] done in
+        DispatchQueue.main.async {
+            guard let self else { return done("{}") }
+            done(self.dashboardStatsJSON())
+        }
+    })
 
     init(history: HistoryStore = HistoryStore()) {
         self.history = history
@@ -2527,11 +2556,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
             self?.handleWake()
         }
+        // Built-in dashboard: loopback-only HTTP server for the local web view.
+        // Never started in CLI modes (--once diagnostics, --export-csv export).
+        let cliModes = CommandLine.arguments.contains("--once")
+            || CommandLine.arguments.contains("--export-csv")
+        if !cliModes { dashboard.start() }
         traceMark("timers armed; first refresh")
         refresh()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        dashboard.stop()
         if let wakeObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver)
             self.wakeObserver = nil
@@ -2565,18 +2600,52 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     /// Feed the summary block its current content: the tokens-burned line for the cycled
-    /// period plus that period's daily-bars sparkline. Called on menu open (rebuild),
-    /// on every 1s tick while the menu is open (updateLiveMenuItems), and after each
-    /// cycle click — so an open menu always shows fresh history numbers.
+    /// period, that period's daily-bars sparkline, and a compact muted detail line
+    /// (spend · requests · top app). Called on menu open (rebuild), on every 1s tick
+    /// while the menu is open (updateLiveMenuItems), and after each cycle click — so an
+    /// open menu always shows fresh history numbers.
     func feedSummaryView() {
         guard let view = summaryViewRef else { return }
         let histPending = history.loadPending
         let chart = histPending ? HistoryStore.Chart() : history.chart(summarySpan)
         let tokens = histPending ? "…" : bigFmt(chart.rangeTok) + " tok"
-        // Empty bars render as just the indent — the view reserves the sparkline line so
-        // a late decode never shifts the open menu's layout.
+        let detail = histPending ? "" : summaryDetailLine(chart)
         view.configure(summary: summaryAttributed(span: summarySpan, tokens: tokens),
-                       bars: attributedBars(chart.bars, peakIdx: chart.peakIdx, prefix: "  "))
+                       bars: attributedBars(chart.bars, peakIdx: chart.peakIdx, prefix: "  "),
+                       detail: detail.isEmpty ? nil : detailRow(detail))
+    }
+
+    /// Compact period details under the sparkline: "$12.40 burned · 4.2k reqs · top:
+    /// Cursor". Spend is omitted when zero (or when the proxy demonstrably bills
+    /// nothing), requests when zero, and the top app when none is attributed — an all-
+    /// empty period renders no line at all. Memoized on the history revision + period:
+    /// unchanged history is recognized without rescanning days on every 1s tick.
+    private var summaryDetailCache: (rev: Int, span: HistoryStore.Span, text: String)?
+    private func summaryDetailLine(_ chart: HistoryStore.Chart) -> String {
+        if let c = summaryDetailCache, c.rev == history.historyRevision, c.span == summarySpan {
+            return c.text
+        }
+        var parts: [String] = []
+        if chart.rangeSpend > 0 && !proxyBillsNothing {
+            parts.append("\(money(chart.rangeSpend)) burned")
+        }
+        if chart.rangeReqs > 0 {
+            parts.append("\(bigFmt(chart.rangeReqs)) reqs")
+        }
+        if let top = history.sourceLines(summarySpan).first(where: { $0.name != "other" }) {
+            parts.append("top: \(top.name)")
+        }
+        let text = parts.joined(separator: " · ")
+        summaryDetailCache = (history.historyRevision, summarySpan, text)
+        return text
+    }
+
+    /// The detail line's styling — muted, indented to align under the sparkline.
+    private func detailRow(_ text: String) -> NSAttributedString {
+        NSAttributedString(string: "  " + text, attributes: [
+            .font: Self.rowFont,
+            .foregroundColor: NSColor.secondaryLabelColor,
+        ])
     }
 
     /// End at the newest completed log, even if the last successful poll was later.
@@ -2596,22 +2665,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                           hasRecentLogs: recent, warmingUp: warmingUp)
     }
 
-    private func liveRates(window: RateWindow, includeToday: Bool) -> LiveRates {
+    private func liveRates(window: RateWindow) -> LiveRates {
         guard window.hasRecentLogs else {
-            return LiveRates(window: window, totals: (Totals(), [:], [:]), five: Totals(), todayExtra: nil)
-        }
-        var todayFrom: Date?
-        if includeToday, let fetched = history.lastFetched,
-           window.now.timeIntervalSince(fetched) < Config.retain - Config.logLag {
-            var cal = Calendar(identifier: .gregorian)
-            cal.timeZone = TimeZone(identifier: "UTC")!
-            todayFrom = max(fetched, cal.startOfDay(for: window.now))
+            return LiveRates(window: window, totals: (Totals(), [:], [:]), five: Totals())
         }
         let result = litellm.totalsLive(from: window.end.addingTimeInterval(-window.span), to: window.end,
-                                        by: \.source, also: \.model, extraFrom: todayFrom,
+                                        by: \.source, also: \.model,
                                         completedBy: window.end)
         return LiveRates(window: window, totals: (result.all, result.groups, result.groups2),
-                         five: result.five, todayExtra: todayFrom != nil ? result.extra : nil)
+                         five: result.five)
     }
 
     /// Wake-from-sleep: zero the EMA (a pre-sleep rate must never replay as "live"),
@@ -2632,7 +2694,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let window = window ?? windowSpan()
         let now = window.now
         let span = window.span
-        let rates = liveRates(window: window, includeToday: menuOpen || openingMenu)
+        let rates = liveRates(window: window)
         // First-run authorization: ask only once the proxy has answered at least once,
         // so the one-shot prompt is never spent on a dead setup. No-op under --once.
         if litellm.lastSuccess != nil { notifications.requestIfNeeded() }
@@ -2692,44 +2754,51 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let warn = "\u{26A0}\u{FE0E}"
         let bolt = "\u{26A1}\u{FE0E}"
         let staleMark = window.delayed ? "~" : ""
-        // Live $/hr mirrors the spike notification and copy snapshot (money(rates.perHour)).
-        // Zero window spend is indistinguishable from "not billing" (the v1.3 Cost row's
-        // proxyBillsNothing split), so the segment is omitted rather than padded with
-        // "$0.00/hr"; it rides only on the rate-bearing pill states.
-        let perHour = rates.perHour
-        let spendKnown = window.hasRecentLogs && t.spend > 0 && !proxyBillsNothing
+        // Live $/hr mirrors the spike notification and copy snapshot (money(rates.perHour));
+        // the .average pill instead bills the 300s window it actually displays, via
+        // rates.fivePerHour. Zero window spend is indistinguishable from "not billing"
+        // (the v1.3 Cost row's proxyBillsNothing split), so the segment is omitted rather
+        // than padded with "$0.00/hr"; it rides only on the rate-bearing pill states.
+        let useFiveWindow = barState == .average
+        let perHour = useFiveWindow ? rates.fivePerHour : rates.perHour
+        let spendKnown = window.hasRecentLogs && !proxyBillsNothing
             && (barState == .streaming || barState == .average)
-        let costPart = spendKnown ? " · \(money(perHour))/hr" : ""
+            && (useFiveWindow ? rates.five.spend > 0 : t.spend > 0)
+        let costText = spendKnown ? "\(money(perHour))/hr" : ""
+        let costSep = spendKnown ? " · " : ""
+        let costPart = costSep + costText
         let spokenCost = spendKnown ? ", \(money(perHour)) per hour" : ""
         let glyph: String
-        let body: String
+        let valuePart: String
         let spoken: String
         switch barState {
         case .offline:
             glyph = warn
-            body = "--"
+            valuePart = "--"
             spoken = "offline, no recent output rate"
         case .waiting:
             glyph = ""
-            body = window.warmingUp ? "waking" : "waiting"
+            valuePart = window.warmingUp ? "waking" : "waiting"
             spoken = "waiting for recent LiteLLM logs"
         case .streaming:
             glyph = offline ? warn : bolt
-            body = staleMark + fmt(headlineEMA) + " tok/s" + costPart
+            valuePart = staleMark + fmt(headlineEMA) + " tok/s"
             spoken = "\(fmt(headlineEMA)) tokens per second output" + spokenCost
         case .average:
             glyph = offline ? warn + "·" : "·"
-            body = staleMark + fmt(avg5) + " tok/s avg" + costPart
+            valuePart = staleMark + fmt(avg5) + " tok/s avg"
             spoken = "five-minute average \(fmt(avg5)) tokens per second output" + spokenCost
         case .idle:
             glyph = offline ? warn : ""
-            body = staleMark + "idle"
+            valuePart = staleMark + "idle"
             spoken = "idle"
         }
-        // Mock parity (docs/hero.svg): amber bolt, monospaced semibold value inside a
-        // dark translucent pill. The value run carries NO explicit color so it inherits
-        // the status bar's adaptive ink — readable on light and dark menu bars; only the
-        // bolt is tinted systemOrange. title stays the plain string for AX/fallback.
+        let body = valuePart + costPart
+        // Mock parity: amber bolt, monospaced semibold value inside a dark translucent
+        // pill. The value and separator runs carry NO explicit color so they inherit the
+        // status bar's adaptive ink — readable on light and dark menu bars; only the bolt
+        // and the $/hr run are tinted ($/hr by burn tier: orange $1–$5/hr, red ≥ $5/hr).
+        // title stays the plain string for AX/fallback.
         // The button is only rewritten when the formatted string differs: an unchanged
         // second must not churn the title, pill, or layer every tick.
         let full = glyph.isEmpty ? body : glyph + " " + body
@@ -2738,11 +2807,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             item.button?.title = full
             var glyphAttrs: [NSAttributedString.Key: Any] = [.font: Self.statusFont]
             if glyph == bolt { glyphAttrs[.foregroundColor] = NSColor.systemOrange }
+            let costTier: NSColor? = perHour >= 5.0 ? .systemRed : (perHour >= 1.0 ? .systemOrange : nil)
             let pill = NSMutableAttributedString()
             if !glyph.isEmpty {
                 pill.append(NSAttributedString(string: glyph + " ", attributes: glyphAttrs))
             }
-            pill.append(NSAttributedString(string: body, attributes: [.font: Self.statusFontSemibold]))
+            pill.append(NSAttributedString(string: valuePart, attributes: [.font: Self.statusFontSemibold]))
+            if !costPart.isEmpty {
+                pill.append(NSAttributedString(string: costSep, attributes: [.font: Self.statusFontSemibold]))
+                var costAttrs: [NSAttributedString.Key: Any] = [.font: Self.statusFontSemibold]
+                if let costTier = costTier { costAttrs[.foregroundColor] = costTier }
+                pill.append(NSAttributedString(string: costText, attributes: costAttrs))
+            }
             item.button?.attributedTitle = pill
             // Pill background on the button's layer; if layer backing is unavailable the
             // text above still renders with the system status-bar tint (graceful fallback).
@@ -2806,14 +2882,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             item.attributedTitle = styled
         }
         feedSummaryView()
-    }
-
-    /// Single wording for the no-billing case (QA pins this exact string). The menu
-    /// render sites (History headline row, Cost row) were removed with the summary
-    /// rework; the wording and the proxyBillsNothing invariant are retained rather than
-    /// deleted (the CLI/--once path prints raw dollar amounts, not this text).
-    private func histSpendLabel(_ spend: Double) -> String {
-        proxyBillsNothing ? "self-hosted (no spend reported)" : money(spend)
     }
 
     /// Status row as a single secondary-colored run — the shared attributed builder for
@@ -2917,7 +2985,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             menuBuiltOnce = true
             traceMark("first menu build")
         }
-        let rates = rates ?? liveRates(window: windowSpan(), includeToday: true)
+        let rates = rates ?? liveRates(window: windowSpan())
         let window = rates.window
 
         // Summary block: ONE view item carrying the tokens-burned line and the period
@@ -2945,6 +3013,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let e = litellm.deepIssue { line(plainRow("⚠︎ \(e)")) }
         if let w = Config.baseURLWarning { line(plainRow("⚠︎ \(w)")) }
         menu.addItem(.separator())
+
+        // Open Dashboard… — the built-in local dashboard in the default browser; the
+        // loopback server starts on demand if it has not bound a port yet.
+        let dashItem = NSMenuItem(title: "Open Dashboard…", action: #selector(openDashboard), keyEquivalent: "d")
+        dashItem.target = self
+        dashItem.toolTip = "Open the built-in TokenBurn dashboard in your browser (local only)."
+        menu.addItem(dashItem)
 
         // Refresh Now: custom view row — clicks run the refresh path without dismissing
         // the menu (and flash a "refreshing…" state); the item keeps ⌘R for the keyboard.
@@ -2999,6 +3074,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         refresh()
     }
 
+    /// "Open Dashboard…" — opens the built-in local dashboard in the default browser,
+    /// starting the loopback server first if it has not bound a port yet.
+    @objc func openDashboard() {
+        if let url = dashboard.url {
+            NSWorkspace.shared.open(url)
+            return
+        }
+        dashboard.start(onReady: { url in NSWorkspace.shared.open(url) })
+        // If nothing binds within 2s, surface it instead of a silent no-op.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+            guard let self, self.dashboard.url == nil else { return }
+            let a = NSAlert()
+            a.messageText = "Dashboard did not start"
+            a.informativeText = "TokenBurn could not bind a local port for the dashboard."
+            a.runModal()
+        }
+    }
+
     /// Status-item click: when the visible data is stale, kick a forced poll BEFORE the
     /// menu opens (the action fires on mouseDown; the menu still presents natively), so
     /// fresh numbers land by the time the user reads the open menu. Staleness mirrors
@@ -3017,7 +3110,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// One-click paste-ready snapshot of the on-screen numbers.
     @objc func copySummary() {
-        let rates = liveRates(window: windowSpan(), includeToday: false)
+        let rates = liveRates(window: windowSpan())
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(rates.summary, forType: .string)
     }
@@ -3311,6 +3404,644 @@ final class PrefsEditor: NSObject, NSTextFieldDelegate {
         Config.defaults.set(envFileField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines), forKey: "envFile")
         Config.invalidateKeyCache()   // new file → re-read immediately
         onApply?()
+    }
+}
+
+// MARK: - Built-in local dashboard (loopback-only HTTP server)
+
+/// The built-in web dashboard: a minimal HTTP/1.1 GET server bound strictly to the
+/// loopback interface (never 0.0.0.0), preferring port 48321 and falling back to an
+/// ephemeral port when that is taken. Serves one self-contained page (zero CDN, no
+/// external fonts) and a JSON snapshot; anything else 404s. Responses close the
+/// connection after send (Connection: close), so each poll costs one fresh loopback
+/// connection — simple, robust, and stateless.
+final class DashboardServer {
+    /// Preferred fixed port; when taken, the server falls back to an ephemeral port.
+    static let preferredPort: UInt16 = 48321
+
+    /// Builds a /api/stats body and hands it back asynchronously. Implementations hop
+    /// to the main queue themselves — the server queue never touches app state.
+    typealias StatsProvider = (@escaping (String) -> Void) -> Void
+
+    private let statsProvider: StatsProvider
+    private let queue = DispatchQueue(label: "tokenburn.dashboard", qos: .userInitiated)
+    private var listener: NWListener?
+    private var pendingReady: ((URL) -> Void)?
+    private var conns: [ObjectIdentifier: Conn] = [:]
+    private(set) var url: URL?
+
+    init(statsProvider: @escaping StatsProvider) {
+        self.statsProvider = statsProvider
+    }
+
+    /// Bind loopback-only and publish `url` once ready. Safe to call repeatedly: an
+    /// already-bound server reports its URL immediately; a pending bind adopts the
+    /// latest `onReady`.
+    func start(onReady: ((URL) -> Void)? = nil) {
+        queue.async { [weak self] in
+            guard let self else { return }
+            if let url = self.url {
+                onReady?(url)
+                return
+            }
+            self.pendingReady = onReady
+            guard self.listener == nil else { return }   // a bind attempt is in flight
+            self.bind(port: Self.preferredPort, allowFallback: true)
+        }
+    }
+
+    func stop() {
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.listener?.cancel()
+            self.listener = nil
+            self.pendingReady = nil
+            self.conns.values.forEach { $0.close() }
+            self.conns.removeAll()
+            self.url = nil
+        }
+    }
+
+    private func bind(port: UInt16, allowFallback: Bool) {
+        let params = NWParameters.tcp
+        // Loopback-only: the dashboard must never listen on an external interface.
+        let bound = NWEndpoint.Port(rawValue: port) ?? .any
+        params.requiredLocalEndpoint = NWEndpoint.hostPort(host: "127.0.0.1", port: bound)
+        let listener: NWListener
+        do {
+            listener = try NWListener(using: params, on: bound)
+        } catch {
+            retryEphemeral(allowFallback)
+            return
+        }
+        self.listener = listener
+        listener.stateUpdateHandler = { [weak self, weak listener] state in
+            guard let self, let listener else { return }
+            switch state {
+            case .ready:
+                let p = listener.port?.rawValue ?? port
+                self.url = URL(string: "http://127.0.0.1:\(p)/")
+                let ready = self.pendingReady
+                self.pendingReady = nil
+                if let url = self.url { ready?(url) }
+            case .waiting(let error):
+                // The preferred port is taken: stop waiting on it and fall back to an
+                // ephemeral port instead of retrying in the background forever.
+                guard Self.addressInUse(error) else { break }
+                listener.cancel()
+                self.listener = nil
+                retryEphemeral(allowFallback)
+            case .failed:
+                listener.cancel()
+                self.listener = nil
+                self.url = nil
+            default:
+                break
+            }
+        }
+        listener.newConnectionHandler = { [weak self] connection in
+            self?.accept(connection)
+        }
+        listener.start(queue: queue)
+    }
+
+    private func retryEphemeral(_ allowFallback: Bool) {
+        if allowFallback { bind(port: 0, allowFallback: false) }
+    }
+
+    private static func addressInUse(_ error: Error?) -> Bool {
+        guard let nwError = error as? NWError else { return false }
+        if case .posix(POSIXErrorCode.EADDRINUSE) = nwError { return true }
+        return false
+    }
+
+    private func accept(_ connection: NWConnection) {
+        let conn = Conn(connection, queue: queue) { [weak self] conn, path in
+            self?.route(conn, path: path)
+        } onClose: { [weak self] conn in
+            self?.conns.removeValue(forKey: ObjectIdentifier(conn))
+        }
+        conns[ObjectIdentifier(conn)] = conn
+    }
+
+    private func route(_ conn: Conn, path raw: String) {
+        let path = raw.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false)
+            .first.map(String.init) ?? raw
+        switch path {
+        case "/", "/index.html":
+            conn.send(Data(Self.dashboardHTML.utf8), contentType: "text/html; charset=utf-8",
+                      status: "200 OK", cacheControl: nil)
+        case "/api/stats":
+            statsProvider { [weak conn] json in
+                conn?.send(Data(json.utf8), contentType: "application/json; charset=utf-8",
+                           status: "200 OK", cacheControl: "no-store")
+            }
+        default:
+            conn.send(Data("Not Found\n".utf8), contentType: "text/plain; charset=utf-8",
+                      status: "404 Not Found", cacheControl: nil)
+        }
+    }
+
+    /// One accepted connection: buffers the request head, routes the target, replies,
+    /// closes. All callbacks run on the server queue.
+    private final class Conn {
+        enum Head { case incomplete, reject, target(String) }
+
+        private let connection: NWConnection
+        private let onRequest: (Conn, String) -> Void
+        private let onClose: (Conn) -> Void
+        private var buffer = Data()
+        private var closed = false
+
+        init(_ connection: NWConnection, queue: DispatchQueue,
+             onRequest: @escaping (Conn, String) -> Void, onClose: @escaping (Conn) -> Void) {
+            self.connection = connection
+            self.onRequest = onRequest
+            self.onClose = onClose
+            connection.stateUpdateHandler = { [weak self] state in
+                guard let self else { return }
+                switch state {
+                case .ready: self.receive()
+                case .failed, .cancelled: self.close()
+                default: break
+                }
+            }
+            connection.start(queue: queue)
+        }
+
+        private func receive() {
+            connection.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { [weak self] data, _, isComplete, error in
+                guard let self, !self.closed else { return }
+                if let data, !data.isEmpty { self.buffer.append(data) }
+                guard error == nil, !isComplete else { self.close(); return }
+                switch Self.head(in: self.buffer) {
+                case .incomplete:
+                    guard self.buffer.count <= 65_536 else { self.close(); return }
+                    self.receive()
+                case .reject:
+                    self.close()
+                case .target(let path):
+                    self.onRequest(self, path)
+                }
+            }
+        }
+
+        private static func head(in data: Data) -> Head {
+            guard let end = data.range(of: Data("\r\n\r\n".utf8)) else { return .incomplete }
+            let headText = String(decoding: data[..<end.lowerBound], as: UTF8.self)
+            let line = headText.components(separatedBy: "\r\n").first ?? ""
+            let parts = line.split(separator: " ")
+            guard parts.count >= 2, parts[0] == "GET", parts[1].hasPrefix("/") else { return .reject }
+            return .target(String(parts[1]))
+        }
+
+        func send(_ body: Data, contentType: String, status: String, cacheControl: String?) {
+            guard !closed else { return }
+            var head = "HTTP/1.1 \(status)\r\nContent-Type: \(contentType)\r\nContent-Length: \(body.count)\r\nConnection: close\r\n"
+            if let cacheControl { head += "Cache-Control: \(cacheControl)\r\n" }
+            head += "\r\n"
+            connection.send(content: Data(head.utf8) + body, isComplete: true,
+                            completion: .contentProcessed { [weak self] _ in self?.close() })
+        }
+
+        func close() {
+            guard !closed else { return }
+            closed = true
+            connection.cancel()
+            onClose(self)
+        }
+    }
+
+    /// Deterministic direct-provider retail estimate: blended uncached $/1M rates over
+    /// normalized model-name substrings, floored at the actual proxy spend so a
+    /// heavily output-skewed bill never reads as a negative saving versus retail.
+    static func estimateDirectPrice(model: String, tokens: Double, actualSpend: Double) -> Double {
+        let name = model.lowercased()
+        let ratePerM: Double
+        if name.contains("opus") {
+            ratePerM = 30.0
+        } else if name.contains("sonnet") {
+            ratePerM = 6.0
+        } else if name.contains("haiku") {
+            ratePerM = 1.5
+        } else if name.contains("gpt-4o-mini") {
+            ratePerM = 0.30
+        } else if name.contains("gpt-4o") {
+            ratePerM = 5.0
+        } else if name.contains("gpt-5") {
+            ratePerM = 10.0
+        } else if name.contains("o1") || name.contains("o3") {
+            ratePerM = 15.0
+        } else if name.contains("gemini") && name.contains("pro") {
+            ratePerM = 3.5
+        } else if name.contains("gemini") && name.contains("flash") {
+            ratePerM = 0.30
+        } else if name.contains("deepseek") {
+            ratePerM = 0.80
+        } else {
+            ratePerM = 3.0
+        }
+        let estimated = tokens / 1_000_000.0 * ratePerM
+        return actualSpend > 0 ? max(estimated, actualSpend) : estimated
+    }
+
+    /// Self-contained dashboard page: dark-amber obsidian theme, inline CSS and JS,
+    /// zero CDN — it polls /api/stats every 3s and renders everything client-side.
+    /// Kept as a raw string so JavaScript's backslashes and template syntax survive
+    /// verbatim (no Swift interpolation rules apply).
+    static let dashboardHTML: String = #"""
+    <!DOCTYPE html>
+    <html lang="en">
+    <head>
+    <meta charset="utf-8"/>
+    <meta name="viewport" content="width=device-width, initial-scale=1"/>
+    <title>TokenBurn</title>
+    <style>
+    :root {
+      --bg:#0d0c0b; --panel:#171310; --line:#2c241a; --ink:#f2e9d8; --muted:#a4947c;
+      --amber:#ffb340; --amber-dim:#c98a2e; --hot:#ff6b4a; --ok:#63c98b;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; }
+    body {
+      background: var(--bg); color: var(--ink); max-width: 1080px; margin: 0 auto;
+      font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
+      padding: 22px 26px 48px;
+    }
+    header { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-bottom: 18px; }
+    .brand { display: flex; align-items: baseline; gap: 9px; }
+    .brand h1 { font-size: 19px; font-weight: 700; margin: 0; letter-spacing: .2px; }
+    .brand .sub { color: var(--muted); font-size: 12px; }
+    .brand svg { width: 20px; height: 20px; }
+    .pill {
+      border: 1px solid var(--line); background: var(--panel); border-radius: 999px;
+      padding: 5px 14px; font-weight: 600; font-size: 12.5px; white-space: nowrap;
+      font-variant-numeric: tabular-nums; font-family: ui-monospace, "SF Mono", Menlo, monospace;
+    }
+    .pill.t-low { color: var(--amber); }
+    .pill.t-mid { color: #ff9f2e; }
+    .pill.t-hot { color: var(--hot); }
+    .pill.t-off { color: #c0563f; }
+    #refreshinfo { margin-left: auto; color: var(--muted); font-size: 12px; }
+    nav.periods { display: flex; gap: 6px; margin-bottom: 16px; }
+    nav.periods button {
+      border: 1px solid var(--line); background: transparent; color: var(--muted);
+      padding: 5px 14px; border-radius: 999px; font-size: 13px; font-weight: 600; cursor: pointer;
+    }
+    nav.periods button.on { background: var(--amber); border-color: var(--amber); color: #241703; }
+    section.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(168px, 1fr)); gap: 12px; margin-bottom: 16px; }
+    .kpi { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
+    .kpi .label { color: var(--muted); font-size: 11.5px; text-transform: uppercase; letter-spacing: .08em; }
+    .kpi .value { font-size: 23px; font-weight: 700; margin-top: 5px; font-variant-numeric: tabular-nums; }
+    .kpi .note { color: var(--muted); font-size: 11.5px; margin-top: 2px; }
+    section.card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; margin-bottom: 16px; }
+    section.card h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin: 0 0 12px; font-weight: 700; }
+    table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+    th { text-align: left; color: var(--muted); font-size: 11.5px; text-transform: uppercase; letter-spacing: .06em; font-weight: 600; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+    th.num, td.num { text-align: right; }
+    td { padding: 7px 8px; border-bottom: 1px solid rgba(44,36,26,.55); font-size: 13px; vertical-align: middle; }
+    tr:last-child td { border-bottom: none; }
+    .badge { font-size: 10px; font-weight: 700; padding: 2px 7px; border-radius: 999px; background: rgba(99,201,139,.16); color: var(--ok); margin-left: 8px; }
+    .sharewrap { display: flex; align-items: center; gap: 10px; }
+    .sharewrap .pct { color: var(--muted); font-size: 12px; min-width: 46px; text-align: right; }
+    .bar { position: relative; height: 7px; background: #241d15; border-radius: 999px; overflow: hidden; min-width: 70px; flex: 1; }
+    .bar i { position: absolute; inset: 0 auto 0 0; background: linear-gradient(90deg, var(--amber-dim), var(--amber)); border-radius: 999px; }
+    td.sav-pos { color: var(--ok); font-weight: 600; }
+    #chart svg { display: block; width: 100%; height: auto; }
+    .empty { color: var(--muted); padding: 26px 0; text-align: center; font-size: 13px; }
+    #tooltip {
+      position: fixed; display: none; pointer-events: none; z-index: 10;
+      background: #241d15; border: 1px solid var(--line); border-radius: 8px; padding: 8px 11px;
+      font-size: 12px; color: var(--ink); box-shadow: 0 6px 24px rgba(0,0,0,.45); white-space: nowrap;
+    }
+    #tooltip b { color: var(--amber); }
+    footer { color: var(--muted); font-size: 12px; line-height: 1.55; border-top: 1px solid var(--line); padding-top: 14px; margin-top: 6px; }
+    </style>
+    </head>
+    <body>
+    <header>
+      <div class="brand">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 4.5 13.5H10L9 22l9-11.5h-5.6L13 2z" fill="#ffb340"/></svg>
+        <h1>TokenBurn</h1>
+        <span class="sub">LiteLLM burn monitor</span>
+      </div>
+      <div id="pill" class="pill t-low">connecting…</div>
+      <div id="refreshinfo">live · refreshes every 3s</div>
+    </header>
+    <nav class="periods" id="periods">
+      <button data-p="1 Day">1 Day</button>
+      <button data-p="1 Week" class="on">1 Week</button>
+      <button data-p="1 Month">1 Month</button>
+      <button data-p="1 Year">1 Year</button>
+    </nav>
+    <section class="kpis" id="kpis"></section>
+    <section class="card">
+      <h2>Daily Usage & Spend</h2>
+      <div id="chart"></div>
+    </section>
+    <section class="card">
+      <h2>Applications You Were Using</h2>
+      <div id="apps"></div>
+    </section>
+    <section class="card">
+      <h2>Direct API Price vs. Actual Burned (By Model)</h2>
+      <div id="models"></div>
+    </section>
+    <footer>
+      <b>Direct API List Price</b> is an estimate based on standard uncached provider retail rates ($ per 1M
+      tokens) for the models you used; <b>Actual Burned</b> is what your LiteLLM proxy billed.
+      Savings = estimate − actual. Served locally from TokenBurn — nothing leaves this machine.
+    </footer>
+    <div id="tooltip"></div>
+    <script>
+    (function () {
+      'use strict';
+      var $ = function (id) { return document.getElementById(id); };
+      var esc = function (s) {
+        return String(s).replace(/[&<>"']/g, function (c) {
+          return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+        });
+      };
+      var fmtTok = function (n) {
+        if (!isFinite(n)) return '0';
+        if (n >= 999.95e6) return (n / 1e9).toFixed(2) + 'B';
+        if (n >= 999.95e3) return (n / 1e6).toFixed(1) + 'M';
+        if (n >= 999.5) return (n / 1e3).toFixed(1) + 'k';
+        return String(Math.round(n));
+      };
+      var money = function (v) {
+        if (!isFinite(v) || v <= 0) return '$0.00';
+        if (v >= 0.005) return '$' + v.toFixed(2);
+        return '$' + v.toFixed(Math.min(6, Math.max(3, Math.ceil(-Math.log10(v)) + 1)));
+      };
+      var fmtRate = function (n) {
+        if (!isFinite(n)) return '0';
+        if (n >= 1000) return (n / 1000).toFixed(1) + 'k';
+        return n < 10 ? n.toFixed(1) : String(Math.round(n));
+      };
+      var dayLabel = function (iso) {
+        return new Date(iso + 'T00:00:00Z').toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+      };
+      var data = null;
+      var period = '1 Week';
+      function render() {
+        if (!data || !data.ranges) return;
+        var live = data.live || {};
+        var rng = data.ranges[period] || { tokens: 0, completion: 0, spend: 0, requests: 0, directListPrice: 0, savings: 0, savingsPct: 0, apps: [], models: [], daily: [] };
+        renderPill(live);
+        renderKpis(rng);
+        renderChart(rng.daily);
+        renderApps(rng, liveAppsByName());
+        renderModels(rng);
+      }
+      function liveAppsByName() {
+        var set = {};
+        (data.liveApps || []).forEach(function (a) { if (a.name) set[a.name] = true; });
+        return set;
+      }
+      function renderPill(live) {
+        var pill = $('pill');
+        if (live.offline) {
+          pill.className = 'pill t-off';
+          pill.textContent = 'offline';
+          pill.title = live.statusText || '';
+          return;
+        }
+        var rate = live.perHour || 0;
+        pill.className = 'pill ' + (rate >= 5 ? 't-hot' : rate >= 1 ? 't-mid' : 't-low');
+        pill.textContent = '⚡︎ ' + fmtRate(live.tokPerSec) + ' tok/s' + (rate > 0 ? ' · ' + money(rate) + '/hr' : '');
+        pill.title = live.statusText || '';
+      }
+      function renderKpis(rng) {
+        var cards = [
+          { label: 'Tokens Burned', value: fmtTok(rng.tokens), note: fmtTok(rng.completion) + ' output' },
+          { label: 'Actual Burned', value: money(rng.spend), note: 'billed by LiteLLM' },
+          { label: 'Direct API List Price', value: money(rng.directListPrice), note: 'uncached retail estimate' },
+          { label: 'Savings', value: money(rng.savings), note: rng.directListPrice > 0 ? (rng.savingsPct.toFixed(1) + '% vs list') : '—' },
+          { label: 'Requests', value: fmtTok(rng.requests), note: 'proxy requests' }
+        ];
+        $('kpis').innerHTML = cards.map(function (c) {
+          return '<div class="kpi"><div class="label">' + esc(c.label) + '</div><div class="value">' +
+            c.value + '</div><div class="note">' + esc(c.note) + '</div></div>';
+        }).join('');
+      }
+      function renderChart(daily) {
+        var box = $('chart');
+        if (!daily || !daily.length) { box.innerHTML = '<div class="empty">No daily data yet</div>'; return; }
+        var W = Math.max(320, box.clientWidth || 320), H = 250;
+        var padL = 54, padR = 10, padT = 16, padB = 30;
+        var iw = W - padL - padR, ih = H - padT - padB;
+        var n = daily.length, slot = iw / n;
+        var maxTok = Math.max.apply(null, daily.map(function (d) { return d.tokens; }).concat([0.0001]));
+        var maxSpend = Math.max.apply(null, daily.map(function (d) { return d.spend; }).concat([0]));
+        var bw = Math.max(2, Math.min(30, slot * 0.56));
+        var spendW = Math.max(1.5, Math.min(12, bw * 0.32));
+        var s = ['<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Daily tokens and spend">'];
+        for (var g = 0; g <= 3; g++) {
+          var y = padT + ih * (1 - g / 3);
+          s.push('<line x1="' + padL + '" y1="' + y + '" x2="' + (W - padR) + '" y2="' + y + '" stroke="#2c241a" stroke-width="1"/>');
+          s.push('<text x="' + (padL - 8) + '" y="' + (y + 4) + '" fill="#a4947c" font-size="10.5" text-anchor="end">' + fmtTok(maxTok * g / 3) + '</text>');
+        }
+        daily.forEach(function (d, i) {
+          var x0 = padL + i * slot + (slot - bw - (maxSpend > 0 ? spendW : 0)) / 2;
+          var hTok = d.tokens > 0 ? Math.max(1, d.tokens / maxTok * ih) : 0;
+          if (hTok > 0) {
+            s.push('<rect class="tokbar" data-i="' + i + '" x="' + x0 + '" y="' + (padT + ih - hTok) +
+              '" width="' + bw + '" height="' + hTok + '" rx="2" fill="#ffb340" opacity="0.92"/>');
+          }
+          if (maxSpend > 0 && d.spend > 0) {
+            var hS = Math.max(1, d.spend / maxSpend * ih);
+            s.push('<rect class="spendbar" data-i="' + i + '" x="' + (x0 + bw + 1) + '" y="' + (padT + ih - hS) +
+              '" width="' + spendW + '" height="' + hS + '" rx="1.5" fill="#b06a1f" opacity="0.85"/>');
+          }
+        });
+        var step = Math.max(1, Math.ceil(n / 7));
+        daily.forEach(function (d, i) {
+          if (i % step === 0 || i === n - 1) {
+            s.push('<text x="' + (padL + i * slot + slot / 2) + '" y="' + (H - 8) +
+              '" fill="#a4947c" font-size="10.5" text-anchor="middle">' + esc(dayLabel(d.date)) + '</text>');
+          }
+        });
+        s.push('</svg>');
+        box.innerHTML = s.join('');
+      }
+      function renderApps(rng, liveNames) {
+        var rows = rng.apps || [];
+        if (!rows.length) { $('apps').innerHTML = '<div class="empty">No per-app data yet</div>'; return; }
+        var html = '<table><thead><tr><th>Application</th><th class="num">Usage</th><th class="num">Actual Burned</th><th style="width:38%">Share</th></tr></thead><tbody>';
+        rows.forEach(function (a) {
+          var pct = Math.max(0, Math.min(100, a.sharePct || 0));
+          var live = liveNames[a.name] ? ' <span class="badge">live now</span>' : '';
+          html += '<tr><td>' + esc(a.name) + live + '</td><td class="num">' + fmtTok(a.tokens) +
+            '</td><td class="num">' + money(a.spend) + '</td><td><div class="sharewrap"><div class="bar"><i style="width:' +
+            Math.max(1.5, pct).toFixed(1) + '%"></i></div><span class="pct">' + pct.toFixed(1) + '%</span></div></td></tr>';
+        });
+        $('apps').innerHTML = html + '</tbody></table>';
+      }
+      function renderModels(rng) {
+        var rows = rng.models || [];
+        if (!rows.length) { $('models').innerHTML = '<div class="empty">No per-model data yet</div>'; return; }
+        var html = '<table><thead><tr><th>Model</th><th class="num">Tokens</th><th class="num">Direct List Price</th><th class="num">Actual Burned</th><th class="num">Savings</th></tr></thead><tbody>';
+        rows.forEach(function (m) {
+          var sav = m.savings || 0;
+          html += '<tr><td>' + esc(m.name) + '</td><td class="num">' + fmtTok(m.tokens) + '</td><td class="num">' +
+            money(m.directEstimate) + '</td><td class="num">' + money(m.spend) + '</td><td class="num' +
+            (sav > 0 ? ' sav-pos' : '') + '">' + money(sav) + '</td></tr>';
+        });
+        $('models').innerHTML = html + '</tbody></table>';
+      }
+      var tip = $('tooltip');
+      var chartBox = $('chart');
+      chartBox.addEventListener('mousemove', function (ev) {
+        var bar = ev.target.closest('[data-i]');
+        if (!bar || !data) { tip.style.display = 'none'; return; }
+        var daily = ((data.ranges[period] || {}).daily) || [];
+        var d = daily[Number(bar.getAttribute('data-i'))];
+        if (!d) { tip.style.display = 'none'; return; }
+        tip.innerHTML = '<b>' + esc(dayLabel(d.date)) + '</b><br>' + fmtTok(d.tokens) + ' tok · ' + money(d.spend) +
+          '<br>' + Math.round(d.requests) + ' reqs';
+        tip.style.display = 'block';
+        tip.style.left = Math.min(window.innerWidth - 170, ev.clientX + 14) + 'px';
+        tip.style.top = Math.max(8, ev.clientY - 54) + 'px';
+      });
+      chartBox.addEventListener('mouseleave', function () { tip.style.display = 'none'; });
+      $('periods').addEventListener('click', function (ev) {
+        var btn = ev.target.closest('button[data-p]');
+        if (!btn) return;
+        period = btn.getAttribute('data-p');
+        document.querySelectorAll('#periods button').forEach(function (b) { b.classList.toggle('on', b === btn); });
+        if (data) render(); else poll();
+      });
+      function poll() {
+        fetch('/api/stats', { cache: 'no-store' }).then(function (r) {
+          if (!r.ok) throw new Error('HTTP ' + r.status);
+          return r.json();
+        }).then(function (json) {
+          data = json;
+          render();
+          $('refreshinfo').textContent = 'live · updated ' + new Date().toLocaleTimeString() + ' · refreshes every 3s';
+        }).catch(function () {
+          $('pill').className = 'pill t-off';
+          $('pill').textContent = 'offline';
+          $('refreshinfo').textContent = 'reconnecting · refreshes every 3s';
+        });
+      }
+      poll();
+      setInterval(poll, 3000);
+    })();
+    </script>
+    </body>
+    </html>
+    """#
+}
+
+// MARK: - Dashboard snapshot (JSON for the built-in server)
+
+extension AppDelegate {
+    /// JSON snapshot for the built-in dashboard. Live rates come from the shared
+    /// 60–300s window; per-range rollups come from the persisted daily history.
+    /// The legacy estimated field (grokTokens) is never included in any total, chart
+    /// or cost figure — the dashboard reports measured usage only.
+    func dashboardStatsJSON() -> String {
+        let window = windowSpan()
+        let rates = liveRates(window: window)
+        let live: [String: Any] = [
+            "tokPerSec": rates.totals.all.tokens / window.span,
+            "fiveMinTokPerSec": rates.five.tokens / 300,
+            "perHour": window.hasRecentLogs ? rates.perHour : 0,
+            "fivePerHour": window.hasRecentLogs ? rates.fivePerHour : 0,
+            "offline": !window.hasRecentLogs || isOffline(at: window.now),
+            "statusText": proxyStatus(window),
+        ]
+        let liveApps: [[String: Any]] = rates.totals.groups
+            .map { (name: $0.key, totals: $0.value) }
+            .sorted { $0.totals.tokens > $1.totals.tokens }
+            .map { ["name": $0.name, "tokens": $0.totals.tokens, "spend": $0.totals.spend,
+                    "tokPerSec": $0.totals.tokens / window.span] }
+        var ranges: [String: Any] = [:]
+        for span in HistoryStore.Span.cycleOrder {
+            ranges[span.rawValue] = dashboardRangeStats(span)
+        }
+        let payload: [String: Any] = ["live": live, "liveApps": liveApps, "ranges": ranges]
+        guard JSONSerialization.isValidJSONObject(payload),
+              let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]),
+              let text = String(data: data, encoding: .utf8) else { return "{}" }
+        return text
+    }
+
+    /// One period's rollup: range totals, per-app share, per-model direct-vs-actual
+    /// pricing, and a zero-filled chronological daily series for charting.
+    private func dashboardRangeStats(_ span: HistoryStore.Span) -> [String: Any] {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "UTC")!
+        let end = cal.startOfDay(for: Date())
+        let first = cal.date(byAdding: .day, value: -(span.spanDays - 1), to: end) ?? end
+        var tokens = 0.0, completion = 0.0, spend = 0.0, requests = 0.0
+        var byModel: [String: (tokens: Double, spend: Double)] = [:]
+        var daily: [[String: Any]] = []
+        var day = first
+        while day <= end {
+            let key = HistoryStore.dayKey.string(from: day)
+            let rec = history.days[key]
+            tokens += rec?.tokens ?? 0
+            completion += rec?.completion ?? 0
+            spend += rec?.spend ?? 0
+            requests += rec?.requests ?? 0
+            if let rec = rec {
+                for m in rec.models {
+                    var agg = byModel[m.name] ?? (0, 0)
+                    agg.tokens += m.tokens
+                    agg.spend += m.spend
+                    byModel[m.name] = agg
+                }
+            }
+            daily.append(["date": key, "tokens": rec?.tokens ?? 0,
+                          "spend": rec?.spend ?? 0, "requests": rec?.requests ?? 0])
+            guard let next = cal.date(byAdding: .day, value: 1, to: day) else { break }
+            day = next
+        }
+        let apps: [[String: Any]] = history.sourceLines(span).map {
+            ["name": $0.name, "tokens": $0.tokens, "spend": $0.spend,
+             "sharePct": tokens > 0 ? $0.tokens / tokens * 100 : 0]
+        }
+        var modelList: [(name: String, tokens: Double, spend: Double)] = []
+        for (name, agg) in byModel {
+            modelList.append((name, agg.tokens, agg.spend))
+        }
+        modelList.sort { a, b in
+            if a.tokens != b.tokens { return a.tokens > b.tokens }
+            return a.spend > b.spend
+        }
+        var models: [[String: Any]] = []
+        for m in modelList {
+            let estimate = DashboardServer.estimateDirectPrice(model: m.name, tokens: m.tokens, actualSpend: m.spend)
+            let sharePct: Double
+            if m.tokens > 0, tokens > 0 {
+                sharePct = m.tokens / tokens * 100
+            } else if m.spend > 0, spend > 0 {
+                sharePct = m.spend / spend * 100
+            } else {
+                sharePct = 0
+            }
+            // Built key-by-key: a mixed-type literal here overflows the type-checker's
+            // expression budget inside this builder.
+            var entry: [String: Any] = [:]
+            entry["name"] = m.name
+            entry["tokens"] = m.tokens
+            entry["spend"] = m.spend
+            entry["directEstimate"] = estimate
+            entry["savings"] = max(0, estimate - m.spend)
+            entry["sharePct"] = sharePct
+            models.append(entry)
+        }
+        let directListPrice = models.reduce(0.0) { $0 + ($1["directEstimate"] as? Double ?? 0) }
+        let savings = max(0, directListPrice - spend)
+        return [
+            "tokens": tokens, "completion": completion, "spend": spend, "requests": requests,
+            "directListPrice": directListPrice, "savings": savings,
+            "savingsPct": directListPrice > 0 ? savings / directListPrice * 100 : 0,
+            "apps": apps, "models": models, "daily": daily,
+        ]
     }
 }
 

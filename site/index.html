@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
   <title>TokenBurn — LiteLLM token usage and burn rate in your Mac menu bar</title>
   <meta name="description" content="TokenBurn shows your LiteLLM token usage live in the macOS menu bar: live tok/s and $/hr in the status bar, and one menu with tokens burned per day, week, month, or year — click to cycle, sparkline included. Free and open source.">
   <link rel="canonical" href="https://tokenburn.neural-forge.io/">
@@ -19,13 +20,13 @@
   <meta name="twitter:title" content="TokenBurn — LiteLLM token usage and burn rate in your Mac menu bar">
   <meta name="twitter:description" content="TokenBurn shows your LiteLLM token usage live in the macOS menu bar: live tok/s and $/hr in the status bar, and one menu with tokens burned per day, week, month, or year — click to cycle, sparkline included. Free and open source.">
   <meta name="twitter:image" content="https://tokenburn.neural-forge.io/og.png">
-  <meta name="theme-color" content="#201e1b">
+  <meta name="theme-color" content="#0d0c0b">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="style.css">
   <script type="application/ld+json">
   [
     {"@context":"https://schema.org","@type":"WebSite","name":"TokenBurn","url":"https://tokenburn.neural-forge.io/"},
-    {"@context":"https://schema.org","@type":"SoftwareApplication","name":"TokenBurn","operatingSystem":"macOS 13 or later","applicationCategory":"UtilitiesApplication","softwareVersion":"1.6","url":"https://tokenburn.neural-forge.io/","downloadUrl":"https://tokenburn.neural-forge.io/downloads/TokenBurn.zip","description":"TokenBurn shows your LiteLLM token usage live in the macOS menu bar: live tok/s and $/hr in the status bar, and one menu with tokens burned per day, week, month, or year — click to cycle, sparkline included. Free and open source.","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"author":{"@type":"Person","name":"Travis Curnutte"},"sameAs":["https://github.com/TJCurnutte/tokenburn"]},
+    {"@context":"https://schema.org","@type":"SoftwareApplication","name":"TokenBurn","operatingSystem":"macOS 13 or later","applicationCategory":"UtilitiesApplication","softwareVersion":"1.7","url":"https://tokenburn.neural-forge.io/","downloadUrl":"https://tokenburn.neural-forge.io/downloads/TokenBurn.zip","description":"TokenBurn shows your LiteLLM token usage live in the macOS menu bar: live tok/s and $/hr in the status bar, and one menu with tokens burned per day, week, month, or year — click to cycle, sparkline included. Free and open source.","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"author":{"@type":"Person","name":"Travis Curnutte"},"sameAs":["https://github.com/TJCurnutte/tokenburn"]},
     {"@context":"https://schema.org","@type":"FAQPage","mainEntity":[
       {"@type":"Question","name":"What is TokenBurn?","acceptedAnswer":{"@type":"Answer","text":"A free, open-source macOS menu bar app that shows your LiteLLM token usage live: your tok/s and $/hr in the status bar and tokens burned per day, week, month, or year in one menu."}},
       {"@type":"Question","name":"How do I monitor LiteLLM token usage on macOS?","acceptedAnswer":{"@type":"Answer","text":"Install TokenBurn, point it at your LiteLLM proxy URL, and choose the file holding your LITELLM_API_KEY. Your burn rate appears in the menu bar right away."}},
@@ -37,26 +38,42 @@
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
+
   <header class="site-header">
     <div class="shell header-inner">
       <a class="brand" href="./">
-        <img src="icon.svg" width="32" height="32" alt="">
+        <img src="icon.svg" width="30" height="30" alt="TokenBurn icon">
         TokenBurn
       </a>
       <nav aria-label="Main">
         <a href="#features">Features</a>
+        <a href="#how-it-works">How it works</a>
         <a href="#faq">FAQ</a>
         <a href="#how">Setup</a>
       </nav>
+      <a class="header-cta" href="https://github.com/TJCurnutte/tokenburn" rel="noopener">
+        <svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true">
+          <path d="M8 1.5l1.95 3.95 4.35.64-3.15 3.07.74 4.34L8 11.42l-3.89 2.08.74-4.34L1.7 6.09l4.35-.64z"/>
+        </svg>
+        <span class="cta-label">GitHub</span>
+      </a>
     </div>
   </header>
 
   <main id="main">
     <section class="shell hero" aria-labelledby="hero-title">
       <div class="hero-copy">
-        <p class="kicker">A Mac app for LiteLLM</p>
-        <h1 id="hero-title">Token usage in your menu bar.</h1>
-        <p class="lede">Watch your models generate tokens while you work — tok/s and $/hr live in the menu bar. Open the menu for a tokens-burned summary across day, week, month, and year — sparkline included.</p>
+        <p class="kicker"><span class="kicker-dot" aria-hidden="true"></span>macOS Menu Bar · LiteLLM</p>
+        <h1 id="hero-title">Your AI burn rate, live in the menu bar.</h1>
+        <p class="lede">Watch what your models are generating <strong>right now</strong> — tok/s and $/hr in the status bar, tokens burned per day, week, month, or year in one menu. Catch a runaway agent session before the invoice does.</p>
+
+        <div class="pill-strip" aria-label="The status pill at three burn rates">
+          <p class="strip-label"><span class="live-dot" aria-hidden="true"></span>the pill, at three burn rates</p>
+          <span class="bar-pill t-calm"><span class="bolt" aria-hidden="true">⚡︎</span>168 tok/s · $0.42/hr</span>
+          <span class="bar-pill t-warm"><span class="bolt" aria-hidden="true">⚡︎</span>480 tok/s · $2.15/hr</span>
+          <span class="bar-pill t-hot"><span class="bolt" aria-hidden="true">⚡︎</span>1.2k tok/s · $6.80/hr</span>
+        </div>
+
         <div class="release" id="download">
           <a class="download" href="downloads/TokenBurn.zip" download>
             <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
@@ -75,35 +92,106 @@
       </div>
 
       <figure class="preview">
-        <img class="shot" src="app-menu.png"
-             alt="TokenBurn's one menu open in the macOS menu bar: a tokens-burned summary that cycles between day, week, month, and year on click, a sparkline of the selected period, LiteLLM connection status, and quick actions"
-             width="1052" height="846">
-        <figcaption><span>The real menu, from the running app</span><span>v1.6</span></figcaption>
+        <div class="bezel">
+          <img src="app-menu.png"
+               alt="TokenBurn's one menu open in the macOS menu bar: a tokens-burned summary that cycles between day, week, month, and year on click, a sparkline of the selected period, LiteLLM connection status, and quick actions"
+               width="1052" height="846">
+        </div>
+        <figcaption><span>The real menu, from the running app</span><span>v1.7</span></figcaption>
       </figure>
     </section>
 
-    <section class="feature-band" id="features" aria-labelledby="features-title">
+    <section class="features-band" id="features" aria-labelledby="features-title">
       <div class="shell">
-        <h2 id="features-title">What it shows</h2>
-        <dl class="features">
-          <div>
-            <dt>Live tok/s and $/hr</dt>
-            <dd>The status bar shows generated tokens per second and what that rate costs per hour — updated every second.</dd>
-          </div>
-          <div>
-            <dt>Tokens burned</dt>
-            <dd>One menu, four periods: click the summary to cycle through the last day, week, month, or year.</dd>
-          </div>
-          <div>
-            <dt>Sparkline</dt>
-            <dd>A live chart under the summary draws the period you select, straight from your local history.</dd>
-          </div>
-          <div>
-            <dt>History on your Mac</dt>
-            <dd>Daily totals stay in a local file, and you can export them to CSV whenever you want them.</dd>
-          </div>
-        </dl>
+        <header class="section-head">
+          <p class="eyebrow">features</p>
+          <h2 id="features-title">One menu. The numbers that matter.</h2>
+          <p class="section-sub">Everything is in the menu bar — no window, no dashboard, no browser tab. The pill tracks your live rate; the menu holds the story.</p>
+        </header>
+        <div class="feature-grid">
+          <figure class="feature-media">
+            <div class="bezel">
+              <img src="telemetry.png"
+                   alt="3D illustration of TokenBurn's telemetry: a frosted-glass panel with a live tok/s and $/hr pill, a tokens-burned summary row, and a sparkline, over a dark desk"
+                   width="1672" height="941">
+            </div>
+            <figcaption><span>Telemetry, rendered</span><span>illustration</span></figcaption>
+          </figure>
+
+          <dl class="bento">
+            <div class="card">
+              <span class="card-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M13 2 4.6 13.4h5.1L9 22l8.6-11.4h-5.1L13 2Z"/></svg>
+              </span>
+              <dt>Live tok/s and $/hr</dt>
+              <dd>The status pill shows generated tokens per second and what that rate costs per hour — updated every second, color-coded by burn rate.</dd>
+              <ul class="tiers" aria-label="Burn tier colors">
+                <li class="t-calm"><span class="dot" aria-hidden="true"></span>&lt; $1/hr</li>
+                <li class="t-warm"><span class="dot" aria-hidden="true"></span>$1–$5/hr</li>
+                <li class="t-hot"><span class="dot" aria-hidden="true"></span>$5+/hr</li>
+              </ul>
+            </div>
+            <div class="card">
+              <span class="card-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M12 2c2.8 3.2 5.5 5.9 5.5 9.5a5.5 5.5 0 1 1-11 0C6.5 7.9 9.2 5.2 12 2Z"/></svg>
+              </span>
+              <dt>Tokens burned</dt>
+              <dd>One menu, four periods: click the summary to cycle through the last day, week, month, or year — without closing the menu.</dd>
+            </div>
+            <div class="card">
+              <span class="card-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 16.5 8.5 10l4 4.5L20 6"/><path d="M14.5 6H20v5.5"/></svg>
+              </span>
+              <dt>Live sparkline</dt>
+              <dd>A chart under the summary draws the period you select, straight from your local history — no export, no dashboard.</dd>
+            </div>
+            <div class="card">
+              <span class="card-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>
+              </span>
+              <dt>Local & private</dt>
+              <dd>One Swift file. Talks only to your LiteLLM proxy. Daily totals stay on your Mac, and export to CSV whenever you want them.</dd>
+            </div>
+          </dl>
+        </div>
       </div>
+    </section>
+
+    <figure class="banner-band">
+      <img src="banner.png"
+           alt="TokenBurn widescreen banner: a dark-amber telemetry illustration with burning sparks"
+           width="2172" height="724">
+      <figcaption><span>One Swift file. Zero dependencies. Built for people running too many agents.</span></figcaption>
+    </figure>
+
+    <section class="shell how" id="how-it-works" aria-labelledby="how-title">
+      <header class="section-head">
+        <p class="eyebrow">how it works</p>
+        <h2 id="how-title">Three steps. One pill.</h2>
+      </header>
+      <ol class="how-steps">
+        <li>
+          <span class="step-num" aria-hidden="true">01</span>
+          <div>
+            <h3>Point it at your proxy</h3>
+            <p>Paste your LiteLLM base URL and pick the file holding your <code>LITELLM_API_KEY</code>.</p>
+          </div>
+        </li>
+        <li>
+          <span class="step-num" aria-hidden="true">02</span>
+          <div>
+            <h3>TokenBurn polls every second</h3>
+            <p>One request per second keeps tok/s and $/hr fresh; daily aggregates refresh every five minutes.</p>
+          </div>
+        </li>
+        <li>
+          <span class="step-num" aria-hidden="true">03</span>
+          <div>
+            <h3>Watch the pill, not a dashboard</h3>
+            <p>The live rate rides next to the clock. Open the menu for day, week, month, or year — and a sparkline.</p>
+          </div>
+        </li>
+      </ol>
     </section>
 
     <section class="shell faq" id="faq" aria-labelledby="faq-title">
@@ -117,9 +205,10 @@
     </section>
 
     <section class="shell setup" id="how" aria-labelledby="setup-title">
-      <div>
+      <div class="setup-intro">
         <h2 id="setup-title">Get started</h2>
         <p>You’ll need a LiteLLM proxy and an API key.</p>
+        <p class="setup-note">Free · macOS 13 or later · Apple silicon</p>
       </div>
       <div>
         <ol class="steps">
@@ -129,9 +218,9 @@
         </ol>
         <details class="checksum">
           <summary>Download notes and checksum</summary>
-          <p>Version 1.6 is not notarized. If macOS blocks the first launch, review the warning in System Settings → Privacy &amp; Security.</p>
+          <p>Version 1.7 is not notarized. If macOS blocks the first launch, review the warning in System Settings → Privacy & Security.</p>
           <p><a href="downloads/TokenBurn.zip.sha256" download>Download SHA-256 checksum</a></p>
-          <code id="sha-line">d28730800ad7c1fa6afd73ac0acad63a778c6c4299f29cf6650fbea46a56b3ab</code>
+          <code id="sha-line">d5fdbfb0565131c2ba98de1129beee3f498d001e53d9585ee8349d8fa8481985</code>
         </details>
       </div>
     </section>

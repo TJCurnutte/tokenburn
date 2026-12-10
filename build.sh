@@ -5,7 +5,7 @@
 #   build.sh                build, back up old app, codesign, relaunch
 #   build.sh --no-launch    build and codesign only, do not relaunch
 #   build.sh --launch-only  relaunch the existing build without rebuilding
-#   build.sh --release      build (no launch) + zip + checksum + stamp site versions
+#   build.sh --release      build, zip, checksum, stamp site versions, then relaunch
 #   build.sh --status       show build/run state and exit
 set -eu
 cd "$(dirname "$0")"
@@ -102,8 +102,8 @@ do_build() {
   <key>CFBundleIdentifier</key><string>local.tokenburn</string>
   <key>CFBundleExecutable</key><string>TokenBurn</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>1.6</string>
-  <key>CFBundleVersion</key><string>8</string>
+  <key>CFBundleShortVersionString</key><string>1.7</string>
+  <key>CFBundleVersion</key><string>9</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>LSUIElement</key><true/>
   <key>NSAppTransportSecurity</key>
@@ -123,7 +123,7 @@ EOF
 # site stamps can never drift from the app.
 do_release() {
   do_build
-  echo "Not launching (--release). Zipping and stamping..."
+  echo "Zipping and stamping..."
   mkdir -p site/downloads
   ditto -c -k --keepParent "$APP" "$ZIP"
   HASH=$(shasum -a 256 "$ZIP" | awk '{print $1}')
@@ -148,6 +148,9 @@ do_release() {
   echo "Release artifacts:"
   echo "  $ZIP (+ .sha256)"
   echo "  site/index.html, site/index.md, site/llms.txt stamped v$VERSION"
+  # do_build already stopped the running instance; bring the fresh build back up.
+  open "$APP"
+  wait_for_launch
 }
 
 do_status() {

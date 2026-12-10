@@ -144,11 +144,11 @@ withApp { app in
     near(rates.totals.all.fresh / rates.window.span, 217, "cache must not inflate burn")
     near(rates.five.completion / 300, 43.4, "five-minute average from the same anchor")
     check(rates.totals.groups["fixture"] != nil, "per-source totals survive the condensing")
-    // One menu, no submenu: summary block + hint + status (+ warnings) + separator + 9 controls.
+    // One menu, no submenu: summary block + hint + status (+ warnings) + separator + 10 controls.
     check(app.menu.items.allSatisfy { $0.submenu == nil }, "one menu, no submenu")
-    check(app.menu.items.count == 13, "one compact menu (summary block, hint, status, separator, 9 controls)")
+    check(app.menu.items.count == 14, "one compact menu (summary block, hint, status, separator, 10 controls)")
     check(app.menu.items.contains { $0.title.contains("click to cycle · day/week/month/year") }, "cycle hint row present")
-    for name in ["Refresh Now", "Copy Summary", "Export CSV…", "Open History File", "Preferences…",
+    for name in ["Open Dashboard…", "Refresh Now", "Copy Summary", "Export CSV…", "Open History File", "Preferences…",
                  "Notification Settings…", "Burn-spike alerts", "Launch at Login", "Quit TokenBurn"] {
         check(app.menu.items.contains { $0.title == name }, "control \(name) present")
     }
@@ -165,8 +165,17 @@ withApp { app in
         check(restored.isEnabled && restored.action != nil && restored.target != nil,
               "\(name) is an always-enabled action item")
     }
+    // Built-in dashboard action: always enabled, ⌘D, sitting immediately after the
+    // separator and immediately before Refresh Now.
+    let dash = app.menu.items.first { $0.title == "Open Dashboard…" }!
+    check(dash.isEnabled && dash.action != nil && dash.target != nil,
+          "Open Dashboard… is an always-enabled action item")
+    let dashIdx = app.menu.items.firstIndex { $0.title == "Open Dashboard…" }!
+    check(app.menu.items[dashIdx - 1].isSeparatorItem && app.menu.items[dashIdx + 1].title == "Refresh Now",
+          "Open Dashboard… sits right after the separator and right before Refresh Now")
     check(app.menu.items.last?.title == "Quit TokenBurn", "quit stays last")
     check(app.menu.items.first { $0.title == "Refresh Now" }?.keyEquivalent == "r", "⌘R equivalent retained")
+    check(app.menu.items.first { $0.title == "Open Dashboard…" }?.keyEquivalent == "d", "⌘D equivalent for Open Dashboard…")
     check(app.menu.items.first { $0.title == "Copy Summary" }?.keyEquivalent == "c", "⌘C equivalent retained")
     check(app.menu.items.first { $0.title == "Preferences…" }?.keyEquivalent == ",", "⌘, equivalent retained")
     check(refreshRow(app).onRefresh != nil, "refresh row wired to the refresh path")
@@ -210,6 +219,8 @@ withApp { app in
     check((app.item.button?.accessibilityValue() as? String)?.contains("$0.60 per hour") == true,
           "accessibility conveys the per-hour cost")
     check(app.item.button?.toolTip?.contains(" · $0.60/hr · ") == true, "tooltip shows the live $/hr")
+    check(!fgRuns(app.item.button?.attributedTitle).contains { (text, _) in text.hasSuffix("/hr") },
+          "<$1/hr cost run keeps the status bar's adaptive ink (no explicit fg)")
     // Churn gate takes the full string: same output tok/s, richer re-snapshot (extra
     // prompt tokens and spend) → the pill rewrites (title, attributed title, layer
     // all move together, as today).
@@ -222,6 +233,53 @@ withApp { app in
     check(app.item.button?.title == steady, "unchanged tick keeps the pill identical")
 }
 print("PASS: pill shows live $/hr when billed, tok/s-only when not; gate covers the full string")
+
+withApp { app in
+    // $/hr tier tint on the pill's cost run: < $1/hr inherits the status bar's ink
+    // (asserted above); $1–$5/hr runs systemOrange; ≥ $5/hr runs systemRed.
+    app.litellm.replay([row("tiered", output: 6_000, spend: 0.05)], at: clock)
+    _ = tick(app)
+    check(app.item.button?.title.hasSuffix("100 tok/s · $3.00/hr") == true, "warm tier pill text")
+    check(fgRuns(app.item.button?.attributedTitle).contains { (text, color) in
+        color == NSColor.systemOrange && text == "$3.00/hr"
+    }, "$1–$5/hr cost run is systemOrange")
+    // Ingest keeps the richer snapshot, so the hot re-snapshot adds prompt tokens to
+    // pass the same gate the billable block exercises (equal-total copies are dropped).
+    app.litellm.replay([row("tiered", output: 6_000, prompt: 1_000, spend: 0.10)], at: clock)
+    _ = tick(app, uptime: 11)
+    check(app.item.button?.title.hasSuffix("100 tok/s · $6.00/hr") == true, "hot tier pill text")
+    check(fgRuns(app.item.button?.attributedTitle).contains { (text, color) in
+        color == NSColor.systemRed && text == "$6.00/hr"
+    }, "≥$5/hr cost run is systemRed")
+    // The tier tint is scoped to the cost run: the bolt keeps its own amber.
+    check(fgRuns(app.item.button?.attributedTitle).contains { (text, color) in
+        color == NSColor.systemOrange && text.hasPrefix("\u{26A1}\u{FE0E}")
+    }, "hot tier keeps the amber bolt run")
+}
+print("PASS: pill $/hr tiers — ink below $1/hr, systemOrange $1–$5/hr, systemRed ≥ $5/hr")
+
+withApp { app in
+    // .average pill: the $/hr must ride the 300s window the pill displays. A burn that
+    // ended before the stretched live window still bills the 5-min average — fivePerHour,
+    // with spendKnown gated on rates.five.spend > 0 (the 60s window spends nothing here).
+    app.litellm.replay([
+        row("avg-pin", end: clock.addingTimeInterval(-40), duration: 60, output: 30),
+        row("avg-burn", end: clock.addingTimeInterval(-130), duration: 180, output: 300, spend: 0.5),
+    ], at: clock)
+    tick(app)                       // idle → pendingState(.average)
+    let rates = tick(app, uptime: 11)  // hysteresis met: .average
+    check(app.item.button?.title.hasPrefix("·") == true && app.item.button?.title.contains(" tok/s avg") == true,
+          "average state reached")
+    near(rates.totals.all.spend, 0, "live window carries no spend")
+    near(rates.five.spend, 0.5, "five-minute window carries the burn")
+    near(rates.fivePerHour, 6.0, "average pill rate from the 300s window")
+    check(app.item.button?.title.hasSuffix("1.1 tok/s avg · $6.00/hr") == true,
+          "average pill bills the 300s window while the 60s window spends nothing")
+    check(fgRuns(app.item.button?.attributedTitle).contains { (text, color) in
+        color == NSColor.systemRed && text == "$6.00/hr"
+    }, "average pill's ≥$5/hr cost run is systemRed")
+}
+print("PASS: .average pill bills the 300s window when the 60s window spends nothing")
 
 withApp { app in
     let end = clock.addingTimeInterval(-75)
@@ -415,7 +473,12 @@ withApp(history: "legacy.json") { app in
     check(fgRuns(summary.barsAttr).contains { (text, color) in
         color == NSColor.systemOrange && text == "█"
     }, "sparkline keeps the amber peak")
-    check(app.menu.items.count == 13, "history data lives inside the summary view (menu stays compact)")
+    // Compact detail line under the sparkline: period spend + requests (no attributed
+    // app exists in this legacy file, so the "top:" segment is absent).
+    check(summary.detailAttr.string.contains("$1.25 burned") && summary.detailAttr.string.contains("2 reqs"),
+          "detail line shows period spend and requests")
+    check(!summary.detailAttr.string.contains("top:"), "detail line omits the top app when none is attributed")
+    check(app.menu.items.count == 14, "history data lives inside the summary view (menu stays compact)")
     // In-place stability on an open menu: live per-source attribution (credit) never
     // touches the day aggregate, so the summary must stay put; structure stays frozen.
     // (The aggregate only moves via the server daily-refresh path; the in-place redraw
@@ -537,6 +600,82 @@ do {
     check(salvagedCopies.count == 1, "salvage quarantines the damaged file: \(salvagedCopies)")
 }
 print("PASS: unreadable history quarantined and preserved; saves hold off until a good read")
+
+// Built-in dashboard: direct-provider retail estimator — deterministic blended
+// uncached rates ($ per 1M tokens), floored at the actual proxy spend.
+do {
+    near(DashboardServer.estimateDirectPrice(model: "claude-opus-4-1", tokens: 1_000_000, actualSpend: 0), 30.0, "opus retail $/1M")
+    near(DashboardServer.estimateDirectPrice(model: "claude-sonnet-4-5", tokens: 2_000_000, actualSpend: 0), 12.0, "sonnet retail $/1M")
+    near(DashboardServer.estimateDirectPrice(model: "claude-haiku-4", tokens: 1_000_000, actualSpend: 0), 1.5, "haiku retail $/1M")
+    near(DashboardServer.estimateDirectPrice(model: "gpt-5", tokens: 1_000_000, actualSpend: 0), 10.0, "gpt-5 retail $/1M")
+    near(DashboardServer.estimateDirectPrice(model: "gpt-4o-mini", tokens: 1_000_000, actualSpend: 0), 0.30, "gpt-4o-mini retail $/1M")
+    near(DashboardServer.estimateDirectPrice(model: "gpt-4o", tokens: 1_000_000, actualSpend: 0), 5.0, "gpt-4o retail $/1M")
+    near(DashboardServer.estimateDirectPrice(model: "o1", tokens: 1_000_000, actualSpend: 0), 15.0, "o1 retail $/1M")
+    near(DashboardServer.estimateDirectPrice(model: "o3", tokens: 1_000_000, actualSpend: 0), 15.0, "o3 retail $/1M")
+    near(DashboardServer.estimateDirectPrice(model: "gemini-2.5-pro", tokens: 1_000_000, actualSpend: 0), 3.5, "gemini pro retail $/1M")
+    near(DashboardServer.estimateDirectPrice(model: "gemini-2.5-flash", tokens: 1_000_000, actualSpend: 0), 0.30, "gemini flash retail $/1M")
+    near(DashboardServer.estimateDirectPrice(model: "deepseek-chat", tokens: 1_000_000, actualSpend: 0), 0.80, "deepseek retail $/1M")
+    near(DashboardServer.estimateDirectPrice(model: "totally-custom-model", tokens: 1_000_000, actualSpend: 0), 3.0, "blended fallback $/1M")
+    near(DashboardServer.estimateDirectPrice(model: "gpt-4o-mini", tokens: 1_000, actualSpend: 2.0), 2.0, "actual spend floors the estimate")
+    near(DashboardServer.estimateDirectPrice(model: "gpt-4o-mini", tokens: 1_000, actualSpend: -0.5), 0.3 * 0.001, "non-positive spend never inflates the estimate")
+}
+print("PASS: dashboard direct-provider estimator — deterministic rates, spend-floored")
+
+// Built-in dashboard snapshot: valid JSON with live / ranges / apps / models / daily
+// rollups, and the legacy estimated field (grokTokens) stays out of every surface.
+do {
+    let day = HistoryStore.dayKey.string(from: Date())
+    let url = testDir.appendingPathComponent("dash.json")
+    let record = "{\"tokens\":2400000,\"completion\":600000,\"spend\":6.0,\"requests\":40,\"grokTokens\":9000000," +
+        "\"bySource\":{\"Cursor\":{\"t\":1800000,\"s\":4.5},\"terminal\":{\"t\":600000,\"s\":1.5}}," +
+        "\"models\":[[\"claude-sonnet-4\",5.0,2000000],[\"gpt-5\",1.0,400000]]}"
+    try Data("{\"\(day)\":\(record)}".utf8).write(to: url)
+    withApp(history: "dash.json") { app in
+        let json = app.dashboardStatsJSON()
+        guard let obj = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any] else {
+            fputs("FAIL: dashboard stats JSON is invalid\n", stderr)
+            exit(1)
+        }
+        check(obj["live"] != nil, "dashboard stats exposes live")
+        check(obj["liveApps"] != nil, "dashboard stats exposes liveApps")
+        check(obj["ranges"] != nil, "dashboard stats exposes ranges")
+        guard let ranges = obj["ranges"] as? [String: Any],
+              let week = ranges["1 Week"] as? [String: Any] else {
+            fputs("FAIL: dashboard stats missing the 1 Week range\n", stderr)
+            exit(1)
+        }
+        for key in ["tokens", "completion", "spend", "requests", "directListPrice", "savings", "savingsPct", "apps", "models", "daily"] {
+            check(week[key] != nil, "1 Week range exposes \(key)")
+        }
+        near(week["tokens"] as? Double ?? -1, 2_400_000, "1 Week tokens exclude estimates")
+        near(week["spend"] as? Double ?? -1, 6.0, "1 Week actual spend")
+        near(week["directListPrice"] as? Double ?? -1, 16.0, "direct list price from retail rates")
+        near(week["savings"] as? Double ?? -1, 10.0, "savings = direct - actual")
+        near(week["savingsPct"] as? Double ?? -1, 62.5, "savings percentage")
+        guard let apps = week["apps"] as? [[String: Any]], apps.count == 2,
+              let cursor = apps.first(where: { ($0["name"] as? String) == "Cursor" }) else {
+            fputs("FAIL: dashboard stats missing the per-app breakdown\n", stderr)
+            exit(1)
+        }
+        near(cursor["tokens"] as? Double ?? -1, 1_800_000, "per-app tokens")
+        near(cursor["spend"] as? Double ?? -1, 4.5, "per-app spend")
+        near(cursor["sharePct"] as? Double ?? -1, 75.0, "per-app share")
+        guard let models = week["models"] as? [[String: Any]], models.count == 2,
+              let sonnet = models.first(where: { ($0["name"] as? String)?.contains("sonnet") == true }) else {
+            fputs("FAIL: dashboard stats missing the per-model breakdown\n", stderr)
+            exit(1)
+        }
+        near(sonnet["directEstimate"] as? Double ?? -1, 12.0, "per-model direct estimate")
+        near(sonnet["savings"] as? Double ?? -1, 7.0, "per-model savings")
+        guard let daily = week["daily"] as? [[String: Any]], daily.count == 7 else {
+            fputs("FAIL: dashboard stats daily series incomplete\n", stderr)
+            exit(1)
+        }
+        near(daily.last?["tokens"] as? Double ?? -1, 2_400_000, "daily series ends on the current day")
+        check(!json.contains("grokTokens"), "dashboard snapshot never leaks the legacy estimate")
+    }
+}
+print("PASS: dashboard snapshot — valid JSON with live/ranges/apps/models/daily, no legacy estimate")
 '''
 
 
