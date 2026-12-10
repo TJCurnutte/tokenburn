@@ -103,7 +103,7 @@ do_build() {
   <key>CFBundleExecutable</key><string>TokenBurn</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>1.5</string>
-  <key>CFBundleVersion</key><string>6</string>
+  <key>CFBundleVersion</key><string>7</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>LSUIElement</key><true/>
   <key>NSAppTransportSecurity</key>
@@ -137,6 +137,14 @@ do_release() {
     site/index.html
   /usr/bin/sed -i '' -e "s/Current version: [0-9]*\.[0-9]*/Current version: $VERSION/" site/index.md
   /usr/bin/sed -i '' -e "s/downloads\/TokenBurn\.zip): v[0-9]*\.[0-9]*,/downloads\/TokenBurn.zip): v$VERSION,/" site/llms.txt
+  # sed never fails on a missed pattern, so assert each stamp actually landed —
+  # otherwise a copy drift would ship a stale release with --release reporting success.
+  grep -q "\"softwareVersion\":\"$VERSION\"" site/index.html || die "release stamp missed: index.html softwareVersion"
+  grep -q "Version $VERSION is not notarized" site/index.html || die "release stamp missed: index.html notarized note"
+  grep -q "<span>v$VERSION</span>" site/index.html || die "release stamp missed: index.html figcaption"
+  grep -q "$HASH" site/index.html || die "release stamp missed: index.html sha-line"
+  grep -q "Current version: $VERSION" site/index.md || die "release stamp missed: index.md version"
+  grep -q "v$VERSION," site/llms.txt || die "release stamp missed: llms.txt version"
   echo "Release artifacts:"
   echo "  $ZIP (+ .sha256)"
   echo "  site/index.html, site/index.md, site/llms.txt stamped v$VERSION"

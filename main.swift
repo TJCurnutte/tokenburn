@@ -6,6 +6,10 @@ import UserNotifications
 
 enum Config {
     static let defaults = UserDefaults.standard
+    /// Persisted summary period (HistoryStore.Span raw value).
+    static let historyRangeKey = "historyRange"
+    /// Persisted burn-spike alert toggle.
+    static let spikeAlertsKey = "spikeAlerts"
     static let defaultBaseURL = "http://litellm-aiswe.query.prod.telnyx.io:4000"
     /// Non-nil when an explicit `baseURL` override is malformed (no http/https scheme or
     /// no host): the override is ignored and this text is shown in the menu until fixed.
@@ -1068,6 +1072,9 @@ final class HistoryStore {
     /// bucket range — so repeated menu rebuilds over unchanged history are O(1) instead
     /// of a full-dict scan plus DateFormatter round-trips every tick.
     private var daysRevision = 0
+    /// Revision value of the last successful on-disk save; save() skips when the
+    /// in-memory revision hasn't moved (a no-op poll writes nothing).
+    private var lastSavedRevision = -1
     private var firstDayCache: (rev: Int, day: Date?)?
     /// Read-only view of daysRevision for the menu signature gate: unchanged history is
     /// recognized without rescanning the dict.
@@ -1511,6 +1518,8 @@ final class HistoryStore {
                                      spend: Self.num(m["spend"]),
                                      requests: Self.num(m["api_requests"]))
                     let todayKey = Self.dayKey.string(from: Date())
+                    var changed = rec.tokens != inc.tokens || rec.completion != inc.completion
+                        || rec.spend != inc.spend || rec.requests != inc.requests
                     if rec.tokens > 0, inc.tokens == 0, ds != todayKey {
                         // Per-day queries can't hit page boundaries, so a zero is a real
                         // server answer — but only trust it after 2 consecutive responses.
@@ -1518,12 +1527,15 @@ final class HistoryStore {
                         let votes = (self.zeroVotes[day] ?? 0) + 1
                         if votes < 2 { self.zeroVotes[day] = votes; continue }
                         self.zeroVotes[day] = 0
+                        changed = true
                         // Confirmed server-side zero: drop this day's per-source rollup too,
                         // so by-source parts can never outlive the authoritative total.
                         rec.bySource = nil
                     } else if inc.tokens > 0 {
                         self.zeroVotes[day] = 0
                     }
+                    // Identical server answer: leave the day (and the revision) untouched.
+                    guard changed else { continue }
                     rec.tokens = inc.tokens
                     rec.completion = inc.completion
                     rec.spend = inc.spend
@@ -1737,13 +1749,27 @@ final class HistoryStore {
     /// (~150 B/day — a decade is well under 1 MB).
     private func pruneOldZeroDays() {
         let cutoff = Date().addingTimeInterval(-40 * 86400)
+        let before = days.count
         days = days.filter { key, rec in
             if rec.tokens != 0 || rec.grokTokens != 0 || rec.spend != 0 || rec.requests != 0 || !rec.models.isEmpty { return true }
             if let by = rec.bySource, !by.isEmpty { return true }   // per-source data implies real traffic even if aggregates lagged
             guard let d = Self.dayKey.date(from: key) else { return false }
             return d >= cutoff
         }
-        daysRevision += 1
+        if days.count != before { daysRevision += 1 }
+    }
+
+    /// Shared save primitive: encode + atomic write + 0600 perms. Returns the error
+    /// text, or nil on success. Both sync and async save paths use this.
+    private static func writePayload(_ payload: [String: DayRec], to fileURL: URL) -> String? {
+        do {
+            let data = try JSONEncoder().encode(payload)
+            try data.write(to: fileURL, options: [.atomic])   // temp+rename: no torn file on crash
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileURL.path)
+            return nil
+        } catch {
+            return "history save failed: \(error.localizedDescription)"
+        }
     }
 
     func save(synchronous: Bool = false) {
@@ -1754,6 +1780,9 @@ final class HistoryStore {
         // fetch re-establishes the in-memory store (its bytes survive in the quarantine).
         guard lastReadError == nil else { return }
         pruneOldZeroDays()
+        // Skip no-op saves: a fetch that found nothing new leaves the revision (and the
+        // file) untouched, so the next poll doesn't rewrite identical bytes.
+        guard daysRevision != lastSavedRevision else { return }
         let dir = fileURL.deletingLastPathComponent()
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         // Persist at most the day's top-8 models by spend (the on-disk cap; the
@@ -1763,26 +1792,18 @@ final class HistoryStore {
             payload[key]?.models = Array(rec.models.sorted { $0.spend > $1.spend }.prefix(8))
         }
         if synchronous {
-            do {
-                let data = try JSONEncoder().encode(payload)
-                try data.write(to: fileURL, options: [.atomic])   // temp+rename: no torn file on crash
-                try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileURL.path)
-            } catch {
-                lastError = "history save failed: \(error.localizedDescription)"
-            }
+            if let err = Self.writePayload(payload, to: fileURL) { lastError = err }
+            else { lastSavedRevision = daysRevision }
             return
         }
         // Encode + write off main on a dedicated serial queue: saves stay ordered, the
         // payload snapshot is taken on main, and only the error report hops back.
+        let rev = daysRevision
         saveQueue.async { [weak self, fileURL] in
-            do {
-                let data = try JSONEncoder().encode(payload)
-                try data.write(to: fileURL, options: [.atomic])   // temp+rename: no torn file on crash
-                try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileURL.path)
-            } catch {
-                DispatchQueue.main.async { [weak self] in
-                    self?.lastError = "history save failed: \(error.localizedDescription)"
-                }
+            let err = Self.writePayload(payload, to: fileURL)
+            DispatchQueue.main.async { [weak self] in
+                guard let err else { self?.lastSavedRevision = rev; return }
+                self?.lastError = err
             }
         }
     }
@@ -2030,8 +2051,8 @@ final class SpikeNotifier: NSObject, UNUserNotificationCenterDelegate {
     func spikeTick(burn: Double, fiveBurn: Double, perHour: Double, warmup: Bool, offline: Bool) {
         guard !onceMode else { return }
         // Menu toggle (default ON).
-        guard UserDefaults.standard.object(forKey: "spikeAlerts") == nil
-                || UserDefaults.standard.bool(forKey: "spikeAlerts") else {
+        guard UserDefaults.standard.object(forKey: Config.spikeAlertsKey) == nil
+                || UserDefaults.standard.bool(forKey: Config.spikeAlertsKey) else {
             spikeStreak = 0
             return
         }
@@ -2315,7 +2336,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// (cycled in place; see cycleSummarySpan). Clamped to the cycle subset: a legacy
     /// stored 3 Months / All Time reads as 1 Week.
     private(set) var summarySpan: HistoryStore.Span = {
-        let stored = HistoryStore.Span(rawValue: UserDefaults.standard.string(forKey: "historyRange") ?? "") ?? .week
+        let stored = HistoryStore.Span(rawValue: UserDefaults.standard.string(forKey: Config.historyRangeKey) ?? "") ?? .week
         return HistoryStore.Span.cycleOrder.contains(stored) ? stored : .week
     }()
     /// The open menu's keep-open rows (nil whenever the menu is closed — items are
@@ -2520,10 +2541,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         history.fetchIfNeeded()
     }
 
-    var currentRange: HistoryStore.Span {
-        HistoryStore.Span(rawValue: UserDefaults.standard.string(forKey: "historyRange") ?? HistoryStore.Span.week.rawValue) ?? .week
-    }
-
     /// Summary block click: advance the period (1 Day → 1 Week → 1 Month → 1 Year →
     /// back), persist the choice on the shared "historyRange" key, and redraw the block
     /// in place. The view-item click never dismisses the menu.
@@ -2531,7 +2548,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let order = HistoryStore.Span.cycleOrder
         let idx = order.firstIndex(of: summarySpan) ?? order.firstIndex(of: .week)!
         summarySpan = order[(idx + 1) % order.count]
-        UserDefaults.standard.set(summarySpan.rawValue, forKey: "historyRange")
+        UserDefaults.standard.set(summarySpan.rawValue, forKey: Config.historyRangeKey)
         feedSummaryView()
     }
 
@@ -2949,8 +2966,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let notifItem = NSMenuItem(title: "Notification Settings…", action: #selector(openNotificationSettings), keyEquivalent: "")
         notifItem.target = self
         menu.addItem(notifItem)
-        let spikeAlertsOn = UserDefaults.standard.object(forKey: "spikeAlerts") == nil
-            || UserDefaults.standard.bool(forKey: "spikeAlerts")
+        let spikeAlertsOn = UserDefaults.standard.object(forKey: Config.spikeAlertsKey) == nil
+            || UserDefaults.standard.bool(forKey: Config.spikeAlertsKey)
         let spikeItem = NSMenuItem(title: "Burn-spike alerts", action: #selector(toggleSpikeAlerts), keyEquivalent: "")
         spikeItem.target = self
         spikeItem.state = spikeAlertsOn ? NSControl.StateValue.on : .off
@@ -3059,9 +3076,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// Burn-spike alert toggle (default ON), persisted in UserDefaults as "spikeAlerts".
     @objc func toggleSpikeAlerts() {
-        let on = UserDefaults.standard.object(forKey: "spikeAlerts") == nil
-            ? true : UserDefaults.standard.bool(forKey: "spikeAlerts")
-        UserDefaults.standard.set(!on, forKey: "spikeAlerts")
+        let on = UserDefaults.standard.object(forKey: Config.spikeAlertsKey) == nil
+            ? true : UserDefaults.standard.bool(forKey: Config.spikeAlertsKey)
+        UserDefaults.standard.set(!on, forKey: Config.spikeAlertsKey)
         rebuild()
     }
 
@@ -3353,13 +3370,13 @@ if CommandLine.arguments.contains("--once") {
         }
         print("menu bar: \(delegate.item.button?.title ?? "(unavailable)")")
         print("history: \(delegate.history.days.count) days tracked · all time \(bigFmt(delegate.history.totalTokens)) tok · $\(String(format: "%.2f", delegate.history.totalSpend))")
-        let hchart = delegate.history.chart(delegate.currentRange)
-        if !hchart.bars.isEmpty { print("  [\(delegate.currentRange.rawValue)] \(hchart.bars)") }
+        let hchart = delegate.history.chart(delegate.summarySpan)
+        if !hchart.bars.isEmpty { print("  [\(delegate.summarySpan.rawValue)] \(hchart.bars)") }
         if !hchart.caption.isEmpty { print("  \(hchart.caption)") }
         if !hchart.summary.isEmpty { print("  \(hchart.summary) | \(hchart.peak)") }
-        let hsrc = delegate.history.sourceLines(delegate.currentRange)
+        let hsrc = delegate.history.sourceLines(delegate.summarySpan)
         if !hsrc.isEmpty {
-            print("by source (\(delegate.currentRange.rawValue)):")
+            print("by source (\(delegate.summarySpan.rawValue)):")
             for s in hsrc {
                 print("  \(s.name): \(bigFmt(s.tokens)) tok · \(money(s.spend))")
             }
