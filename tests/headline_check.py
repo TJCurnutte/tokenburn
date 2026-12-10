@@ -115,6 +115,10 @@ withApp { app in
     near(rates.output, 217, "logged output")
     near(app.peak, 217, "output-only peak")
     check(app.item.button?.title.hasSuffix("217 tok/s") == true, "headline must show 217")
+    // No spend in the window: the pill stops at tok/s — never "$0.00/hr" padding.
+    check(app.item.button?.title.contains("$") != true, "no-spend pill hides the cost segment")
+    check((app.item.button?.accessibilityValue() as? String)?.contains("per hour") != true,
+          "no-spend accessibility omits the cost phrase")
     app.rebuild(rates: rates)
     // Summary block: ONE view item (summary line + sparkline); the rest is the compact
     // status/controls menu. Styling contract (docs/hero.svg): muted label run,
@@ -187,6 +191,37 @@ withApp { app in
     check(app.item.button?.title.hasSuffix("33k tok/s") == true, "real high output must not be capped")
 }
 print("PASS: 33k cache-inclusive traffic shows 217 output tok/s; no byte rates; real 33k output uncapped")
+
+withApp { app in
+    // Pill $/hr: when the live window carries spend, the pill reads
+    // "⚡︎ N tok/s · $X/hr" using the same money() rate as the spike notification
+    // (spend / span * 3600 — one source of truth, no new semantics).
+    app.litellm.replay([row("billable", output: 6_000, spend: 0.01)], at: clock)
+    let rates = tick(app)
+    near(rates.perHour, 0.6, "pill per-hour shares the window-spend definition")
+    check(app.item.button?.title.hasSuffix("100 tok/s · $0.60/hr") == true, "dual pill shows the live $/hr")
+    check(app.item.button?.attributedTitle.string == app.item.button?.title,
+          "cost segment rides the same title/attributed gate")
+    check(fgRuns(app.item.button?.attributedTitle).contains { (text, color) in
+        color == NSColor.systemOrange && text.hasPrefix("\u{26A1}\u{FE0E}")
+    }, "dual pill keeps the amber bolt run")
+    check(app.item.button?.attributedTitle.string.hasSuffix("$0.60/hr") == true,
+          "cost segment rides inside the styled value run")
+    check((app.item.button?.accessibilityValue() as? String)?.contains("$0.60 per hour") == true,
+          "accessibility conveys the per-hour cost")
+    check(app.item.button?.toolTip?.contains(" · $0.60/hr · ") == true, "tooltip shows the live $/hr")
+    // Churn gate takes the full string: same output tok/s, richer re-snapshot (extra
+    // prompt tokens and spend) → the pill rewrites (title, attributed title, layer
+    // all move together, as today).
+    app.litellm.replay([row("billable", output: 6_000, prompt: 1_000, spend: 0.02)], at: clock)
+    tick(app, uptime: 11)
+    check(app.item.button?.title.hasSuffix("100 tok/s · $1.20/hr") == true, "cost segment updates through the gate")
+    // And an unchanged second must not churn the pill at all.
+    let steady = app.item.button?.title
+    tick(app, at: clock.addingTimeInterval(1), uptime: 12)
+    check(app.item.button?.title == steady, "unchanged tick keeps the pill identical")
+}
+print("PASS: pill shows live $/hr when billed, tok/s-only when not; gate covers the full string")
 
 withApp { app in
     let end = clock.addingTimeInterval(-75)

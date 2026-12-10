@@ -4,7 +4,7 @@
 
 **Your AI burn rate, live in the macOS menu bar.**
 
-*Tokens per second in the status bar · tokens burned per day, week, month, or year — right next to the clock.*
+*Tokens per second and dollars per hour in the status bar · tokens burned per day, week, month, or year — right next to the clock.*
 
 [![macOS](https://img.shields.io/badge/macOS-13%2B-black?logo=apple&logoColor=white)](https://tokenburn.neural-forge.io)
 [![Swift](https://img.shields.io/badge/Swift-5-orange?logo=swift&logoColor=white)](/main.swift)
@@ -27,7 +27,7 @@ One glance while you work: what your models are generating **right now**, and ho
 
 | Where | What it means |
 |---|---|
-| **Status bar** | Generated tokens per second — the live headline number |
+| **Status bar** | Generated tokens per second and live $/hr — the headline numbers |
 | **Tokens burned** | Last day, week, month, or year — click the summary row to cycle through them |
 | **Sparkline** | The selected period charted live, from your local history |
 | **Status** | LiteLLM connection state and how recently the proxy was polled |
@@ -37,7 +37,7 @@ One glance while you work: what your models are generating **right now**, and ho
 <summary><b>▸ The whole menu (it's short)</b></summary>
 
 ```
-⚡ 156 tok/s                    ← status bar
+⚡ 156 tok/s · $0.52/hr          ← status bar
 
 Tokens burned • 1 Week: 13.4M tok
   ▁▂▃▅▆█▆▅▃▂

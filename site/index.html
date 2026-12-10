@@ -4,20 +4,20 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>TokenBurn — LiteLLM token usage and burn rate in your Mac menu bar</title>
-  <meta name="description" content="TokenBurn shows your LiteLLM token usage live in the macOS menu bar: a live output rate in the status bar, and one menu with tokens burned per day, week, month, or year — click to cycle, sparkline included. Free and open source.">
+  <meta name="description" content="TokenBurn shows your LiteLLM token usage live in the macOS menu bar: live tok/s and $/hr in the status bar, and one menu with tokens burned per day, week, month, or year — click to cycle, sparkline included. Free and open source.">
   <link rel="canonical" href="https://tokenburn.neural-forge.io/">
   <link rel="alternate" type="text/markdown" href="https://tokenburn.neural-forge.io/index.md" title="TokenBurn (markdown for agents)">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="TokenBurn">
   <meta property="og:title" content="TokenBurn — LiteLLM token usage and burn rate in your Mac menu bar">
-  <meta property="og:description" content="TokenBurn shows your LiteLLM token usage live in the macOS menu bar: a live output rate in the status bar, and one menu with tokens burned per day, week, month, or year — click to cycle, sparkline included. Free and open source.">
+  <meta property="og:description" content="TokenBurn shows your LiteLLM token usage live in the macOS menu bar: live tok/s and $/hr in the status bar, and one menu with tokens burned per day, week, month, or year — click to cycle, sparkline included. Free and open source.">
   <meta property="og:url" content="https://tokenburn.neural-forge.io/">
   <meta property="og:image" content="https://tokenburn.neural-forge.io/og.png">
   <meta property="og:image:width" content="1600">
   <meta property="og:image:height" content="900">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="TokenBurn — LiteLLM token usage and burn rate in your Mac menu bar">
-  <meta name="twitter:description" content="TokenBurn shows your LiteLLM token usage live in the macOS menu bar: a live output rate in the status bar, and one menu with tokens burned per day, week, month, or year — click to cycle, sparkline included. Free and open source.">
+  <meta name="twitter:description" content="TokenBurn shows your LiteLLM token usage live in the macOS menu bar: live tok/s and $/hr in the status bar, and one menu with tokens burned per day, week, month, or year — click to cycle, sparkline included. Free and open source.">
   <meta name="twitter:image" content="https://tokenburn.neural-forge.io/og.png">
   <meta name="theme-color" content="#201e1b">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
@@ -25,9 +25,9 @@
   <script type="application/ld+json">
   [
     {"@context":"https://schema.org","@type":"WebSite","name":"TokenBurn","url":"https://tokenburn.neural-forge.io/"},
-    {"@context":"https://schema.org","@type":"SoftwareApplication","name":"TokenBurn","operatingSystem":"macOS 13 or later","applicationCategory":"UtilitiesApplication","softwareVersion":"1.5","url":"https://tokenburn.neural-forge.io/","downloadUrl":"https://tokenburn.neural-forge.io/downloads/TokenBurn.zip","description":"TokenBurn shows your LiteLLM token usage live in the macOS menu bar: a live output rate in the status bar, and one menu with tokens burned per day, week, month, or year — click to cycle, sparkline included. Free and open source.","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"author":{"@type":"Person","name":"Travis Curnutte"},"sameAs":["https://github.com/TJCurnutte/tokenburn"]},
+    {"@context":"https://schema.org","@type":"SoftwareApplication","name":"TokenBurn","operatingSystem":"macOS 13 or later","applicationCategory":"UtilitiesApplication","softwareVersion":"1.6","url":"https://tokenburn.neural-forge.io/","downloadUrl":"https://tokenburn.neural-forge.io/downloads/TokenBurn.zip","description":"TokenBurn shows your LiteLLM token usage live in the macOS menu bar: live tok/s and $/hr in the status bar, and one menu with tokens burned per day, week, month, or year — click to cycle, sparkline included. Free and open source.","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"author":{"@type":"Person","name":"Travis Curnutte"},"sameAs":["https://github.com/TJCurnutte/tokenburn"]},
     {"@context":"https://schema.org","@type":"FAQPage","mainEntity":[
-      {"@type":"Question","name":"What is TokenBurn?","acceptedAnswer":{"@type":"Answer","text":"A free, open-source macOS menu bar app that shows your LiteLLM token usage live: your output rate in the status bar and tokens burned per day, week, month, or year in one menu."}},
+      {"@type":"Question","name":"What is TokenBurn?","acceptedAnswer":{"@type":"Answer","text":"A free, open-source macOS menu bar app that shows your LiteLLM token usage live: your tok/s and $/hr in the status bar and tokens burned per day, week, month, or year in one menu."}},
       {"@type":"Question","name":"How do I monitor LiteLLM token usage on macOS?","acceptedAnswer":{"@type":"Answer","text":"Install TokenBurn, point it at your LiteLLM proxy URL, and choose the file holding your LITELLM_API_KEY. Your burn rate appears in the menu bar right away."}},
       {"@type":"Question","name":"Does TokenBurn collect my data?","acceptedAnswer":{"@type":"Answer","text":"No. TokenBurn talks only to the LiteLLM proxy you configure, and usage history stays on your Mac as a local file."}},
       {"@type":"Question","name":"What does the summary in the menu show?","acceptedAnswer":{"@type":"Answer","text":"Tokens burned over the last day, week, month, or year. Click the summary row to cycle through the periods; a sparkline charts the selected one. Your live output rate stays in the status bar."}}
@@ -56,7 +56,7 @@
       <div class="hero-copy">
         <p class="kicker">A Mac app for LiteLLM</p>
         <h1 id="hero-title">Token usage in your menu bar.</h1>
-        <p class="lede">Watch your models generate tokens while you work. Open the menu for a tokens-burned summary across day, week, month, and year — sparkline included.</p>
+        <p class="lede">Watch your models generate tokens while you work — tok/s and $/hr live in the menu bar. Open the menu for a tokens-burned summary across day, week, month, and year — sparkline included.</p>
         <div class="release" id="download">
           <a class="download" href="downloads/TokenBurn.zip" download>
             <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
@@ -78,7 +78,7 @@
         <img class="shot" src="app-menu.png"
              alt="TokenBurn's one menu open in the macOS menu bar: a tokens-burned summary that cycles between day, week, month, and year on click, a sparkline of the selected period, LiteLLM connection status, and quick actions"
              width="1052" height="846">
-        <figcaption><span>The real menu, from the running app</span><span>v1.5</span></figcaption>
+        <figcaption><span>The real menu, from the running app</span><span>v1.6</span></figcaption>
       </figure>
     </section>
 
@@ -87,8 +87,8 @@
         <h2 id="features-title">What it shows</h2>
         <dl class="features">
           <div>
-            <dt>Live output rate</dt>
-            <dd>The status bar shows generated tokens per second while you work — the headline number, updated every second.</dd>
+            <dt>Live tok/s and $/hr</dt>
+            <dd>The status bar shows generated tokens per second and what that rate costs per hour — updated every second.</dd>
           </div>
           <div>
             <dt>Tokens burned</dt>
@@ -109,7 +109,7 @@
     <section class="shell faq" id="faq" aria-labelledby="faq-title">
       <h2 id="faq-title">Questions, answered</h2>
       <dl class="faq-list">
-        <div><dt>What is TokenBurn?</dt><dd>A free, open-source macOS menu bar app that shows your LiteLLM token usage live: your output rate in the status bar and tokens burned per day, week, month, or year in one menu.</dd></div>
+        <div><dt>What is TokenBurn?</dt><dd>A free, open-source macOS menu bar app that shows your LiteLLM token usage live: your tok/s and $/hr in the status bar and tokens burned per day, week, month, or year in one menu.</dd></div>
         <div><dt>How do I monitor LiteLLM token usage on macOS?</dt><dd>Install TokenBurn, point it at your LiteLLM proxy URL, and choose the file holding your LITELLM_API_KEY. Your burn rate appears in the menu bar right away.</dd></div>
         <div><dt>Does TokenBurn collect my data?</dt><dd>No. TokenBurn talks only to the LiteLLM proxy you configure, and usage history stays on your Mac as a local file.</dd></div>
         <div><dt>What does the summary in the menu show?</dt><dd>Tokens burned over the last day, week, month, or year. Click the summary row to cycle through the periods; a sparkline charts the selected one. Your live output rate stays in the status bar.</dd></div>
@@ -129,9 +129,9 @@
         </ol>
         <details class="checksum">
           <summary>Download notes and checksum</summary>
-          <p>Version 1.5 is not notarized. If macOS blocks the first launch, review the warning in System Settings → Privacy &amp; Security.</p>
+          <p>Version 1.6 is not notarized. If macOS blocks the first launch, review the warning in System Settings → Privacy &amp; Security.</p>
           <p><a href="downloads/TokenBurn.zip.sha256" download>Download SHA-256 checksum</a></p>
-          <code id="sha-line">cc48eee5df76aed64893f5a498dc888f1f97605e86c4b4d81c1cccb31b003ec4</code>
+          <code id="sha-line">d28730800ad7c1fa6afd73ac0acad63a778c6c4299f29cf6650fbea46a56b3ab</code>
         </details>
       </div>
     </section>

@@ -4,19 +4,19 @@
 
 ## Overview
 
-- [TokenBurn](https://tokenburn.neural-forge.io/): live output rate in the status bar; tokens burned per day, week, month, or year in one menu, with a sparkline.
+- [TokenBurn](https://tokenburn.neural-forge.io/): live tok/s and $/hr in the status bar; tokens burned per day, week, month, or year in one menu, with a sparkline.
 - [Markdown twin](https://tokenburn.neural-forge.io/index.md): this page as clean markdown for agents.
 - [Source code](https://github.com/TJCurnutte/tokenburn): `main.swift` (the whole app), `build.sh`, offline test suite.
 
 ## Get it
 
-- [Download TokenBurn](https://tokenburn.neural-forge.io/downloads/TokenBurn.zip): v1.5, zipped app bundle.
+- [Download TokenBurn](https://tokenburn.neural-forge.io/downloads/TokenBurn.zip): v1.6, zipped app bundle.
 - [SHA-256](https://tokenburn.neural-forge.io/downloads/TokenBurn.zip.sha256): verify the download before opening.
 - [Build from source](https://github.com/TJCurnutte/tokenburn#build-from-source): clone, then `./build.sh`.
 
 ## Features
 
-- [Live output rate](https://tokenburn.neural-forge.io/#features): generated tok/s in the status bar, updated every second.
+- [Live tok/s and $/hr](https://tokenburn.neural-forge.io/#features): generated tok/s and live cost-per-hour in the status bar, updated every second.
 - [Tokens burned](https://tokenburn.neural-forge.io/#features): click the summary row to cycle through the last day, week, month, or year.
 - [Sparkline](https://tokenburn.neural-forge.io/#features): the selected period charted live from your local history.
 - [History](https://tokenburn.neural-forge.io/#features): daily totals stay on your Mac; exports to CSV.

@@ -2301,10 +2301,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let five: Totals
         let todayExtra: Totals?
         var output: Double { totals.all.completion / window.span }
+        /// Live burn cost: the same window-spend rate shown in the pill, the spike
+        /// notification and the copy snapshot — one source of truth for $/hr.
+        var perHour: Double { totals.all.spend / window.span * 3600 }
         var summary: String {
             guard window.hasRecentLogs else { return "TokenBurn: waiting for recent LiteLLM logs" }
             let t = totals.all
-            return "TokenBurn: \(fmt(output)) tok/s out · \(fmt(t.fresh / window.span)) tok/s burn · \(money(t.spend / window.span * 3600))/hr"
+            return "TokenBurn: \(fmt(output)) tok/s out · \(fmt(t.fresh / window.span)) tok/s burn · \(money(perHour))/hr"
         }
     }
 
@@ -2678,7 +2681,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if !openingMenu {
             notifications.spikeTick(burn: t.fresh / span,
                                     fiveBurn: five.fresh / 300,
-                                    perHour: t.spend / span * 3600,
+                                    perHour: rates.perHour,
                                     warmup: now.timeIntervalSince(started) < Config.notifWarmup
                                         || (wokeAt.map { now.timeIntervalSince($0) < Config.notifWarmup } ?? false),
                                     offline: offline || !window.hasRecentLogs)
@@ -2689,6 +2692,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let warn = "\u{26A0}\u{FE0E}"
         let bolt = "\u{26A1}\u{FE0E}"
         let staleMark = window.delayed ? "~" : ""
+        // Live $/hr mirrors the spike notification and copy snapshot (money(rates.perHour)).
+        // Zero window spend is indistinguishable from "not billing" (the v1.3 Cost row's
+        // proxyBillsNothing split), so the segment is omitted rather than padded with
+        // "$0.00/hr"; it rides only on the rate-bearing pill states.
+        let perHour = rates.perHour
+        let spendKnown = window.hasRecentLogs && t.spend > 0 && !proxyBillsNothing
+            && (barState == .streaming || barState == .average)
+        let costPart = spendKnown ? " · \(money(perHour))/hr" : ""
+        let spokenCost = spendKnown ? ", \(money(perHour)) per hour" : ""
         let glyph: String
         let body: String
         let spoken: String
@@ -2703,12 +2715,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             spoken = "waiting for recent LiteLLM logs"
         case .streaming:
             glyph = offline ? warn : bolt
-            body = staleMark + fmt(headlineEMA) + " tok/s"
-            spoken = "\(fmt(headlineEMA)) tokens per second output"
+            body = staleMark + fmt(headlineEMA) + " tok/s" + costPart
+            spoken = "\(fmt(headlineEMA)) tokens per second output" + spokenCost
         case .average:
             glyph = offline ? warn + "·" : "·"
-            body = staleMark + fmt(avg5) + " tok/s avg"
-            spoken = "five-minute average \(fmt(avg5)) tokens per second output"
+            body = staleMark + fmt(avg5) + " tok/s avg" + costPart
+            spoken = "five-minute average \(fmt(avg5)) tokens per second output" + spokenCost
         case .idle:
             glyph = offline ? warn : ""
             body = staleMark + "idle"
@@ -2743,7 +2755,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let logRecency = window.logAge.map { "newest log \(Int($0))s ago" } ?? "no completed logs yet"
         let averageSpan = barState == .average ? 300 : Int(span.rounded())
         let basis = window.hasRecentLogs ? " · \(averageSpan)s window" : ""
-        item.button?.toolTip = "TokenBurn · LiteLLM output tok/s\(basis) · \(logRecency)"
+        item.button?.toolTip = "TokenBurn · LiteLLM output tok/s\(basis)\(costPart) · \(logRecency)"
         item.button?.setAccessibilityLabel("TokenBurn")
         let connection = offline && barState != .offline ? ", proxy offline" : ""
         item.button?.setAccessibilityValue(spoken + connection + (window.delayed ? ", \(logRecency)" : ""))
