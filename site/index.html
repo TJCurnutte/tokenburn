@@ -24,6 +24,13 @@
   <meta name="theme-color" content="#0d0c0b">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="style.css">
+  <script>
+    try {
+      if (new URLSearchParams(location.search).get("thanks") === "1") {
+        document.documentElement.classList.add("show-thanks");
+      }
+    } catch (e) { /* query string unavailable: leave the note hidden */ }
+  </script>
   <script type="application/ld+json">
   [
     {"@context":"https://schema.org","@type":"WebSite","name":"TokenBurn","url":"https://tokenburn.neural-forge.io/"},
@@ -63,6 +70,13 @@
     </div>
   </header>
 
+  <div class="thanks" id="thanks" role="status">
+    <div class="shell thanks-inner">
+      <p>Thanks for supporting TokenBurn.</p>
+      <button type="button" class="thanks-dismiss" id="thanks-dismiss">Dismiss</button>
+    </div>
+  </div>
+
   <main id="main">
     <section class="shell hero" aria-labelledby="hero-title">
       <div class="hero-copy">
@@ -90,7 +104,10 @@
             </svg>
             Star on GitHub
           </a>
-          <p class="release-note">Free · macOS 13 or later · Apple silicon</p>
+          <div class="release-foot">
+            <p class="release-note">Free · macOS 13 or later · Apple silicon</p>
+            <a class="support" href="https://donate.stripe.com/4gM4gAf3J6SR1kjdB08k800" rel="noopener">Support TokenBurn</a>
+          </div>
         </div>
       </div>
 
@@ -318,12 +335,29 @@
       <p>Made by Travis Curnutte · Neural Forge</p>
       <div class="footer-links">
         <a href="https://github.com/TJCurnutte/tokenburn">★ Star the repo</a>
-        <a id="donate" href="https://github.com/sponsors/TJCurnutte">Sponsor on GitHub</a>
+        <a id="donate" href="https://donate.stripe.com/4gM4gAf3J6SR1kjdB08k800" rel="noopener">Support TokenBurn</a>
         <a href="llms.txt">llms.txt</a>
       </div>
     </div>
   </footer>
 
+  <script>
+  (function () {
+    "use strict";
+    var dismiss = document.getElementById("thanks-dismiss");
+    if (!dismiss) return;
+    dismiss.addEventListener("click", function () {
+      document.documentElement.classList.remove("show-thanks");
+      var note = document.getElementById("thanks");
+      if (note) note.hidden = true;
+      if (window.history && window.history.replaceState) {
+        var url = new URL(window.location.href);
+        url.searchParams.delete("thanks");
+        window.history.replaceState(null, "", url.pathname + url.search + url.hash);
+      }
+    });
+  })();
+  </script>
   <script>
   (function () {
     "use strict";
