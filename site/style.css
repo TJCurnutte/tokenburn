@@ -258,7 +258,28 @@ h1 em {
 }
 .star svg { color: var(--amber); }
 .star:hover { border-color: var(--line-amber); background: rgba(255, 179, 64, 0.07); transform: translateY(-2px); }
-.release-note { flex: 1 0 100%; margin-top: 0.1rem; color: var(--faint); font: 500 0.8rem/1.4 var(--mono); }
+.release-foot {
+  flex: 1 0 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem 0.9rem;
+  margin-top: 0.15rem;
+}
+.release-note { color: var(--faint); font: 500 0.8rem/1.4 var(--mono); }
+.support {
+  display: inline-flex;
+  align-items: center;
+  min-height: 1.85rem;
+  padding: 0.2rem 0.7rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--muted);
+  font: 600 0.75rem/1.3 system-ui, sans-serif;
+  text-decoration: none;
+  transition: border-color 0.2s, background-color 0.2s, color 0.2s;
+}
+.support:hover { border-color: var(--line-amber); background: rgba(255, 179, 64, 0.07); color: var(--ink); }
 
 /* ---------- Bezel + preview ---------- */
 
@@ -496,6 +517,34 @@ code {
 .checksum p { margin-top: 0.55rem; }
 .checksum code { display: block; margin-top: 0.55rem; padding: 0.5rem 0.65rem; color: var(--amber); }
 
+/* ---------- Thank-you note (only with ?thanks=1) ---------- */
+
+.thanks { display: none; border-bottom: 1px solid var(--line-amber); background: rgba(255, 179, 64, 0.08); }
+.show-thanks .thanks { display: block; }
+.thanks-inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  min-height: 3rem;
+  padding-block: 0.6rem;
+  color: var(--ink);
+  font-size: 0.92rem;
+}
+.thanks-dismiss {
+  flex: none;
+  min-height: 1.85rem;
+  padding: 0.2rem 0.7rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font: 600 0.75rem/1.3 system-ui, sans-serif;
+  cursor: pointer;
+  transition: border-color 0.2s, background-color 0.2s, color 0.2s;
+}
+.thanks-dismiss:hover { border-color: var(--line-amber); background: rgba(255, 179, 64, 0.07); color: var(--ink); }
+
 /* ---------- Footer ---------- */
 
 .site-footer { border-top: 1px solid var(--line); }
@@ -543,7 +592,7 @@ code {
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
   .kicker-dot, .live-dot { animation: none; }
-  .card, .bar-pill, .download, .star { transition: none; }
+  .card, .bar-pill, .download, .star, .support, .thanks-dismiss { transition: none; }
   .card:hover, .download:hover, .star:hover { transform: none; }
 }
 

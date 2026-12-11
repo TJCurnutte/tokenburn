@@ -13,7 +13,7 @@
 [![Version](https://img.shields.io/badge/version-1.8-blue)](https://tokenburn.neural-forge.io)
 [![Download](https://img.shields.io/badge/download-zip-success)](https://tokenburn.neural-forge.io/downloads/TokenBurn.zip)
 [![Stars](https://img.shields.io/github/stars/TJCurnutte/tokenburn?style=social)](https://github.com/TJCurnutte/tokenburn/stargazers)
-[![Sponsor](https://img.shields.io/badge/sponsor-%E2%9D%A4-pink?logo=github)](https://github.com/sponsors/TJCurnutte)
+[![Donate](https://img.shields.io/badge/Donate-support-ffb340)](https://donate.stripe.com/4gM4gAf3J6SR1kjdB08k800)
 
 ⭐ If TokenBurn saves you from a surprise invoice, **[star the repo](https://github.com/TJCurnutte/tokenburn)** — it genuinely helps others find it.
 
@@ -110,6 +110,6 @@ TokenBurn talks to your LiteLLM proxy and **nothing else**. History stays on you
 
 <div align="center">
 
-Made by <b>Travis Curnutte</b> · Neural Forge · <a href="https://github.com/sponsors/TJCurnutte">Sponsor on GitHub</a>
+Made by <b>Travis Curnutte</b> · Neural Forge · <a href="https://donate.stripe.com/4gM4gAf3J6SR1kjdB08k800">Support TokenBurn</a>
 
 </div>
