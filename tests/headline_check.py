@@ -627,6 +627,102 @@ do {
 }
 print("PASS: relaunch re-credit gated by the per-day watermark; deltas and new traffic still credit")
 
+// Antigravity local credits (v1.9.1): direct Google traffic bypasses the proxy, so its
+// tokens fold into the additive DayRec.localTokens field and are NOT gated by the
+// proxy's per-day creditedWatermark — that mark belongs to the proxy stream (LiteLLM
+// rows are first-seen-gated by it), and every recent day already carries one, which
+// would drop all Antigravity history. AntigravitySource's own per-DB step-idx
+// watermark (persisted once per scan batch, in antigravity-seen.json) is that stream's
+// dedup mechanism instead. Accepted: a crash between a local fold and its batch's
+// persist re-credits that batch on the next launch (duplicate localTokens/bySource for
+// at most one batch) — deliberately unpinned so a future tighter dedup can land.
+do {
+    let url = testDir.appendingPathComponent("localwm.json")
+    let day = HistoryStore.dayKey.string(from: clock)
+    // Proxy aggregate for the day plus a watermark that already covers this step time
+    // (r.start == watermark: the proxy gate would block this exact row).
+    let record = #"{"tokens":1000,"spend":1.0,"requests":2,"creditedWatermark":"2026-11-23T18:30:40.000000Z"}"#
+    try Data(#"{"\#(day)":\#(record)}"#.utf8).write(to: url)
+    let store = HistoryStore(fileURL: url)
+    let req = Req(start: clock, end: clock.addingTimeInterval(2), genStart: clock.addingTimeInterval(1),
+                  prompt: 100, completion: 400, cached: 0, spend: 0,
+                  source: AntigravitySource.sourceName, model: "gemini-4-hydrogen")
+    store.creditLocal(req, 500)
+    check(store.days[day]?.localTokens == 500, "local credit accrues to DayRec.localTokens")
+    check(store.days[day]?.bySource?["Antigravity"]?.t == 500,
+          "local credit lands in bySource at/below the proxy watermark")
+    check(store.days[day]?.tokens == 1000, "local credit never touches the server aggregate")
+    check(store.days[day]?.spend == 1.0 && store.days[day]?.requests == 2, "spend/requests stay proxy-only")
+    check(store.days[day]?.creditedWatermark == "2026-11-23T18:30:40.000000Z",
+          "local credit leaves the proxy watermark untouched")
+    near(store.totalTokens, 1500, "all-time total sums tokens + localTokens")
+}
+print("PASS: Antigravity local credits bypass the proxy watermark and accrue to localTokens")
+
+// localTokens is additive in every headline surface, never part of the server
+// aggregates, and survives daily-refresh overwrites by construction.
+do {
+    let day = HistoryStore.dayKey.string(from: Date())
+    let record = #"{"tokens":2000,"completion":500,"spend":3.0,"requests":4,"localTokens":600,"bySource":{"Antigravity":{"t":600,"s":0}}}"#
+    let url = testDir.appendingPathComponent("localsurf.json")
+    try Data("{\"\(day)\":\(record)}".utf8).write(to: url)
+    withApp(history: "localsurf.json") { app in
+        near(app.history.totalTokens, 2600, "history total includes localTokens")
+        let chart = app.history.chart(.all)
+        near(chart.rangeTok, 2600, "chart range includes localTokens")
+        check(chart.summary.contains("2.6k tok"), "chart summary includes localTokens")
+        let lines = app.history.sourceLines(.all)
+        check(lines.contains { $0.name == "Antigravity" && $0.tokens == 600 },
+              "sourceLines attribute local usage to Antigravity")
+        // The server aggregate (2000) carries no bySource entry, so it stays the
+        // unattributed residual; localTokens never leaks into that residual because
+        // its bySource fold matches the localTokens increment.
+        check(lines.contains { $0.name == "other" && $0.tokens == 2000 },
+              "unattributed proxy traffic stays in other; local usage does not pollute it")
+        guard let stats = (try? JSONSerialization.jsonObject(with: Data(app.dashboardStatsJSON().utf8))) as? [String: Any],
+              let ranges = stats["ranges"] as? [String: Any],
+              let week = ranges["1 Week"] as? [String: Any],
+              let apps = week["apps"] as? [[String: Any]],
+              let daily = week["daily"] as? [[String: Any]] else {
+            fputs("FAIL: dashboard stats missing ranges/1 Week surfaces\n", stderr)
+            exit(1)
+        }
+        near(week["tokens"] as? Double ?? -1, 2600, "dashboard range tokens include localTokens")
+        near(week["spend"] as? Double ?? -1, 3.0, "dashboard spend stays proxy-only")
+        near(week["requests"] as? Double ?? -1, 4.0, "dashboard requests stay proxy-only")
+        near(daily.last?["tokens"] as? Double ?? -1, 2600, "daily series includes localTokens")
+        let ag = apps.first { ($0["name"] as? String) == "Antigravity" }
+        near(ag?["sharePct"] as? Double ?? -1, 600.0 / 2600.0 * 100,
+             "Antigravity share denominator includes local tokens", tolerance: 0.001)
+        let csv = app.history.csvDocument()
+        check(csv.components(separatedBy: "\r\n").dropFirst(2).prefix(2) ==
+                ["date,tokens,completion,spend,requests,local_tokens", "\(day),2000.0,500.0,3.000000,4,600.0"],
+              "CSV emits the local_tokens column when local usage exists")
+    }
+    // Without any local data the CSV keeps the legacy column set and order.
+    let plain = HistoryStore(fileURL: testDir.appendingPathComponent("nolocal.json"))
+    check(plain.csvDocument().components(separatedBy: "\r\n").dropFirst(2).first
+            == "date,tokens,completion,spend,requests",
+          "no local_tokens column when no day holds local usage")
+}
+print("PASS: localTokens surfaces in totals, chart, apps, dashboard and CSV; stays out of spend/requests")
+
+// applyLoaded merges localTokens like the aggregates: the bulk side may only revise upward.
+do {
+    let day = HistoryStore.dayKey.string(from: clock)
+    let url = testDir.appendingPathComponent("localmerge.json")
+    try Data("{\"\(day)\":{\"tokens\":100,\"localTokens\":40}}".utf8).write(to: url)
+    let store = HistoryStore(fileURL: url)
+    check(store.days[day]?.localTokens == 40, "disk localTokens decodes")
+    var rec = store.days[day]!
+    rec.localTokens = 70   // in-memory side holds a higher local fold (simulated)
+    store.mergeDone = false
+    store.applyLoaded([day: rec])
+    check(store.days[day]?.localTokens == 70, "applyLoaded merges localTokens with max()")
+    check(store.days[day]?.tokens == 100, "applyLoaded keeps aggregates intact")
+}
+print("PASS: applyLoaded merges localTokens upward like the aggregates")
+
 // P0: one shared env-file parser — a file the Preferences validation accepts
 // (export prefix, quotes, comments) must yield the same key to the poller path.
 do {
@@ -688,6 +784,14 @@ do {
     near(DashboardServer.estimateDirectPrice(model: "o3", tokens: 1_000_000, actualSpend: 0), 15.0, "o3 retail $/1M")
     near(DashboardServer.estimateDirectPrice(model: "gemini-2.5-pro", tokens: 1_000_000, actualSpend: 0), 3.5, "gemini pro retail $/1M")
     near(DashboardServer.estimateDirectPrice(model: "gemini-2.5-flash", tokens: 1_000_000, actualSpend: 0), 0.30, "gemini flash retail $/1M")
+    near(DashboardServer.estimateDirectPrice(model: "gemini-4-hydrogen-tiered-high", tokens: 1_000_000, actualSpend: 0), 2.0, "gemini-4-hydrogen retail $/1M (estimate)")
+    near(DashboardServer.estimateDirectPrice(model: "gemini-4-hydrogen", tokens: 1_000_000, actualSpend: 0), 2.0, "gemini-4-hydrogen bare name retail $/1M (estimate)")
+    near(DashboardServer.estimateDirectPrice(model: "gemini-4-neon", tokens: 1_000_000, actualSpend: 0), 1.5, "gemini-4-neon retail $/1M (estimate)")
+    near(DashboardServer.estimateDirectPrice(model: "glm-4.6", tokens: 1_000_000, actualSpend: 0), 2.5, "glm retail $/1M (estimate)")
+    near(DashboardServer.estimateDirectPrice(model: "x-ai/grok-4", tokens: 1_000_000, actualSpend: 0), 3.0, "grok retail $/1M (estimate)")
+    near(DashboardServer.estimateDirectPrice(model: "gpt-4.1-mini", tokens: 1_000_000, actualSpend: 0), 4.0, "gpt-4.1 retail $/1M (estimate)")
+    near(DashboardServer.estimateDirectPrice(model: "o4-mini", tokens: 1_000_000, actualSpend: 0), 8.0, "o4 retail $/1M (estimate)")
+    near(DashboardServer.estimateDirectPrice(model: "qwen/qwen3-max", tokens: 1_000_000, actualSpend: 0), 1.0, "qwen retail $/1M (estimate)")
     near(DashboardServer.estimateDirectPrice(model: "deepseek-chat", tokens: 1_000_000, actualSpend: 0), 0.80, "deepseek retail $/1M")
     near(DashboardServer.estimateDirectPrice(model: "totally-custom-model", tokens: 1_000_000, actualSpend: 0), 3.0, "blended fallback $/1M")
     near(DashboardServer.estimateDirectPrice(model: "gpt-4o-mini", tokens: 1_000, actualSpend: 2.0), 2.0, "actual spend floors the estimate")
@@ -724,8 +828,9 @@ do {
         near(week["tokens"] as? Double ?? -1, 2_400_000, "1 Week tokens exclude estimates")
         near(week["spend"] as? Double ?? -1, 6.0, "1 Week actual spend")
         near(week["directListPrice"] as? Double ?? -1, 16.0, "direct list price from retail rates")
-        near(week["savings"] as? Double ?? -1, 10.0, "savings = direct - actual")
+        near(week["savings"] as? Double ?? -1, 10.0, "savings = direct - attributed")
         near(week["savingsPct"] as? Double ?? -1, 62.5, "savings percentage")
+        near(week["coveragePct"] as? Double ?? -1, 100.0, "attribution coverage (fully attributed day)")
         guard let apps = week["apps"] as? [[String: Any]], apps.count == 2,
               let cursor = apps.first(where: { ($0["name"] as? String) == "Cursor" }) else {
             fputs("FAIL: dashboard stats missing the per-app breakdown\n", stderr)

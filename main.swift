@@ -1,6 +1,7 @@
 import AppKit
 import Network
 import ServiceManagement
+import SQLite3
 import UserNotifications
 
 // MARK: - Config
@@ -59,7 +60,7 @@ enum Config {
     /// whitespace, and comment lines. Missing, unreadable, oversized (>8 MB), and
     /// empty-value cases yield nil. The value is only ever returned in memory — this
     /// helper never prints, logs, or stores it.
-    static func keyFromFile(_ path: String, keyName: String = "LITELLM_API_KEY") -> String? {
+    static func keyFromFile(_ path: String) -> String? {
         // Never slurp an absurd file just to look for a key.
         if let attrs = try? FileManager.default.attributesOfItem(atPath: path),
            let n = (attrs[.size] as? NSNumber)?.intValue, n > 8_000_000 { return nil }
@@ -73,7 +74,7 @@ enum Config {
             }
             guard let eq = line.firstIndex(of: "=") else { continue }
             let name = line[..<eq].trimmingCharacters(in: .whitespaces)
-            guard name == keyName else { continue }
+            guard name == "LITELLM_API_KEY" else { continue }
             var v = String(line[line.index(after: eq)...]).trimmingCharacters(in: .whitespaces)
             if let q = v.first, q == "\"" || q == "'" {
                 v.removeFirst()
@@ -95,8 +96,8 @@ enum Config {
 
     /// True when the env file at `path` contains a usable (non-empty) `keyName` entry.
     /// Presence only — the key value never leaves this function.
-    static func envFileHasAPIKey(_ path: String, keyName: String = "LITELLM_API_KEY") -> Bool {
-        return keyFromFile(path, keyName: keyName) != nil
+    static func envFileHasAPIKey(_ path: String) -> Bool {
+        return keyFromFile(path) != nil
     }
     static let pollInterval: TimeInterval = 1       // LiteLLM fast poll cadence
     static let historyFetchInterval: TimeInterval = 300  // daily-aggregate refresh (single request)
@@ -156,8 +157,10 @@ enum Config {
 
     /// Per-day per-source history cap: the top-N sources by tokens are stored per day;
     /// anything smaller folds into a single "Other" entry (HistoryStore.capBySource).
-    /// Bounded by construction: ≤ 8 named + 1 "Other" ≈ 9 entries/day (~0.5 KB).
-    static let maxSourcesPerDay = 8
+    /// 12 (up from 8 in v1.9.0) keeps Antigravity plus a busy day's proxy sources
+    /// named instead of folding the biggest local source into "Other" whenever a
+    /// ninth source appears. Bounded: ≤ 12 named + 1 "Other" ≈ 13 entries/day.
+    static let maxSourcesPerDay = 12
 
     /// Decode-time hard cap on per-day per-source entries (defense-in-depth against a
     /// hand-edited or oversized history.json; the ingest cap is maxSourcesPerDay).
@@ -261,6 +264,18 @@ struct Req: Equatable {
 struct Totals {
     var tokens = 0.0, fresh = 0.0, completion = 0.0, cached = 0.0, spend = 0.0, requests = 0.0
     var rowCount = 0  // distinct overlapping log rows, not the weighted request count
+
+    /// Component-wise addition — the merge point when usage arrives from more than one
+    /// source (LiteLLM proxy + the Antigravity local collector).
+    mutating func add(_ other: Totals) {
+        tokens += other.tokens
+        fresh += other.fresh
+        completion += other.completion
+        cached += other.cached
+        spend += other.spend
+        requests += other.requests
+        rowCount += other.rowCount
+    }
 }
 
 func fmt(_ n: Double) -> String {
@@ -457,7 +472,7 @@ final class LiteLLMSource {
         }
     }
 
-    /// Active reachability probe, used only while self-healing (reconnectAttempts > 0).
+    /// Active reachability probe, used only while self-healing (reconnecting).
     /// Stage 1: GET /health/liveliness with NO auth header — LiteLLM's liveness route
     /// must answer unauthenticated, and the key gains nothing riding along on an
     /// endpoint whose shape this app does not control. 200 OK means the proxy process
@@ -660,7 +675,8 @@ final class LiteLLMSource {
 
     /// Fetches page 1 (which also carries the newest rows, sorted descending), then the
     /// remaining pages concurrently so freshness doesn't depend on sequential round-trips.
-    /// `maxPages` bounds the fan-out (1 for fast polls; Config.pageCap for deep sweeps).
+    /// `maxPages` bounds the fan-out (2 for fast polls — fastPageCap; Config.pageCap for
+    /// deep sweeps).
     private func fetchPages(from: Date, to: Date, key: String, maxPages: Int, fast: Bool,
                             done: @escaping (String?) -> Void) {
         let first = fetchOne(page: 1, from: from, to: to, key: key, timeout: fast ? 20 : 60, useFastSession: fast) { [weak self] res in
@@ -736,7 +752,7 @@ final class LiteLLMSource {
         ]
         guard let url = comps?.url else { done(.failure(FetchFailure(message: "Bad base URL"))); return nil }
         var r = URLRequest(url: url)
-        r.timeoutInterval = timeout          // fast page-1: 10s; deep pages: 60s
+        r.timeoutInterval = timeout          // fast: 20s (matches the fast session); deep pages: 60s
         r.setValue("Bearer " + key, forHTTPHeaderField: "Authorization")
         let s = useFastSession ? fastSession : session
         let task = s.dataTask(with: r) { data, resp, err in
@@ -930,6 +946,414 @@ final class LiteLLMSource {
     }
 }
 
+// MARK: - Antigravity source (direct Google traffic)
+
+/// Antigravity (the IDE) calls Google models DIRECTLY — its traffic never passes
+/// through the LiteLLM proxy, so it is invisible to LiteLLMSource. This collector
+/// reads Antigravity's own local telemetry instead: one SQLite database per
+/// conversation under ~/.gemini/antigravity/conversations, whose `steps.metadata`
+/// protobuf blobs carry per-step token usage. Only the shapes verified against live
+/// databases are decoded — a hand-rolled wire walk, no protobuf dependency:
+///   steps.metadata:   field 1 { field 1: start epoch secs }
+///                     field 6 { field 1: end epoch secs (when present) }
+///                     field 9 { f1: model enum, f2: fresh input, f3: output, f5: cache-read }
+///                     field 20 { field 3: gen_metadata idx }
+///   gen_metadata.data: field 1 { f3: model enum, f19: model name }
+/// Read-only and never blocking: every scan runs on a dedicated serial utility queue
+/// with a 100 ms busy timeout; any open/query failure skips that DB for this scan
+/// (a failed DB is never marked clean, so the (mtime, size) cache can't pin it
+/// unreadable forever). Totals are published back on the main queue, matching
+/// HistoryStore's confinement. A per-DB max-idx watermark persists across launches,
+/// so a relaunch never re-credits a step; the in-memory `seen` set the watermark
+/// replaces is unnecessary because `steps.idx` is assigned monotonically with insert
+/// time (f2+f3+f5 > 0 marks a real LLM step; tool/UI rows carry no usage and are
+/// skipped at parse time).
+final class AntigravitySource {
+    static let sourceName = "Antigravity"
+    private static let dir = NSHomeDirectory() + "/.gemini/antigravity/conversations"
+    private static let scanWindow: TimeInterval = 30 * 86400   // only recent steps are credited
+    private static let sqliteChunk = 400                        // idx placeholders per gen_metadata query
+
+    private(set) var reqs: [Req] = []                // credited steps (main-confined)
+    private(set) var lastScan: Date?
+    private(set) var lastIssue: String?
+    private(set) var stepCount = 0                   // LLM steps credited since launch
+    private(set) var newestEnd: Date?
+    /// Same shape as LiteLLMSource.onCredit; always called on main. `resnapshot` is
+    /// always false — steps are append-only and watermark-gated, so each is credited
+    /// exactly once. spend is 0: direct calls are not billed through the proxy. The
+    /// consumer routes this to HistoryStore.creditLocal: the proxy's per-day credit
+    /// watermark must not gate this stream (the per-DB step-idx watermark below is
+    /// the dedup mechanism). That watermark is persisted once per scan batch (at the
+    /// end of scan()'s main-queue delivery), so a crash between a fold and that
+    /// persist re-credits the batch on the next launch — accepted (one duplicate
+    /// batch) over losing history.
+    var onCredit: ((Req, Double, Double, Bool) -> Void)?
+
+    /// Queue-confined: dbFileName -> max step idx credited (or decided-skipped).
+    private var watermark: [String: Int64] = [:]
+    /// Queue-confined: DBs whose (mtime, size) have not changed since their last clean scan.
+    private var clean: [String: (mtime: Date, size: Int)] = [:]
+    private let queue = DispatchQueue(label: "tokenburn.antigravity", qos: .utility)
+    /// CLI modes must not persist state: an uncredited scan that advanced the on-disk
+    /// watermark would hide real usage from the live app.
+    private let passive = CommandLine.arguments.contains("--once")
+        || CommandLine.arguments.contains("--export-csv")
+    private var watermarkURL: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("TokenBurn/antigravity-seen.json")
+    }
+
+    init() {
+        if let data = try? Data(contentsOf: watermarkURL),
+           let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: NSNumber] {
+            watermark = obj.mapValues { $0.int64Value }
+        }
+    }
+
+    /// Kick a scan (never blocks the caller). Runs at launch, on the 60s history timer,
+    /// after wake, and on Refresh Now.
+    func scanIfNeeded() {
+        queue.async { [weak self] in self?.scan() }
+    }
+
+    /// Synchronous variant for --once diagnostics (no UI to block).
+    func scanNow() {
+        queue.sync { scan() }
+    }
+
+    func newestCompleted(at now: Date) -> Date? {
+        guard let newestEnd, newestEnd > now else { return newestEnd }
+        return reqs.lazy.map(\.end).filter { $0 <= now }.max()
+    }
+
+    /// Sums usage over [from, to] with the same spread arithmetic as
+    /// LiteLLMSource.totals (tokens/spend spread over the request; output over the
+    /// generation phase). Runs on main, like every other consumer of `reqs`.
+    func totals(from: Date, to: Date) -> (all: Totals, groups: [String: Totals], groups2: [String: Totals]) {
+        var all = Totals()
+        var groups: [String: Totals] = [:]
+        var groups2: [String: Totals] = [:]
+        func bump(_ t: inout Totals, _ r: Req, _ f: Double, _ fo: Double) {
+            t.tokens += r.total * f
+            t.cached += r.cached * f
+            t.completion += r.completion * fo
+            t.fresh += max(r.prompt - r.cached, 0) * f + r.completion * fo
+            t.spend += r.spend * f
+            t.requests += f
+            t.rowCount += 1
+        }
+        for r in reqs {
+            guard let (f, fo) = r.fractions(from: from, to: to) else { continue }
+            bump(&all, r, f, fo)
+            bump(&groups[Self.sourceName, default: Totals()], r, f, fo)
+            bump(&groups2[r.model, default: Totals()], r, f, fo)
+        }
+        return (all, groups, groups2)
+    }
+
+    private func scan() {   // queue-confined
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: Self.dir)
+            .filter({ $0.hasSuffix(".db") }) else { return }
+        var freshReqs: [Req] = []
+        var newClean: [String: (mtime: Date, size: Int)] = [:]
+        var failed = 0
+        for name in names.sorted() {
+            let path = Self.dir + "/" + name
+            guard let attrs = try? FileManager.default.attributesOfItem(atPath: path),
+                  let mtime = attrs[.modificationDate] as? Date,
+                  let size = (attrs[.size] as? NSNumber)?.intValue else { continue }
+            if let c = clean[name], c.mtime == mtime, c.size == size { continue }
+            switch scanOne(name, path) {
+            case .ok(let steps, let maxIdx):
+                freshReqs.append(contentsOf: steps)
+                if let maxIdx { watermark[name] = max(maxIdx, watermark[name] ?? 0) }
+                newClean[name] = (mtime: mtime, size: size)
+                clean[name] = (mtime: mtime, size: size)   // queue-confined like the reader below
+            case .dirty:
+                failed += 1   // leave out of `clean`: retry next scan regardless of mtime
+            }
+        }
+        guard !freshReqs.isEmpty || !newClean.isEmpty || failed > 0 else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            for r in freshReqs {
+                self.reqs.append(r)
+                self.stepCount += 1
+                if r.end > (self.newestEnd ?? .distantPast) { self.newestEnd = r.end }
+                self.onCredit?(r, r.total, 0, false)
+            }
+            self.lastScan = Date()
+            self.lastIssue = failed > 0 ? "\(failed) conversation DB(s) unreadable this scan" : nil
+            self.prune()
+            self.persistWatermark()
+        }
+    }
+
+    private enum ScanOutcome {
+        case ok(reqs: [Req], maxIdx: Int64?)
+        case dirty
+    }
+
+    private func scanOne(_ name: String, _ path: String) -> ScanOutcome {
+        let from = watermark[name] ?? 0
+        var db: OpaquePointer?
+        guard sqlite3_open_v2(path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK, let db else {
+            let rc = sqlite3_errcode(db)
+            sqlite3_close(db)
+            if rc == SQLITE_READONLY || rc == SQLITE_BUSY || rc == SQLITE_CANTOPEN { initShm(path) }
+            return .dirty
+        }
+        sqlite3_busy_timeout(db, 100)
+        defer { sqlite3_close(db) }
+        // steps (new rows only), parsed in one pass; `idx` is assigned monotonically
+        // with insert time, so a max-idx watermark only skips rows already decided.
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, "SELECT idx, metadata FROM steps WHERE idx > ? AND metadata IS NOT NULL", -1, &stmt, nil) == SQLITE_OK else {
+            sqlite3_finalize(stmt)
+            let rc = sqlite3_errcode(db)
+            if rc == SQLITE_READONLY || rc == SQLITE_BUSY || rc == SQLITE_CANTOPEN { initShm(path) }
+            return .dirty
+        }
+        defer { sqlite3_finalize(stmt) }
+        sqlite3_bind_int64(stmt, 1, from)
+        let cutoff = Date().addingTimeInterval(-Self.scanWindow).timeIntervalSince1970
+        // Tolerate small clock skew in the step's own start stamp: a step claimed to
+        // start slightly ahead of this wall clock is still credited (its watermark has
+        // already advanced), only absurd future stamps are dropped.
+        let nowEpoch = Date().timeIntervalSince1970 + 120
+        var maxIdx: Int64?
+        var genIdxNeeded = Set<Int64>()
+        struct ParsedStep {
+            var start: TimeInterval
+            var end: TimeInterval      // resolved: start + max(0.5, field6 - field1)
+            var prompt: Double         // fresh input + cache-read
+            var cached: Double         // cache-read
+            var completion: Double
+            var modelEnum: UInt64
+            var genIdx: UInt64?
+        }
+        var parsed: [ParsedStep] = []
+        while true {
+            let rc = sqlite3_step(stmt)
+            if rc == SQLITE_ROW {
+                let idx = sqlite3_column_int64(stmt, 0)
+                maxIdx = max(idx, maxIdx ?? 0)
+                guard let blob = sqlite3_column_blob(stmt, 1) else { continue }
+                let data = Data(bytes: blob, count: Int(sqlite3_column_bytes(stmt, 1)))
+                guard let step = Self.step(data) else { continue }
+                guard step.start >= cutoff, step.start <= nowEpoch else { continue }
+                if let gi = step.genIdx, gi > 0 { genIdxNeeded.insert(Int64(gi)) }
+                let end = step.start + (step.end.map { max(0.5, $0 - step.start) } ?? 0.5)
+                parsed.append(ParsedStep(start: step.start, end: end,
+                                         prompt: Double(step.freshIn &+ step.cacheRead),
+                                         cached: Double(step.cacheRead),
+                                         completion: Double(step.output),
+                                         modelEnum: step.modelEnum, genIdx: step.genIdx))
+            } else if rc == SQLITE_DONE {
+                break
+            } else {
+                // Partial read: discard everything from this DB and retry next scan.
+                let err = sqlite3_errcode(db)
+                if err == SQLITE_BUSY || err == SQLITE_READONLY { initShm(path) }
+                return .dirty
+            }
+        }
+        // gen_metadata names for exactly the steps being credited now
+        var names: [Int64: String] = [:]
+        if !genIdxNeeded.isEmpty {
+            let sorted = genIdxNeeded.sorted()
+            for start in stride(from: 0, to: sorted.count, by: Self.sqliteChunk) {
+                let chunk = Array(sorted[start..<min(start + Self.sqliteChunk, sorted.count)])
+                let marks = String(repeating: "?,", count: chunk.count).dropLast()
+                var gstmt: OpaquePointer?
+                guard sqlite3_prepare_v2(db, "SELECT idx, data FROM gen_metadata WHERE idx IN (\(marks))", -1, &gstmt, nil) == SQLITE_OK else {
+                    sqlite3_finalize(gstmt)
+                    return .dirty
+                }
+                for (i, idx) in chunk.enumerated() { sqlite3_bind_int64(gstmt, Int32(i + 1), idx) }
+                while true {
+                    let rc = sqlite3_step(gstmt)
+                    if rc == SQLITE_ROW {
+                        let idx = sqlite3_column_int64(gstmt, 0)
+                        if let blob = sqlite3_column_blob(gstmt, 1) {
+                            let data = Data(bytes: blob, count: Int(sqlite3_column_bytes(gstmt, 1)))
+                            if let n = Self.genModelName(data) { names[idx] = n }
+                        }
+                    } else if rc == SQLITE_DONE {
+                        break
+                    } else {
+                        sqlite3_finalize(gstmt)
+                        return .dirty
+                    }
+                }
+                sqlite3_finalize(gstmt)
+            }
+        }
+        let reqs = parsed.map { s -> Req in
+            let model = s.genIdx.flatMap { names[Int64($0)] } ?? Self.fallbackModel(s.modelEnum)
+            let start = Date(timeIntervalSince1970: s.start)
+            return Req(start: start, end: start.addingTimeInterval(s.end - s.start), genStart: start,
+                       prompt: s.prompt, completion: s.completion, cached: s.cached, spend: 0,
+                       source: Self.sourceName, model: model)
+        }
+        return .ok(reqs: reqs, maxIdx: maxIdx)
+    }
+
+    /// One cheap READWRITE pass lets SQLite (re)build the shared-memory WAL index: a
+    /// clean WAL database keeps journal_mode=wal in its header forever, and after the
+    /// IDE closes a conversation the -shm file is gone — a READONLY connection cannot
+    /// initialize it and reports SQLITE_READONLY. This writes no frames into the
+    /// database; afterwards plain READONLY access works again.
+    private func initShm(_ path: String) {
+        var db: OpaquePointer?
+        guard sqlite3_open_v2(path, &db, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK, let db else {
+            sqlite3_close(db)
+            return
+        }
+        sqlite3_busy_timeout(db, 100)
+        var stmt: OpaquePointer?
+        if sqlite3_prepare_v2(db, "SELECT 1 FROM steps LIMIT 1", -1, &stmt, nil) == SQLITE_OK {
+            _ = sqlite3_step(stmt)
+        }
+        sqlite3_finalize(stmt)
+        sqlite3_close(db)
+    }
+
+    func persistWatermark() {   // queue-confined
+        guard !passive else { return }
+        let payload = Dictionary(uniqueKeysWithValues: watermark.map { ($0.key, NSNumber(value: $0.value)) })
+        guard let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]) else { return }
+        let dir = watermarkURL.deletingLastPathComponent()
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? data.write(to: watermarkURL, options: [.atomic])
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: watermarkURL.path)
+    }
+
+    private func prune() {   // main-confined
+        let cutoff = Date().addingTimeInterval(-Self.scanWindow)
+        guard reqs.contains(where: { $0.end < cutoff }) else { return }
+        reqs = reqs.filter { $0.end >= cutoff }
+    }
+
+    // --- protobuf wire decoding ---------------------------------------------------
+
+    private struct AgStep {
+        var start: Double
+        var end: Double?
+        var modelEnum: UInt64
+        var freshIn: UInt64
+        var output: UInt64
+        var cacheRead: UInt64
+        var genIdx: UInt64?
+    }
+
+    private static func fallbackModel(_ modelEnum: UInt64) -> String {
+        modelEnum != 0 ? "antigravity-model-\(modelEnum)" : "antigravity-model-unknown"
+    }
+
+    /// steps.metadata → usage fields (nil for tool/UI rows: f2+f3+f5 all zero).
+    private static func step(_ d: Data) -> AgStep? {
+        // Epoch-seconds sanity: 0..2100 — anything else is a malformed blob; the
+        // 30-day window check downstream bounds what is credited anyway.
+        guard let f1 = Pb.embedded(d, field: 1), let s = Pb.varint(f1, field: 1),
+              s > 0, s <= UInt64(4_107_753_600) else { return nil }
+        let end = Pb.embedded(d, field: 6).flatMap { Pb.varint($0, field: 1) }
+        guard let f9 = Pb.embedded(d, field: 9) else { return nil }
+        let model = Pb.varint(f9, field: 1) ?? 0
+        let fresh = Pb.varint(f9, field: 2) ?? 0
+        let out = Pb.varint(f9, field: 3) ?? 0
+        let cache = Pb.varint(f9, field: 5) ?? 0
+        guard fresh &+ out &+ cache > 0 else { return nil }
+        let genIdx = Pb.embedded(d, field: 20).flatMap { Pb.varint($0, field: 3) }
+        return AgStep(start: Double(s), end: end.map(Double.init), modelEnum: model,
+                      freshIn: fresh, output: out, cacheRead: cache, genIdx: genIdx)
+    }
+
+    /// gen_metadata.data → the model name (field 1.19) when present.
+    private static func genModelName(_ d: Data) -> String? {
+        guard let f1 = Pb.embedded(d, field: 1), let name = Pb.text(f1, field: 19), !name.isEmpty else { return nil }
+        return name
+    }
+}
+
+/// Minimal protobuf wire-format reader for the two Antigravity blobs (steps.metadata,
+/// gen_metadata.data). Handles the shapes those files use: varints, length-delimited
+/// embedded messages/strings, and fixed 32/64-bit fields (skipped). Wire types 3/4
+/// (groups) abort the walk — absent in these files.
+private enum Pb {
+    static func readVarint(_ data: Data, _ i: Int, _ end: Int) -> (UInt64, Int)? {
+        var v: UInt64 = 0
+        var shift: UInt64 = 0
+        var j = i
+        while j < end {
+            let b = data[data.startIndex + j]
+            j += 1
+            v |= UInt64(b & 0x7F) << shift
+            if b & 0x80 == 0 { return (v, j) }
+            shift += 7
+            if shift >= 64 { return nil }   // >64-bit varint: malformed for our shapes
+        }
+        return nil   // truncated
+    }
+
+    static func skip(_ data: Data, _ i: Int, _ end: Int, _ wireType: Int) -> Int? {
+        switch wireType {
+        case 0:
+            return readVarint(data, i, end).map { $0.1 }
+        case 1:
+            return i + 8 <= end ? i + 8 : nil
+        case 2:
+            guard let (len, j) = readVarint(data, i, end), len <= UInt64(Int32.max), j + Int(len) <= end else { return nil }
+            return j + Int(len)
+        case 5:
+            return i + 4 <= end ? i + 4 : nil
+        default:
+            return nil
+        }
+    }
+
+    /// First wire-type-0 (varint) value of `field` in `data`; nil when absent/malformed.
+    static func varint(_ data: Data, field: Int) -> UInt64? {
+        var i = 0
+        let end = data.count
+        while i < end {
+            guard let (kv, next) = readVarint(data, i, end) else { return nil }
+            let fieldNo = Int(kv >> 3), wireType = Int(kv & 7)
+            i = next
+            if fieldNo == field && wireType == 0 {
+                guard let (v, _) = readVarint(data, i, end) else { return nil }
+                return v
+            }
+            guard let after = skip(data, i, end, wireType) else { return nil }
+            i = after
+        }
+        return nil
+    }
+
+    /// First length-delimited payload of `field` in `data`.
+    static func embedded(_ data: Data, field: Int) -> Data? {
+        var i = 0
+        let end = data.count
+        while i < end {
+            guard let (kv, next) = readVarint(data, i, end) else { return nil }
+            let fieldNo = Int(kv >> 3), wireType = Int(kv & 7)
+            i = next
+            if fieldNo == field && wireType == 2 {
+                guard let (len, j) = readVarint(data, i, end), len <= UInt64(Int32.max), j + Int(len) <= end else { return nil }
+                return data.subdata(in: (data.startIndex + j)..<(data.startIndex + j + Int(len)))
+            }
+            guard let after = skip(data, i, end, wireType) else { return nil }
+            i = after
+        }
+        return nil
+    }
+
+    static func text(_ data: Data, field: Int) -> String? {
+        embedded(data, field: field).map { String(decoding: $0, as: UTF8.self) }
+    }
+}
+
 // MARK: - History (persisted daily burn)
 
 /// Per-source daily rollup stored inside a DayRec ("bySource" field, history v2,
@@ -1001,6 +1425,13 @@ struct DayRec: Codable {
     var spend: Double = 0
     var requests: Double = 0
     var grokTokens: Double = 0  // legacy estimated field, retained on disk for compatibility
+    /// Tokens from sources that bypass the proxy (Antigravity): strictly additive with
+    /// the server aggregates. Never folded into `tokens`/`spend`/`requests`, so the
+    /// server-authoritative daily-refresh overwrites (applyResults, fetchDay) cannot
+    /// lose or corrupt it by construction. Every headline surface sums it with
+    /// `tokens` (chart, totals, CSV); spend and requests stay proxy-only because
+    /// direct calls are not billed through the proxy.
+    var localTokens: Double = 0
     var models: [ModelRec] = [] // per-model daily accrual (accrueModels); optional key "models"
     /// Per-source daily rollup (history format v2, additive): present only once this
     /// build has run during that day; nil/absent = no per-source data (old files).
@@ -1032,6 +1463,7 @@ struct DayRec: Codable {
         spend = try c.decodeIfPresent(Double.self, forKey: .spend) ?? 0
         requests = try c.decodeIfPresent(Double.self, forKey: .requests) ?? 0
         grokTokens = try c.decodeIfPresent(Double.self, forKey: .grokTokens) ?? 0
+        localTokens = try c.decodeIfPresent(Double.self, forKey: .localTokens) ?? 0
         models = (try? c.decodeIfPresent([ModelRec].self, forKey: .models)) ?? []
         // Per-source map decodes leniently too: a malformed "bySource" value nils out
         // instead of failing the day (mirrors the salvage branch below).
@@ -1045,13 +1477,12 @@ struct DayRec: Codable {
 final class HistoryStore {
     enum Span: String {
         case day = "1 Day"
-        case week = "1 Week", month = "1 Month", quarter = "3 Months", year = "1 Year", all = "All Time"
+        case week = "1 Week", month = "1 Month", year = "1 Year", all = "All Time"
         var spanDays: Int {
             switch self {
             case .day: return 1
             case .week: return 7
             case .month: return 30
-            case .quarter: return 90
             case .year: return 365
             case .all: return 0   // bounded by earliest known day
             }
@@ -1087,7 +1518,9 @@ final class HistoryStore {
     /// While false: fetchIfNeeded()/save() are deferred — fetch must not run against a
     /// partially-loaded store (it would misread `days.isEmpty` and trigger the one-time
     /// full walk), and save() must never write pre-merge days over history.json.
-    private var mergeDone = false
+    // Internal (not private) so the QA fixture can re-run the launch merge directly;
+    // a single-file program has no other module to leak to.
+    var mergeDone = false
     /// True while the background history decode is still merging; the menu shows
     /// "loading…" instead of a misleading "no data yet".
     var loadPending: Bool { !mergeDone }
@@ -1201,6 +1634,7 @@ final class HistoryStore {
                     rec.spend = Self.num(f["spend"])
                     rec.requests = Self.num(f["requests"])
                     rec.grokTokens = Self.num(f["grokTokens"])
+                    rec.localTokens = Self.num(f["localTokens"])
                     rec.models = Self.modelRecs(f["models"])
                     rec.bySource = SourceTotals.capped(Self.parseBySource(f["bySource"]))
                     rec.creditedWatermark = f["creditedWatermark"] as? String
@@ -1251,7 +1685,8 @@ final class HistoryStore {
     ///     credit() deltas -> sum per source.
     ///   - models: only accrueModels writes it, and its first fold is post-merge, so
     ///     whichever side is non-empty is the complete value.
-    private func applyLoaded(_ loadedDays: [String: DayRec], decodeError: String? = nil, readFailed: Bool = false) {
+    // Internal (not private) for the same reason as mergeDone above.
+    func applyLoaded(_ loadedDays: [String: DayRec], decodeError: String? = nil, readFailed: Bool = false) {
         guard !mergeDone else { return }
         mergeDone = true
         for (key, rec) in loadedDays {
@@ -1261,6 +1696,10 @@ final class HistoryStore {
             merged.completion = max(cur.completion, rec.completion)
             merged.spend = max(cur.spend, rec.spend)
             merged.requests = max(cur.requests, rec.requests)
+            // localTokens merges like the aggregates: the disk snapshot can only hold
+            // pre-launch folds and nothing writes the field before the merge gate
+            // (creditLocal queues instead), so the two sides are never disjoint.
+            merged.localTokens = max(cur.localTokens, rec.localTokens)
             merged.grokTokens = rec.grokTokens
             if rec.bySource != nil || cur.bySource != nil {
                 var by = rec.bySource ?? [:]
@@ -1280,6 +1719,14 @@ final class HistoryStore {
         if let e = decodeError { lastError = e }
         lastReadError = readFailed ? decodeError : nil
         traceMark("history decode merged (\(loadedDays.count) days)")
+        // Drain credits that arrived before the merge (see credit()): each one now
+        // meets the real day record, so the watermark gate applies as designed.
+        let pending = pendingCredits
+        pendingCredits = []
+        for p in pending {
+            if p.local { creditLocalNow(p.r, p.tokens) }
+            else { creditNow(p.r, p.tokens, p.spend, resnapshot: p.resnapshot) }
+        }
         fetchIfNeeded()   // launch poll()'s history fetch was deferred until now
     }
 
@@ -1583,7 +2030,7 @@ final class HistoryStore {
     /// than that (deep-sweep stragglers) miss their minute — accepted drift; the day's
     /// authoritative totals remain the server's daily aggregates, and "models" is a
     /// breakdown of them.
-    func accrueModels(from litellm: LiteLLMSource) {
+    func accrueModels(from litellm: LiteLLMSource, and antigravity: AntigravitySource) {
         guard !onceMode else { return }
         let upto = Date().addingTimeInterval(-(Config.logLag + 7))
         var cal = Calendar(identifier: .gregorian)
@@ -1592,7 +2039,12 @@ final class HistoryStore {
         if let l = lastModelFold {
             cursor = l
         } else {
+            // First run: anchor at the current minute, but remember it even if this
+            // window is too short to fold — otherwise a launch whose tick phase leaves
+            // <45s to the fold horizon would re-truncate the cursor every tick and
+            // never accrue (the guard below runs before any fold).
             cursor = cal.date(from: cal.dateComponents([.year, .month, .day, .hour, .minute], from: upto)) ?? upto
+            lastModelFold = cursor
         }
         guard upto.timeIntervalSince(cursor) >= 45 else { return }
         var segStart = cursor
@@ -1601,7 +2053,14 @@ final class HistoryStore {
             let dayStart = cal.startOfDay(for: segStart)
             let segEnd = min(cal.date(byAdding: .day, value: 1, to: dayStart) ?? segStart, upto)
             guard segEnd > segStart else { break }
-            let groups = litellm.totals(from: segStart, to: segEnd, by: \.model).groups
+            var groups = litellm.totals(from: segStart, to: segEnd, by: \.model).groups
+            // Antigravity never routed through the proxy, so its per-model usage is
+            // additive here rather than an overlap with LiteLLM's models.
+            for (name, g) in antigravity.totals(from: segStart, to: segEnd).groups2 {
+                var cur = groups[name] ?? Totals()
+                cur.add(g)
+                groups[name] = cur
+            }
             if !groups.isEmpty {
                 let key = Self.dayKey.string(from: segStart)
                 var rec = days[key] ?? DayRec()
@@ -1640,23 +2099,77 @@ final class HistoryStore {
     /// before the watermark were folded in a previous run. Every fold advances the
     /// watermark to the record's startTime (never lowers it), so the same row cannot
     /// re-credit across a relaunch.
+    /// Credits queued before the launch decode merged (see credit()); the decode takes
+    /// well under a second, so the queue only ever holds the first polls' entries.
+    /// `local` routes the entry to the non-proxy credit path (creditLocal()).
+    private var pendingCredits: [(r: Req, tokens: Double, spend: Double, resnapshot: Bool, local: Bool)] = []
+
     func credit(_ r: Req, _ tokens: Double, _ spend: Double, resnapshot: Bool = false) {
+        guard mergeDone else {
+            // A poll can complete before the background decode merges history.json:
+            // `days` is still empty, so crediting now would sum the same rows into the
+            // on-disk bySource at merge time (applyLoaded adds the two sides) and yank
+            // the watermark backward, re-crediting older rows later. Queue instead —
+            // applyLoaded() drains this after the merge, where the watermark gate
+            // decides what this run may still credit.
+            pendingCredits.append((r, tokens, spend, resnapshot, false))
+            return
+        }
+        creditNow(r, tokens, spend, resnapshot: resnapshot)
+    }
+
+    /// Non-proxy credit path (Antigravity): folds tokens into the day's bySource
+    /// rollup AND the additive `localTokens` field, but never consults or advances
+    /// the day's `creditedWatermark` — that mark belongs to the proxy stream (LiteLLM
+    /// rows are first-seen-gated by it), so it must not block or be moved by local
+    /// credits. AntigravitySource's own per-DB step-idx watermark (persisted once per
+    /// scan batch, in antigravity-seen.json) is that stream's dedup mechanism instead.
+    /// Accepted: a crash between an onCredit fold and its batch's persistWatermark()
+    /// re-credits that scan's steps on the next launch (duplicate bySource/localTokens
+    /// for at most one batch) — losing history once is worse than double-counting it
+    /// once. spend is 0 on this path: direct calls are not billed through the proxy.
+    func creditLocal(_ r: Req, _ tokens: Double) {
+        guard mergeDone else {
+            pendingCredits.append((r, tokens, 0, false, true))
+            return
+        }
+        creditLocalNow(r, tokens)
+    }
+
+    /// Shared bySource fold for both credit paths: length-capped label, additive
+    /// SourceTotals, top-8 cap re-applied.
+    private func foldSource(_ r: Req, _ tokens: Double, _ spend: Double, into rec: inout DayRec) {
+        var by = rec.bySource ?? [:]
+        let name = String(r.source.prefix(Config.maxSourceLabelChars))
+        let cur = by[name] ?? SourceTotals()
+        by[name] = SourceTotals(t: cur.t + max(tokens, 0), s: cur.s + max(spend, 0))
+        rec.bySource = Self.capBySource(by)
+    }
+
+    private func creditNow(_ r: Req, _ tokens: Double, _ spend: Double, resnapshot: Bool) {
         guard tokens.isFinite, spend.isFinite, tokens > 0 || spend > 0 else { return }
         let key = Self.dayKey.string(from: r.start)
         var rec = days[key] ?? DayRec()
         if let mark = rec.creditedWatermark.flatMap(Self.watermarkDate), r.start <= mark, !resnapshot {
             return   // already credited in a previous run
         }
-        var by = rec.bySource ?? [:]
-        let name = String(r.source.prefix(Config.maxSourceLabelChars))
-        let cur = by[name] ?? SourceTotals()
-        by[name] = SourceTotals(t: cur.t + max(tokens, 0), s: cur.s + max(spend, 0))
-        rec.bySource = Self.capBySource(by)
+        foldSource(r, tokens, spend, into: &rec)
         if let mark = rec.creditedWatermark.flatMap(Self.watermarkDate), mark > r.start {
             // keep the later watermark; this fold must not lower it
         } else {
             rec.creditedWatermark = Self.watermarkFmt.string(from: r.start)
         }
+        days[key] = rec
+        daysRevision += 1
+        saveSoon()
+    }
+
+    private func creditLocalNow(_ r: Req, _ tokens: Double) {
+        guard tokens.isFinite, tokens > 0 else { return }
+        let key = Self.dayKey.string(from: r.start)
+        var rec = days[key] ?? DayRec()
+        foldSource(r, tokens, 0, into: &rec)
+        rec.localTokens += max(tokens, 0)
         days[key] = rec
         daysRevision += 1
         saveSoon()
@@ -1714,7 +2227,7 @@ final class HistoryStore {
         for (key, rec) in days {
             guard let d = Self.dayKey.date(from: key) else { continue }
             guard d >= first, d <= end else { continue }
-            totalTokens += rec.tokens
+            totalTokens += rec.tokens + rec.localTokens
             totalSpend += rec.spend
             guard let by = rec.bySource else { continue }
             for (name, st) in by {
@@ -1794,7 +2307,7 @@ final class HistoryStore {
         let cutoff = Date().addingTimeInterval(-40 * 86400)
         let before = days.count
         days = days.filter { key, rec in
-            if rec.tokens != 0 || rec.grokTokens != 0 || rec.spend != 0 || rec.requests != 0 || !rec.models.isEmpty { return true }
+            if rec.tokens != 0 || rec.grokTokens != 0 || rec.spend != 0 || rec.requests != 0 || rec.localTokens != 0 || !rec.models.isEmpty { return true }
             if let by = rec.bySource, !by.isEmpty { return true }   // per-source data implies real traffic even if aggregates lagged
             guard let d = Self.dayKey.date(from: key) else { return false }
             return d >= cutoff
@@ -1851,7 +2364,7 @@ final class HistoryStore {
         }
     }
 
-    var totalTokens: Double { days.values.reduce(0) { $0 + $1.tokens } }
+    var totalTokens: Double { days.values.reduce(0) { $0 + $1.tokens + $1.localTokens } }
     var totalSpend: Double { days.values.reduce(0) { $0 + $1.spend } }
     /// Memoized earliest stored day — a pure function of the days dict, so the cache
     /// holds until the revision counter changes. Every menu rebuild (chart, sourceLines,
@@ -1913,7 +2426,7 @@ final class HistoryStore {
             let off = cal.dateComponents([.day], from: first, to: d).day ?? -1
             guard off >= 0, off < span else { continue }
             let idx = min(off * count / span, count - 1)
-            tok[idx] += rec.tokens
+            tok[idx] += rec.tokens + rec.localTokens
             spent[idx] += rec.spend
             reqs[idx] += rec.requests
         }
@@ -1969,11 +2482,13 @@ final class HistoryStore {
     /// "Export CSV…" menu item. UTF-8 with a leading BOM (so Excel auto-detects
     /// UTF-8), RFC-4180 escaping (csvField), CRLF row endings. The first two lines
     /// are "#" comment rows documenting the dynamic column set: fixed daily
-    /// aggregates first (date, tokens, completion, spend, requests),
-    /// then one "<model> spend" column per distinct model ONLY when at least one
-    /// day has per-model data (union of names, capped at the top 8 by all-time
-    /// spend, then sorted by name for stable column order). The data model has no
-    /// per-day cached/uncached split, so no such columns exist. Rows are ordered
+    /// aggregates first (date, tokens, completion, spend, requests), then a
+    /// local_tokens column ONLY when at least one day holds non-proxy usage
+    /// (additive with `tokens`: sum the two for the day's total tokens), then one
+    /// "<model> spend" column per distinct model ONLY when at least one day has
+    /// per-model data (union of names, capped at the top 8 by all-time spend, then
+    /// sorted by name for stable column order). The data model has no per-day
+    /// cached/uncached split, so no such columns exist. Rows are ordered
     /// oldest → newest (keys are yyyy-MM-dd, so lexical sort is chronological).
     /// Reads only; writes nothing.
     func csvDocument() -> String {
@@ -1983,11 +2498,14 @@ final class HistoryStore {
         }
         let modelCols = modelSpend.isEmpty ? [String]() :
             Array(modelSpend.sorted { $0.value > $1.value }.prefix(8).map(\.key).sorted())
-        var header = "date,tokens,completion,spend,requests"
+        let hasLocal = days.values.contains { $0.localTokens > 0 }
+        var header = "date,tokens,completion,spend,requests" + (hasLocal ? ",local_tokens" : "")
         for m in modelCols { header += "," + csvField(m + " spend") }
         var lines = [
             "# TokenBurn daily history CSV. UTF-8 with BOM; RFC-4180 quoting; one row per UTC day, oldest first.",
-            "# Columns: " + header + (modelCols.isEmpty ? "" : " (per-model columns appear only when this history has per-model data)"),
+            "# Columns: " + header
+                + (hasLocal ? " (local_tokens holds non-proxy usage; add it to tokens for the day's total)" : "")
+                + (modelCols.isEmpty ? "" : " (per-model columns appear only when this history has per-model data)"),
         ]
         lines.append(header)
         for key in days.keys.sorted() {
@@ -1997,6 +2515,7 @@ final class HistoryStore {
                        String(format: "%.1f", rec.completion),
                        String(format: "%.6f", rec.spend),
                        String(format: "%.0f", rec.requests)]
+            if hasLocal { row.append(String(format: "%.1f", rec.localTokens)) }
             if !modelCols.isEmpty {
                 var byModel: [String: Double] = [:]
                 for m in rec.models { byModel[m.name, default: 0] += m.spend }
@@ -2029,8 +2548,9 @@ final class SpikeNotifier: NSObject, UNUserNotificationCenterDelegate {
     /// Granted for real (authorized/provisional/ephemeral). Stays false while a prompt
     /// is pending, so nothing posts until the user has answered.
     private(set) var authorized = false
-    /// Final denial (prompt answered No, or missed/dismissed). Drives the recovery menu
-    /// item in rebuild(); NOT set while a prompt is still pending.
+    /// Final denial (prompt answered No, or missed/dismissed). NOT set while a prompt
+    /// is still pending; alerts resume once the user re-enables TokenBurn in System
+    /// Settings (checked once a minute by refreshAuthorizationIfDenied).
     private(set) var denied = false
     private var askedOnce = false
     private var spikeStreak = 0
@@ -2151,77 +2671,6 @@ final class SpikeNotifier: NSObject, UNUserNotificationCenterDelegate {
             (NSApp.delegate as? AppDelegate)?.showMenuFromNotification()
         }
         completionHandler()
-    }
-}
-
-// MARK: - System meter (menu System row: RAM + CPU)
-
-/// One-shot mach probes behind the menu's live System row. All callers run on the
-/// main-thread refresh tick, so the mutable previous-sample state below is
-/// main-confined by construction. Each call is two cheap mach traps — negligible
-/// next to the per-tick totalsLive() walk.
-private enum SystemMeter {
-    /// Previous CPU tick counters (summed across all cores) plus the systemUptime they
-    /// were read at. A sample older than `staleAfter` is treated as a first sample: a
-    /// delta across hours of idle would otherwise present an old average as the
-    /// "instantaneous" load the row promises.
-    private static var prevCPU: (user: UInt64, sys: UInt64, idle: UInt64, nice: UInt64, at: TimeInterval)?
-    private static let staleAfter: TimeInterval = 15
-
-    /// RAM used the way Activity Monitor's "Memory Used" reads: total physical minus
-    /// (free + inactive + purgeable) pages; compressed and wired pages land in the used
-    /// half. UInt64 arithmetic throughout — totals scaled from page counts overflow
-    /// Int on 32-bit-sized values. Nil when host_statistics64 fails; the menu renders
-    /// "—" instead of a wrong number.
-    static func ramUsedBytes() -> UInt64? {
-        var stats = vm_statistics64()
-        var count = mach_msg_type_number_t(MemoryLayout<vm_statistics64>.size / MemoryLayout<integer_t>.size)
-        let kr = withUnsafeMutablePointer(to: &stats) { ptr -> kern_return_t in
-            ptr.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
-                host_statistics64(mach_host_self(), HOST_VM_INFO64, $0, &count)
-            }
-        }
-        guard kr == KERN_SUCCESS else { return nil }
-        let pageSize = UInt64(vm_page_size)
-        guard pageSize > 0 else { return nil }
-        let totalBytes = UInt64(ProcessInfo.processInfo.physicalMemory)
-        let freePages = UInt64(stats.free_count) + UInt64(stats.inactive_count) + UInt64(stats.purgeable_count)
-        let freeBytes = freePages &* pageSize
-        return freeBytes < totalBytes ? totalBytes - freeBytes : 0
-    }
-
-    /// All-core CPU usage (0.0...1.0) from PROCESSOR_CPU_LOAD_INFO tick deltas:
-    /// 1 − idleΔ/totalΔ since the previous call. Nil on the first call (or after a
-    /// longer-than-staleAfter gap, or when tick counters reset) so the menu shows
-    /// "—" rather than a bogus 0%, and when host_processor_info fails. The kernel
-    /// hands back a mach-owned array that must be vm_deallocated here or every 1s
-    /// tick leaks one allocation.
-    static func cpuUsage(now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> Double? {
-        var cpuCount: natural_t = 0
-        var info: processor_info_array_t?
-        var infoCount: mach_msg_type_number_t = 0
-        guard host_processor_info(mach_host_self(), PROCESSOR_CPU_LOAD_INFO, &cpuCount, &info, &infoCount) == KERN_SUCCESS,
-              let info = info, cpuCount > 0 else { return nil }
-        defer {
-            vm_deallocate(mach_task_self_, vm_address_t(bitPattern: Int(bitPattern: info)),
-                          vm_size_t(infoCount) &* vm_size_t(MemoryLayout<integer_t>.stride))
-        }
-        var user: UInt64 = 0, sys: UInt64 = 0, idle: UInt64 = 0, nice: UInt64 = 0
-        for c in 0..<Int(cpuCount) {
-            let base = c * Int(CPU_STATE_MAX)
-            user &+= UInt64(info[base + Int(CPU_STATE_USER)])
-            sys &+= UInt64(info[base + Int(CPU_STATE_SYSTEM)])
-            idle &+= UInt64(info[base + Int(CPU_STATE_IDLE)])
-            nice &+= UInt64(info[base + Int(CPU_STATE_NICE)])
-        }
-        let prev = prevCPU
-        prevCPU = (user, sys, idle, nice, now)
-        guard let prev, now - prev.at <= staleAfter,
-              user >= prev.user, sys >= prev.sys, idle >= prev.idle, nice >= prev.nice else { return nil }
-        let du = user - prev.user, ds = sys - prev.sys, di = idle - prev.idle, dn = nice - prev.nice
-        let total = du + ds + di + dn
-        guard total > 0 else { return 0 }
-        return min(max(1.0 - Double(di) / Double(total), 0), 1)
     }
 }
 
@@ -2438,10 +2887,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     let menu = NSMenu()
     let litellm = LiteLLMSource()
+    let antigravity = AntigravitySource()
     let history: HistoryStore
     let notifications = SpikeNotifier()
     var peak = 0.0
-    var peakAt = Date()
     var headlineEMA = 0.0
     private var lastRateTick: TimeInterval?
     let started = Date()
@@ -2484,11 +2933,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     init(history: HistoryStore = HistoryStore()) {
         self.history = history
         super.init()
-    }
-
-    /// True when the proxy looks down: a recent error, or no successful fetch in 10s.
-    var litellmOffline: Bool {
-        isOffline(at: Date())
     }
 
     private func isOffline(at now: Date) -> Bool {
@@ -2620,6 +3064,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         litellm.onCredit = { [weak history] req, tokens, spend, resnapshot in
             history?.credit(req, tokens, spend, resnapshot: resnapshot)
         }
+        // Antigravity's direct Google traffic (never routed through the proxy) joins the
+        // same per-source daily rollup and the additive day total (DayRec.localTokens).
+        // The two sources are disjoint by construction — Antigravity requests never
+        // appear in the proxy's logs — so there is no dedup between them beyond the
+        // per-DB step watermark in AntigravitySource. The proxy's per-day credited-
+        // watermark must not gate this stream: every recent day already has one from
+        // LiteLLM, and historical Antigravity steps sit at or before it. creditLocal
+        // skips the watermark entirely; AntigravitySource's own per-DB step-idx
+        // watermark (antigravity-seen.json) is this stream's dedup mechanism.
+        antigravity.onCredit = { [weak history] req, tokens, _, _ in
+            history?.creditLocal(req, tokens)
+        }
         // Burn-spike notifications: the delegate must be set before the app finishes
         // launching (verified-safe) so cold-launch clicks reach didReceive. setup()
         // itself is a no-op under --once (bare binary -> requestAuthorization Code=1).
@@ -2633,11 +3089,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         item.button?.action = #selector(statusClicked)
         traceMark("status item + menu ready; firing first poll")
         poll()
+        antigravity.scanIfNeeded()
         let t1 = Timer.scheduledTimer(withTimeInterval: Config.pollInterval, repeats: true) { _ in self.litellm.poll() }
         RunLoop.main.add(t1, forMode: .common)   // keep polling while the menu is open (tracking mode)
         let t3 = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { _ in
             self.history.fetchIfNeeded()
-            self.history.accrueModels(from: self.litellm)
+            self.history.accrueModels(from: self.litellm, and: self.antigravity)
+            self.antigravity.scanIfNeeded()
         }
         RunLoop.main.add(t3, forMode: .common)
         // 1-second display updates: a dispatch timer with no leeway resists run-loop
@@ -2766,12 +3224,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// Menu display name for a model: strip the common provider prefixes
     /// ("anthropic/claude-…" → "claude-…") and cap the length for the compact row.
-    private static func shortModelName(_ name: String, max: Int = 24) -> String {
+    private static func shortModelName(_ name: String) -> String {
         let prefixes = ["anthropic/", "openai/", "google/", "meta-llama/", "mistralai/",
                         "deepseek-ai/", "x-ai/", "qwen/", "moonshotai/", "bedrock/", "azure/", "amazon/"]
         let stripped = prefixes.first(where: { name.hasPrefix($0) })
             .map { String(name.dropFirst($0.count)) } ?? name
-        return stripped.count > max ? String(stripped.prefix(max - 1)) + "…" : stripped
+        return stripped.count > 24 ? String(stripped.prefix(23)) + "…" : stripped
     }
 
     /// Compact period details under the sparkline: "$12.40 burned · 4.2k reqs · top:
@@ -2807,9 +3265,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         ])
     }
 
-    /// End at the newest completed log, even if the last successful poll was later.
+    /// End at the newest completed log (LiteLLM or Antigravity), even if the last
+    /// successful poll was later.
     func windowSpan(now: Date = Date()) -> RateWindow {
-        let newest = litellm.newestCompleted(at: now)
+        let newest = [litellm.newestCompleted(at: now), antigravity.newestCompleted(at: now)]
+            .compactMap { $0 }.max()
         let age = newest.map { now.timeIntervalSince($0) }
         // Grace changes the label, not which logs count. Never revive the pre-wake
         // window just because its 30-second "waking" label expired.
@@ -2831,8 +3291,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let result = litellm.totalsLive(from: window.end.addingTimeInterval(-window.span), to: window.end,
                                         by: \.source, also: \.model,
                                         completedBy: window.end)
-        return LiveRates(window: window, totals: (result.all, result.groups, result.groups2),
-                         five: result.five)
+        // Antigravity's direct traffic rides the same windows as the proxy: merge its
+        // live-window and 5-minute totals into the LiteLLM result (sum all; merge the
+        // per-source and per-model groupings) so every rate surface sees one number.
+        var all = result.all
+        var groups = result.groups
+        var groups2 = result.groups2
+        let ag = antigravity.totals(from: window.end.addingTimeInterval(-window.span), to: window.end)
+        all.add(ag.all)
+        groups = merged(groups, ag.groups)
+        groups2 = merged(groups2, ag.groups2)
+        var five = result.five
+        five.add(antigravity.totals(from: window.end.addingTimeInterval(-300), to: window.end).all)
+        return LiveRates(window: window, totals: (all, groups, groups2), five: five)
+    }
+
+    /// Adds `extra` into `base` by key (Totals component-wise) — the grouped-view merge
+    /// used when a second usage source feeds the same grouping.
+    private func merged(_ base: [String: Totals], _ extra: [String: Totals]) -> [String: Totals] {
+        guard !extra.isEmpty else { return base }
+        var out = base
+        for (key, value) in extra {
+            out[key, default: Totals()].add(value)
+        }
+        return out
     }
 
     /// Wake-from-sleep: zero the EMA (a pre-sleep rate must never replay as "live"),
@@ -2844,6 +3326,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         barState = .idle
         pendingState = nil
         litellm.forcePoll()
+        antigravity.scanIfNeeded()   // pick up steps written while the Mac slept
         refresh()
     }
 
@@ -2863,7 +3346,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let out = rates.output
         let five = rates.five
         let avg5 = five.completion / 300
-        if out > peak { peak = out; peakAt = now }
+        if out > peak { peak = out }
         // Use elapsed monotonic time: opening the menu or clicking Refresh twice
         // must not advance smoothing by two seconds.
         let elapsed = max(0, uptime - (lastRateTick ?? uptime))
@@ -3088,10 +3571,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return out
     }
 
-    /// Single-run form for static informational rows (the conditional warnings) —
-    /// matches the attributes line(_:bold:) used to build.
-    private func plainRow(_ text: String, bold: Bool = false) -> NSAttributedString {
-        NSAttributedString(string: text, attributes: [.font: bold ? Self.headFont : Self.rowFont,
+    /// Single-run form for static informational rows (the conditional warnings).
+    private func plainRow(_ text: String) -> NSAttributedString {
+        NSAttributedString(string: text, attributes: [.font: Self.rowFont,
                                                       .foregroundColor: NSColor.labelColor])
     }
 
@@ -3099,10 +3581,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// summaryAttributed) — the exact NSAttributedString the 1s updater regenerates, so
     /// rebuild and live updates render identically. The plain title stays as the
     /// accessibility/fallback view of the same text.
-    func line(_ attr: NSAttributedString, toolTip: String? = nil, live: String? = nil) {
+    func line(_ attr: NSAttributedString, live: String? = nil) {
         let i = NSMenuItem(title: attr.string, action: nil, keyEquivalent: "")
         i.attributedTitle = attr
-        if let toolTip { i.toolTip = toolTip }
         if let live { i.representedObject = live }
         menu.addItem(i)
     }
@@ -3130,7 +3611,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
     private static let rowFont = NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .regular)
     private static let rowFontSemibold = NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .semibold)
-    private static let headFont = NSFont.boldSystemFont(ofSize: 13)
     // Status item: bolt run keeps the button's existing medium font; the value run is
     // semibold like the mock's 600-weight headline. No explicit ink color — runs without
     // .foregroundColor inherit the status bar's adaptive tint, so they stay readable on
@@ -3242,6 +3722,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc func refreshNow() {
         refreshRowRef?.flashRefreshing()
         litellm.forcePoll()
+        antigravity.scanIfNeeded()
         history.fetch()
         refresh()
     }
@@ -3509,7 +3990,10 @@ final class PrefsEditor: NSObject, NSTextFieldDelegate {
     @objc private func testConnection() {
         guard !probing else { return }
         let (url, reason) = Config.validateBaseURL(baseURLField.stringValue)
-        guard let base = url, !base.isEmpty else {
+        // An empty field means "use the default" (the placeholder says so), so probe the
+        // default proxy instead of refusing.
+        let staged = baseURLField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let base = staged.isEmpty ? Config.defaultBaseURL : url, !base.isEmpty else {
             statusField.stringValue = reason ?? "Fix the base URL before testing."
             return
         }
@@ -3704,9 +4188,14 @@ final class DashboardServer {
             conn.send(Data(Self.dashboardHTML.utf8), contentType: "text/html; charset=utf-8",
                       status: "200 OK", cacheControl: nil)
         case "/api/stats":
-            statsProvider { [weak conn] json in
-                conn?.send(Data(json.utf8), contentType: "application/json; charset=utf-8",
-                           status: "200 OK", cacheControl: "no-store")
+            statsProvider { [weak self, weak conn] json in
+                // The stats provider gathers state on the main queue; route the reply
+                // back onto the server queue so the connection is only ever touched
+                // from the queue it was started on.
+                self?.queue.async { [weak conn] in
+                    conn?.send(Data(json.utf8), contentType: "application/json; charset=utf-8",
+                               status: "200 OK", cacheControl: "no-store")
+                }
             }
         default:
             conn.send(Data("Not Found\n".utf8), contentType: "text/plain; charset=utf-8",
@@ -3745,15 +4234,18 @@ final class DashboardServer {
             connection.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { [weak self] data, _, isComplete, error in
                 guard let self, !self.closed else { return }
                 if let data, !data.isEmpty { self.buffer.append(data) }
-                guard error == nil, !isComplete else { self.close(); return }
+                // Browsers may FIN their side right after sending the request, so a
+                // complete request head must still be answered even when the read
+                // ended (isComplete) or errored; only close when no head parsed.
                 switch Self.head(in: self.buffer) {
+                case .target(let path):
+                    self.onRequest(self, path)
                 case .incomplete:
+                    guard error == nil, !isComplete else { self.close(); return }
                     guard self.buffer.count <= 65_536 else { self.close(); return }
                     self.receive()
                 case .reject:
                     self.close()
-                case .target(let path):
-                    self.onRequest(self, path)
                 }
             }
         }
@@ -3787,6 +4279,10 @@ final class DashboardServer {
     /// Deterministic direct-provider retail estimate: blended uncached $/1M rates over
     /// normalized model-name substrings, floored at the actual proxy spend so a
     /// heavily output-skewed bill never reads as a negative saving versus retail.
+    /// Rates are ordered specific-first: each new rule must precede any broader rule
+    /// whose substring it contains (e.g. gpt-4o-mini before gpt-4o, gemini-4-hydrogen
+    /// before the generic gemini checks). Newer entries beyond the original Claude /
+    /// OpenAI / Gemini list are documented estimates, not pinned provider prices.
     static func estimateDirectPrice(model: String, tokens: Double, actualSpend: Double) -> Double {
         let name = model.lowercased()
         let ratePerM: Double
@@ -3804,10 +4300,24 @@ final class DashboardServer {
             ratePerM = 10.0
         } else if name.contains("o1") || name.contains("o3") {
             ratePerM = 15.0
+        } else if name.contains("gemini-4-hydrogen") {
+            ratePerM = 2.0    // estimate: Antigravity's Gemini 4 Hydrogen tier
+        } else if name.contains("gemini-4-neon") {
+            ratePerM = 1.5    // estimate: Antigravity's Gemini 4 Neon tier
         } else if name.contains("gemini") && name.contains("pro") {
             ratePerM = 3.5
         } else if name.contains("gemini") && name.contains("flash") {
             ratePerM = 0.30
+        } else if name.contains("grok") {
+            ratePerM = 3.0    // estimate: xAI blended retail
+        } else if name.contains("gpt-4.1") {
+            ratePerM = 4.0    // estimate: GPT-4.1 blended retail
+        } else if name.contains("o4") {
+            ratePerM = 8.0    // estimate: o4 reasoning tier
+        } else if name.contains("glm") {
+            ratePerM = 2.5    // estimate: Zhipu GLM blended retail
+        } else if name.contains("qwen") {
+            ratePerM = 1.0    // estimate: Qwen blended retail
         } else if name.contains("deepseek") {
             ratePerM = 0.80
         } else {
@@ -3984,12 +4494,19 @@ final class DashboardServer {
         pill.textContent = '⚡︎ ' + fmtRate(live.tokPerSec) + ' tok/s' + (rate > 0 ? ' · ' + money(rate) + '/hr' : '');
         pill.title = live.statusText || '';
       }
+      var savingsNote = function (rng) {
+        var bits = [];
+        if ((rng.directListPrice || 0) > 0) bits.push((rng.savingsPct || 0).toFixed(1) + '% vs list');
+        if (typeof rng.coveragePct === 'number' && rng.coveragePct > 0 && rng.coveragePct < 99.95)
+          bits.push(Math.round(rng.coveragePct) + '% of spend attributed');
+        return bits.join(' · ') || '—';
+      };
       function renderKpis(rng) {
         var cards = [
           { label: 'Tokens Burned', value: fmtTok(rng.tokens), note: fmtTok(rng.completion) + ' output' },
           { label: 'Actual Burned', value: money(rng.spend), note: 'billed by LiteLLM' },
           { label: 'Direct API List Price', value: money(rng.directListPrice), note: 'uncached retail estimate' },
-          { label: 'Savings', value: money(rng.savings), note: rng.directListPrice > 0 ? (rng.savingsPct.toFixed(1) + '% vs list') : '—' },
+          { label: 'Savings', value: money(rng.savings), note: savingsNote(rng) },
           { label: 'Requests', value: fmtTok(rng.requests), note: 'proxy requests' }
         ];
         $('kpis').innerHTML = cards.map(function (c) {
@@ -4154,11 +4671,11 @@ extension AppDelegate {
         while day <= end {
             let key = HistoryStore.dayKey.string(from: day)
             let rec = history.days[key]
-            tokens += rec?.tokens ?? 0
+            tokens += (rec?.tokens ?? 0) + (rec?.localTokens ?? 0)
             completion += rec?.completion ?? 0
             spend += rec?.spend ?? 0
             requests += rec?.requests ?? 0
-            daily.append(["date": key, "tokens": rec?.tokens ?? 0,
+            daily.append(["date": key, "tokens": (rec?.tokens ?? 0) + (rec?.localTokens ?? 0),
                           "spend": rec?.spend ?? 0, "requests": rec?.requests ?? 0])
             guard let next = cal.date(byAdding: .day, value: 1, to: day) else { break }
             day = next
@@ -4193,11 +4710,18 @@ extension AppDelegate {
             models.append(entry)
         }
         let directListPrice = models.reduce(0.0) { $0 + ($1["directEstimate"] as? Double ?? 0) }
-        let savings = max(0, directListPrice - spend)
+        // Per-model attribution is partial (only what this app saw logged); savings must
+        // compare like with like, so it nets the list estimate against the attributed
+        // spend rather than the full-day total, and coverage says how much of the day's
+        // spend the model rollup actually explains.
+        let attributedSpend = models.reduce(0.0) { $0 + ($1["spend"] as? Double ?? 0) }
+        let savings = max(0, directListPrice - attributedSpend)
+        let coveragePct = spend > 0 ? attributedSpend / spend * 100 : (attributedSpend > 0 ? 100 : 0)
         return [
             "tokens": tokens, "completion": completion, "spend": spend, "requests": requests,
             "directListPrice": directListPrice, "savings": savings,
             "savingsPct": directListPrice > 0 ? savings / directListPrice * 100 : 0,
+            "coveragePct": coveragePct,
             "apps": apps, "models": models, "daily": daily,
         ]
     }
@@ -4242,6 +4766,7 @@ if CommandLine.arguments.contains("--once") {
         exit(1)
     }
     delegate.poll()
+    delegate.antigravity.scanNow()
     for t in stride(from: 1.0, through: 14.0, by: 1.0) {
         DispatchQueue.main.asyncAfter(deadline: .now() + t) { delegate.poll() }
     }
@@ -4253,6 +4778,8 @@ if CommandLine.arguments.contains("--once") {
             : delegate.litellm.totals(from: window.end.addingTimeInterval(-w), to: window.end,
                                      by: \.source, also: \.model, completedBy: window.end)
         print("requests tracked: \(delegate.litellm.reqs.count)  error: \(delegate.litellm.lastError ?? "none")")
+        let agWindow = delegate.antigravity.totals(from: window.end.addingTimeInterval(-w), to: window.end).all
+        print("antigravity: \(delegate.antigravity.stepCount) steps / \(bigFmt(delegate.antigravity.reqs.reduce(0) { $0 + $1.total })) tok (last \(Int(w))s: \(bigFmt(agWindow.tokens)) tok)\(delegate.antigravity.lastIssue.map { " — \($0)" } ?? "")")
         print("output (last \(Int(w))s): \(r.all.completion / w) tok/s  new: \(r.all.fresh / w)  total: \(r.all.tokens / w)")
         for (k, v) in r.groups.sorted(by: { $0.value.completion > $1.value.completion }) { print("  \(k): \(v.completion / w) tok/s out (total \(v.tokens / w))") }
         for (k, v) in r.groups2.sorted(by: { $0.value.completion > $1.value.completion }).prefix(5) { print("  model \(k): \(v.completion / w) tok/s out (total \(v.tokens / w))") }
@@ -4291,8 +4818,8 @@ if CommandLine.arguments.contains("--once") {
             var cal = Calendar(identifier: .gregorian)
             cal.timeZone = TimeZone(identifier: "UTC")!
             let key = HistoryStore.dayKey.string(from: cal.startOfDay(for: window.now))
-            if let rec = delegate.history.days[key], rec.tokens != 0 || rec.spend != 0 || rec.requests != 0 {
-                print("day: \(bigFmt(rec.tokens)) tok · $\(String(format: "%.2f", rec.spend)) · \(Int(rec.requests)) reqs")
+            if let rec = delegate.history.days[key], rec.tokens != 0 || rec.spend != 0 || rec.requests != 0 || rec.localTokens != 0 {
+                print("day: \(bigFmt(rec.tokens + rec.localTokens)) tok · $\(String(format: "%.2f", rec.spend)) · \(Int(rec.requests)) reqs")
                 if let by = rec.bySource, !by.isEmpty {
                     for (name, st) in by.sorted(by: { $0.value.t > $1.value.t }).prefix(5) {
                         print("  day source \(name): \(bigFmt(st.t)) tok · \(money(st.s))")

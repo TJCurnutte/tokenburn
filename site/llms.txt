@@ -10,7 +10,7 @@
 
 ## Get it
 
-- [Download TokenBurn](https://tokenburn.neural-forge.io/downloads/TokenBurn.zip): v1.8, zipped app bundle.
+- [Download TokenBurn](https://tokenburn.neural-forge.io/downloads/TokenBurn.zip): v1.9.2, zipped app bundle.
 - [SHA-256](https://tokenburn.neural-forge.io/downloads/TokenBurn.zip.sha256): verify the download before opening.
 - [Build from source](https://github.com/TJCurnutte/tokenburn#build-from-source): clone, then `./build.sh`.
 
@@ -22,6 +22,7 @@
 - [Sparkline](https://tokenburn.neural-forge.io/#features): the selected period charted live from your local history.
 - [Top 5 models](https://tokenburn.neural-forge.io/#features): the most used models for the selected period, with tokens and cost per model.
 - [Local dashboard](https://tokenburn.neural-forge.io/#features): Open Dashboard… (⌘D) opens a loopback-only dashboard on 127.0.0.1 comparing Direct API list price vs. actual burned, with per-application usage.
+- [Local agent tracking](https://tokenburn.neural-forge.io/#features): reads on-device telemetry from AI tools that bypass the proxy (e.g. Antigravity) and adds it to the live rate, burn history, and dashboard without double-counting LiteLLM traffic.
 - [History](https://tokenburn.neural-forge.io/#features): daily totals stay on your Mac; exports to CSV.
 
 ## FAQ

@@ -102,8 +102,8 @@ do_build() {
   <key>CFBundleIdentifier</key><string>local.tokenburn</string>
   <key>CFBundleExecutable</key><string>TokenBurn</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>1.8</string>
-  <key>CFBundleVersion</key><string>10</string>
+  <key>CFBundleShortVersionString</key><string>1.9.2</string>
+  <key>CFBundleVersion</key><string>13</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>LSUIElement</key><true/>
   <key>NSAppTransportSecurity</key>
@@ -117,10 +117,10 @@ EOF
   echo "Built $APP"
 }
 
-# Package a release: build (no launch), zip the app, write the checksum, and stamp
-# the release version across the site files. The Info.plist heredoc above is the
-# single source of truth — the version is read back from the built bundle so the
-# site stamps can never drift from the app.
+# Package a release: build, zip the app, write the checksum, and stamp the release
+# version across the site files. The Info.plist heredoc above is the single source of
+# truth — the version is read back from the built bundle so the site stamps can never
+# drift from the app.
 do_release() {
   do_build
   echo "Zipping and stamping..."
@@ -135,8 +135,8 @@ do_release() {
     -e "s/<span>v[0-9.]*<\/span>/<span>v$VERSION<\/span>/" \
     -e "s|<code id=\"sha-line\">[0-9a-f]*</code>|<code id=\"sha-line\">$HASH</code>|" \
     site/index.html
-  /usr/bin/sed -i '' -e "s/Current version: [0-9]*\.[0-9]*/Current version: $VERSION/" site/index.md
-  /usr/bin/sed -i '' -e "s/downloads\/TokenBurn\.zip): v[0-9]*\.[0-9]*,/downloads\/TokenBurn.zip): v$VERSION,/" site/llms.txt
+  /usr/bin/sed -i '' -e "s/Current version: [0-9][0-9.]*/Current version: $VERSION/" site/index.md
+  /usr/bin/sed -i '' -e "s/downloads\/TokenBurn\.zip): v[0-9][0-9.]*,/downloads\/TokenBurn.zip): v$VERSION,/" site/llms.txt
   # sed never fails on a missed pattern, so assert each stamp actually landed —
   # otherwise a copy drift would ship a stale release with --release reporting success.
   grep -q "\"softwareVersion\":\"$VERSION\"" site/index.html || die "release stamp missed: index.html softwareVersion"
