@@ -10,7 +10,7 @@
 
 [![macOS](https://img.shields.io/badge/macOS-13%2B-black?logo=apple&logoColor=white)](https://tokenburn.neural-forge.io)
 [![Swift](https://img.shields.io/badge/Swift-5-orange?logo=swift&logoColor=white)](/main.swift)
-[![Version](https://img.shields.io/badge/version-1.8-blue)](https://tokenburn.neural-forge.io)
+[![Version](https://img.shields.io/badge/version-1.10-blue)](https://tokenburn.neural-forge.io)
 [![Download](https://img.shields.io/badge/download-zip-success)](https://tokenburn.neural-forge.io/downloads/TokenBurn.zip)
 [![Stars](https://img.shields.io/github/stars/TJCurnutte/tokenburn?style=social)](https://github.com/TJCurnutte/tokenburn/stargazers)
 [![Donate](https://img.shields.io/badge/Donate-support-ffb340)](https://donate.stripe.com/4gM4gAf3J6SR1kjdB08k800)
@@ -45,6 +45,8 @@ One glance and you know: is this session a drip, a stream, or a firehose?
 | **Tokens burned · period** | Day, week, month, or year — **click to cycle without closing** |
 | **Sparkline** | The selected period, charted live from local history |
 | **LiteLLM status** | Connection state + how recently the proxy was polled |
+| **Top models** | Up to 5 most-used models for the selected period |
+| **Open Dashboard…** `⌘D` | Built-in local dashboard (`127.0.0.1:48321`) with open-app status, daily dual-axis charts, all retained apps & models, direct-vs-actual cost, and CSV export |
 | **Refresh Now** `⌘R` | Repoll immediately (cancels a wedged fetch, too) |
 | **Copy Summary** `⌘C` | One-line snapshot: `output tok/s · burn tok/s · $/hr` |
 | **Export CSV…** / **Open History File** | Your data, your file, whenever you want it |
@@ -61,7 +63,10 @@ Tokens burned • 1 Week: 13.4M tok
   ▁▂▃▅▆█▆▅▃▂
 click to cycle • day/week/month/year
 LiteLLM • polled 3s ago
+  Top models
+  claude-sonnet-4   6.8M tok · $4.20
 ────────────────────────────
+Open Dashboard… ⌘D
 Refresh Now    ⌘R
 Copy Summary   ⌘C
 Export CSV…     Open History File

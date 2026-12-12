@@ -855,16 +855,358 @@ do {
     }
 }
 print("PASS: dashboard snapshot — valid JSON with live/ranges/apps/models/daily, no legacy estimate")
+// v1.10: AntigravitySource model resolution — verified enums seed the resolver and a
+// gen_metadata row with an empty model id (f1.f19) falls back to the normalized
+// display label (f1.f21).
+do {
+    check(AntigravitySource.normalizeModelLabel("Gemini 4 Hydrogen (High)") == "gemini-4-hydrogen", "normalize high")
+    check(AntigravitySource.normalizeModelLabel("Gemini 4 Neon (Low)") == "gemini-4-neon", "normalize low")
+    check(AntigravitySource.normalizeModelLabel("Gemini 3.5 Flash Lite") == "gemini-3.5-flash-lite", "normalize keeps version dots")
+    check(AntigravitySource.normalizeModelLabel("Claude Sonnet 5.5 (Low)") == "claude-sonnet-5-5-low", "normalize dashes claude versions")
+    check(AntigravitySource.normalizeModelLabel("Gemini 4 Carbon (Medium)") == "gemini-4-carbon", "normalize medium")
+    check(AntigravitySource.normalizeModelLabel("gemini-4-carbon") == "gemini-4-carbon", "normalize is idempotent")
+    let source = AntigravitySource()
+    check(source.enumModels[1534] == "gemini-4-neon", "seeded enum 1534")
+    check(source.enumModels[1198] == "gemini-3.5-flash-lite", "seeded enum 1198")
+    check(source.enumModels[1403] == "claude-sonnet-5-5-low", "seeded enum 1403")
+    check(source.enumModels[1437] == "gemini-4-carbon" && source.enumModels[1438] == "gemini-4-carbon", "seeded enums 1437/1438")
+    check(source.enumModels[1526] == "gemini-4-hydrogen" && source.enumModels[1527] == "gemini-4-hydrogen", "seeded enums 1526/1527")
+    check(source.enumModels[1530] == "gemini-4-hydrogen-tiered-high" && source.enumModels[1531] == "gemini-4-hydrogen-tiered-xhigh", "seeded tiered enums")
+    func emit(_ v: UInt64, into out: inout [UInt8]) {
+        var x = v
+        while true {
+            var b = UInt8(x & 0x7F)
+            x >>= 7
+            if x != 0 { b |= 0x80 }
+            out.append(b)
+            if x == 0 { break }
+        }
+    }
+    func pbVarint(_ field: Int, _ value: UInt64) -> Data {
+        var out: [UInt8] = []
+        emit(UInt64(field) << 3, into: &out)
+        emit(value, into: &out)
+        return Data(out)
+    }
+    func pbLen(_ field: Int, _ bytes: [UInt8]) -> Data {
+        var out: [UInt8] = []
+        emit(UInt64(field) << 3 | 2, into: &out)
+        emit(UInt64(bytes.count), into: &out)
+        out.append(contentsOf: bytes)
+        return Data(out)
+    }
+    func genMeta(enumValue: UInt64?, id: String?, label: String?) -> Data {
+        var f1: [UInt8] = []
+        if let enumValue { f1.append(contentsOf: pbVarint(3, enumValue)) }
+        if let id { f1.append(contentsOf: pbLen(19, Array(id.utf8))) }
+        if let label { f1.append(contentsOf: pbLen(21, Array(label.utf8))) }
+        return pbLen(1, f1)
+    }
+    check(AntigravitySource.genModelName(genMeta(enumValue: 1526, id: "gemini-4-hydrogen", label: nil)) == "gemini-4-hydrogen", "gen_metadata model id wins")
+    check(AntigravitySource.genModelName(genMeta(enumValue: 1526, id: nil, label: "Gemini 4 Hydrogen (High)")) == "gemini-4-hydrogen", "field 21 display label falls back normalized")
+    check(AntigravitySource.genModelName(genMeta(enumValue: 1467, id: nil, label: "Claude Sonnet 5.5 (Low)")) == "claude-sonnet-5-5-low", "claude display label normalized")
+    let info = AntigravitySource.genModelInfo(genMeta(enumValue: 1534, id: nil, label: "Gemini 4 Neon (Low)"))
+    check(info.modelEnum == 1534, "gen_metadata enum surfaces")
+    check(info.name == "gemini-4-neon", "gen_metadata name surfaces alongside enum")
+}
+print("PASS: Antigravity model resolution — seed enums, id/label fallback normalization")
+
+// v1.10: local credits fold the model into DayRec.models exactly once; accrueModels
+// no longer re-folds local sources (every local stream credits at ingest through
+// creditLocalNow); save() caps persisted models at 64 ranked tokens-first.
+do {
+    let url = testDir.appendingPathComponent("foldmodel.json")
+    let day = HistoryStore.dayKey.string(from: clock)
+    let store = HistoryStore(fileURL: url)
+    store.creditLocal(Req(start: clock, end: clock.addingTimeInterval(2), genStart: clock.addingTimeInterval(1),
+                          prompt: 100, completion: 400, cached: 0, spend: 0,
+                          source: AntigravitySource.sourceName, model: "gemini-4-hydrogen"), 500)
+    check(store.days[day]?.models.first?.name == "gemini-4-hydrogen", "creditLocal folds the model")
+    check(store.days[day]?.models.first?.tokens == 500, "model tokens folded once")
+    check(store.days[day]?.models.first?.spend == 0, "local model spend stays 0")
+    // With an empty proxy cache the fold window runs but adds nothing: local usage is
+    // never folded again by accrueModels.
+    store.accrueModels(from: LiteLLMSource(), now: clock.addingTimeInterval(20), allowOnce: true)
+    check(store.days[day]?.models.count == 1, "accrueModels leaves local models alone")
+    // Persist cap: >64 models keep the top 64 ranked by (tokens, spend) descending, so
+    // a high-token zero-spend local model survives alongside paid proxy rows.
+    var models: [DayRec.ModelRec] = []
+    for i in 0..<70 {
+        models.append(DayRec.ModelRec(name: "m\(i)", spend: Double(i % 7), tokens: Double(2000 - i)))
+    }
+    let capped = HistoryStore.cappedModels(models)
+    check(capped.count == 64, "on-disk model cap is 64")
+    check(capped.first?.name == "m0" && capped.first?.spend == 0 && capped.first?.tokens == 2000, "tokens-first ranking keeps zero-spend locals")
+    check(!capped.contains { $0.name == "m69" }, "lowest-token model dropped past the cap")
+    check(zip(capped, capped.dropFirst()).allSatisfy { ($0.tokens, $0.spend) >= ($1.tokens, $1.spend) }, "persisted models sorted tokens-first")
+    check(HistoryStore.cappedModels(Array(repeatElement(DayRec.ModelRec(name: "x", spend: 0, tokens: 1), count: 64))).count == 64, "cap is inclusive at 64")
+}
+print("PASS: model retention — creditLocal folds models once; save() caps at 64 tokens-first")
+
+// v1.10: sourceLines gains a limit — the dashboard pulls every attributed app, the
+// menu keeps the compact top-5.
+do {
+    let day = HistoryStore.dayKey.string(from: Date())
+    var by: [String] = []
+    for i in 0..<7 { by.append("\"app\(6 - i)\":{\"t\":100,\"s\":0.1}") }
+    let record = "{\"\(day)\":{\"tokens\":700,\"bySource\":{\(by.joined(separator: ","))}}}"
+    let url = testDir.appendingPathComponent("manyapps.json")
+    try! Data(record.utf8).write(to: url)
+    withApp(history: "manyapps.json") { app in
+        let all = app.history.sourceLines(.all, limit: Int.max)
+        check(all.count == 7, "dashboard sourceLines keep every attributed app")
+        check(Set(all.map { $0.name }) == Set((0...6).map { "app\($0)" }), "all attributed names present")
+        let five = app.history.sourceLines(.all)
+        check(five.count == 5, "menu sourceLines keep the compact top-5")
+        check(zip(five, five.dropFirst()).allSatisfy { $0.tokens >= $1.tokens }, "top-5 sorted by tokens")
+    }
+}
+print("PASS: sourceLines limit — dashboard keeps every app, menu keeps the top-5")
+
+// v1.10: topModels(.all) spans every stored day (incl. future-dated buckets) and the
+// dashboard snapshot exposes "All Time", openApps, and the local/proxy token split.
+do {
+    let todayKey = HistoryStore.dayKey.string(from: Date())
+    guard let today = HistoryStore.dayKey.date(from: todayKey) else {
+        fputs("FAIL: cannot parse today key\n", stderr)
+        exit(1)
+    }
+    let futureKey = HistoryStore.dayKey.string(from: today.addingTimeInterval(2 * 86400))
+    let obj = "{\"\(todayKey)\":{\"tokens\":5000,\"models\":[[\"alpha\",1.0,3000],[\"gamma\",2.0,1000]]}," +
+        "\"\(futureKey)\":{\"tokens\":2000,\"models\":[[\"beta\",0.5,2000],[\"alpha\",2.0,1000]]}}"
+    let url = testDir.appendingPathComponent("allmodels.json")
+    try! Data(obj.utf8).write(to: url)
+    withApp(history: "allmodels.json") { app in
+        let top = app.history.topModels(.all)
+        check(top.count == 3, "topModels(.all) covers every stored day")
+        check(top.first?.name == "alpha" && top.first?.tokens == 4000, "all-time fold sums across days")
+        check(top.map { $0.tokens } == [4000, 2000, 1000], "all-time ranking by tokens descending")
+        guard let stats = (try? JSONSerialization.jsonObject(with: Data(app.dashboardStatsJSON().utf8))) as? [String: Any],
+              let ranges = stats["ranges"] as? [String: Any],
+              let allTime = ranges["All Time"] as? [String: Any] else {
+            fputs("FAIL: dashboard stats missing the All Time range\n", stderr)
+            exit(1)
+        }
+        check(allTime["localTokens"] != nil && allTime["proxyTokens"] != nil, "range exposes local/proxy split")
+        near(allTime["tokens"] as? Double ?? -1, 7000, "All Time tokens include local tokens")
+        guard let openApps = stats["openApps"] as? [[String: Any]] else {
+            fputs("FAIL: dashboard stats missing openApps\n", stderr)
+            exit(1)
+        }
+        check(openApps.contains { ($0["name"] as? String) == "Antigravity" }, "Antigravity app row present")
+        check(openApps.contains { ($0["name"] as? String) == "Factory" }, "Factory app row present")
+        for row in openApps {
+            check(row["running"] != nil && row["streaming"] != nil && row["tokPerSec"] != nil
+                && row["todayTokens"] != nil && row["todaySpend"] != nil && row["trackingMode"] != nil,
+                  "openApps row carries every field")
+        }
+        check(openApps.contains { ($0["trackingMode"] as? String) == "cloud-only" }, "cloud-only mode reported")
+    }
+}
+print("PASS: All Time rollup — topModels(.all), ranges, openApps, local/proxy split")
+
+// v1.10: LocalAgentsSource — Factory session deltas credit exactly once, custom models
+// routed at the proxy host are skipped (zero double-counting), and the watermark
+// persists so a relaunch never re-credits.
+do {
+    let home = testDir.appendingPathComponent("factory-home", isDirectory: true)
+    let settingsDir = home.appendingPathComponent(".factory", isDirectory: true)
+    let sessionsDir = settingsDir.appendingPathComponent("sessions", isDirectory: true)
+    try! FileManager.default.createDirectory(at: sessionsDir, withIntermediateDirectories: true)
+    let settings: [String: Any] = ["customModels": [
+        ["id": "custom:GLM-5.3-0", "model": "glm-5.3", "baseUrl": "http://litellm-aiswe.query.prod.telnyx.io:4000/v1"],
+        ["id": "custom:Grok-4.7-9", "model": "grok-4.7", "baseUrl": "http://api.x.ai/v1"],
+        ["id": "custom:Gemini-4-Hydrogen-11", "model": "gemini-4-hydrogen", "baseUrl": "https://generativelanguage.googleapis.com"]
+    ]]
+    let settingsURL = settingsDir.appendingPathComponent("settings.json")
+    try! JSONSerialization.data(withJSONObject: settings).write(to: settingsURL)
+    func sessionDict(grok: (Int, Int), hydrogen: (Int, Int)) -> [String: Any] {
+        ["tokenUsage": ["byModel": [
+            "custom:GLM-5.3-0": ["inputTokens": 500, "outputTokens": 100, "thinkingTokens": 20, "cacheReadTokens": 40, "cacheCreationTokens": 10],
+            "custom:Grok-4.7-9": ["inputTokens": grok.0, "outputTokens": grok.1, "thinkingTokens": 0, "cacheReadTokens": 0, "cacheCreationTokens": 0],
+            "custom:Gemini-4-Hydrogen-11": ["inputTokens": hydrogen.0, "outputTokens": hydrogen.1, "thinkingTokens": 0, "cacheReadTokens": 0, "cacheCreationTokens": 0]
+        ]]]
+    }
+    let sessionURL = sessionsDir.appendingPathComponent("s1").appendingPathComponent("sessionA.settings.json")
+    try! FileManager.default.createDirectory(at: sessionURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try! JSONSerialization.data(withJSONObject: sessionDict(grok: (300, 50), hydrogen: (1000, 200))).write(to: sessionURL)
+    let wmURL = testDir.appendingPathComponent("local-agents-seen.json")
+    try? FileManager.default.removeItem(at: wmURL)
+    func makeSource() -> LocalAgentsSource {
+        LocalAgentsSource(factorySettingsPath: settingsURL.path, factorySessionsDir: sessionsDir.path,
+                          codexDBPath: "/nonexistent/state_5.sqlite",
+                          claudeSettingsPath: "/nonexistent/settings.json",
+                          claudeProjectsDir: "/nonexistent/projects",
+                          watermarkURL: wmURL, allowPersist: true)
+    }
+    func pumpMain() {
+        // Repeated short run-loop passes: a single pass can exit early (status items
+        // keep AppKit observers in .default mode) without servicing every pending
+        // main-queue block.
+        for _ in 0..<24 {
+            _ = RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02))
+        }
+    }
+    let src = makeSource()
+    src.scanNow()
+    pumpMain()
+    check(src.stepCount == 2, "proxy-routed custom model skipped, direct models credited")
+    let grok = src.reqs.first { $0.model == "grok-4.7" }
+    near(grok?.prompt ?? -1, 300, "grok prompt delta")
+    near(grok?.completion ?? -1, 50, "grok completion delta")
+    check(grok?.source == LocalAgentsSource.factorySourceName, "Factory (Direct) source label")
+    let hydrogen = src.reqs.first { $0.model == "gemini-4-hydrogen" }
+    near(hydrogen?.prompt ?? -1, 1000, "hydrogen prompt delta")
+    near(hydrogen?.completion ?? -1, 200, "hydrogen completion delta")
+    check(!src.reqs.contains { $0.model == "glm-5.3" }, "LiteLLM-routed custom model never credited")
+    for r in src.reqs {
+        check(r.end.timeIntervalSince(r.start) == 1, "one-second credit window")
+    }
+    src.scanNow()
+    pumpMain()
+    check(src.stepCount == 2, "second scan of the same file does not re-credit")
+    // Persisted watermark: a fresh source (relaunch) must not re-credit either.
+    let relaunched = makeSource()
+    relaunched.scanNow()
+    pumpMain()
+    check(relaunched.reqs.isEmpty && relaunched.stepCount == 0, "persisted watermark prevents relaunch double-counting")
+    // Growth credits exactly the delta.
+    try! JSONSerialization.data(withJSONObject: sessionDict(grok: (450, 90), hydrogen: (1000, 200))).write(to: sessionURL)
+    let grown = makeSource()
+    let before = (try? FileManager.default.attributesOfItem(atPath: sessionURL.path)) ?? [:]
+    grown.scanNow()
+    pumpMain()
+    let after = (try? FileManager.default.attributesOfItem(atPath: sessionURL.path)) ?? [:]
+    check(grown.stepCount == 1, "only the grown model emits")
+    let delta = grown.reqs.first
+    near(delta?.prompt ?? -1, 150, "prompt delta = 450 - 300")
+    near(delta?.completion ?? -1, 40, "completion delta = 90 - 50")
+    check(delta?.model == "grok-4.7", "delta attributed to the grown model")
+}
+print("PASS: local agents — Factory deltas credit once and survive relaunch")
+
+// v1.10: DashboardServer — Darwin-socket HTTP smoke: /, /api/stats, /api/export.csv
+// (BOM + CSV), 404, and a FIN-after-request response.
+do {
+    let server = DashboardServer(statsProvider: { done in done("{\"ok\":true}") },
+                                 csvProvider: { done in
+        done("\u{FEFF}date,tokens,completion,spend,requests\r\n2026-11-23,850.0,100.0,1.250000,2\r\n")
+    })
+    server.start()
+    var bound: URL?
+    let bindDeadline = Date().addingTimeInterval(5)
+    while bound == nil && Date() < bindDeadline {
+        bound = server.url
+        if bound == nil { Thread.sleep(forTimeInterval: 0.05) }
+    }
+    guard let base = bound else {
+        fputs("FAIL: dashboard server did not bind a port\n", stderr)
+        exit(1)
+    }
+    let port = UInt16(base.port ?? 0)
+    func rawGet(_ path: String, fin: Bool) -> (Int, [String: String], String) {
+        let fd = Darwin.socket(AF_INET, SOCK_STREAM, 0)
+        guard fd >= 0 else { return (0, [:], "") }
+        defer { Darwin.close(fd) }
+        var addr = sockaddr_in()
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_port = port.bigEndian
+        addr.sin_addr = in_addr(s_addr: INADDR_LOOPBACK.bigEndian)
+        let connected = withUnsafePointer(to: &addr) { ptr -> Int32 in
+            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
+                Darwin.connect(fd, sa, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        guard connected == 0 else { return (0, [:], "") }
+        var tv = timeval(tv_sec: 3, tv_usec: 0)
+        _ = setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+        _ = setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+        let request = "GET \(path) HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"
+        let bytes = [UInt8](request.utf8)
+        var sent = 0
+        while sent < bytes.count {
+            let n = bytes.withUnsafeBufferPointer { buf -> Int in
+                send(fd, buf.baseAddress! + sent, bytes.count - sent, 0)
+            }
+            guard n > 0 else { return (0, [:], "") }
+            sent += n
+        }
+        if fin { shutdown(fd, SHUT_WR) }
+        var received = Data()
+        var chunk = [UInt8](repeating: 0, count: 65536)
+        while true {
+            let n = chunk.withUnsafeMutableBytes { buf -> Int in
+                recv(fd, buf.baseAddress!, buf.count, 0)
+            }
+            if n > 0 { received.append(contentsOf: chunk[0..<n]) } else { break }
+        }
+        let text = String(decoding: received, as: UTF8.self)
+        var status = 0
+        var headers: [String: String] = [:]
+        var body = ""
+        if let headEnd = text.range(of: "\r\n\r\n") {
+            body = String(text[headEnd.upperBound...])
+            var lines = text[..<headEnd.lowerBound].components(separatedBy: "\r\n")
+            let statusLine = lines.removeFirst()
+            status = Int(statusLine.split(separator: " ").dropFirst().first.map(String.init) ?? "") ?? 0
+            for line in lines {
+                if let colon = line.firstIndex(of: ":") {
+                    let k = String(line[..<colon]).trimmingCharacters(in: .whitespaces).lowercased()
+                    let v = String(line[line.index(after: colon)...]).trimmingCharacters(in: .whitespaces)
+                    headers[k] = v
+                }
+            }
+        }
+        return (status, headers, body)
+    }
+    let (s0, _, b0) = rawGet("/", fin: false)
+    check(s0 == 200, "GET / returns 200")
+    check(b0.contains("TokenBurn"), "GET / serves the dashboard page")
+    check(b0.contains("openapps"), "dashboard renders the open-apps row")
+    check(b0.contains("export.csv"), "Export CSV button points at /api/export.csv")
+    let (s1, h1, b1) = rawGet("/api/stats", fin: false)
+    check(s1 == 200, "GET /api/stats returns 200")
+    check(b1 == "{\"ok\":true}", "GET /api/stats serves the provider body")
+    check(h1["content-type"] == "application/json; charset=utf-8", "stats content type")
+    check(h1["cache-control"] == "no-store", "stats response is no-store")
+    let (s2, h2, b2) = rawGet("/api/export.csv", fin: false)
+    check(s2 == 200, "GET /api/export.csv returns 200")
+    check(h2["content-type"] == "text/csv; charset=utf-8", "csv content type")
+    check((h2["content-disposition"] ?? "").contains("TokenBurn-history.csv"), "csv attachment disposition")
+    check(b2.hasPrefix("\u{FEFF}date,tokens"), "csv body starts with the BOM and the header row")
+    let (s3, _, _) = rawGet("/definitely-not-here", fin: false)
+    check(s3 == 404, "unknown path 404s")
+    let (s4, _, b4) = rawGet("/api/stats", fin: true)
+    check(s4 == 200 && b4 == "{\"ok\":true}", "FIN after request still receives the response")
+    server.stop()
+}
+print("PASS: dashboard server HTTP smoke — routes, CSV headers, 404, FIN-after-request")
 '''
 
 
 def main():
+    import re
+    import shutil
+
     source = Path(__file__).resolve().parents[1] / "main.swift"
     declarations, marker, _ = source.read_text().partition("\n// --export-csv <path>:")
     if not marker:
         raise RuntimeError("Could not separate the production declarations from the app launcher")
     if any(symbol in declarations for symbol in ("NetworkActivitySource", "nettop", "bytes_in", "bytes_out")):
         raise RuntimeError("App network sampling must not be part of the app")
+    # The dashboard's inline script must parse cleanly (node --check) when node exists.
+    html_start = source.read_text().find("static let dashboardHTML: String = #\"\"\"")
+    if html_start >= 0:
+        html = source.read_text()[html_start:]
+        script_match = re.search(r"<script>\n(.*)\n *</script>", html, re.S)
+        if script_match is None:
+            raise RuntimeError("dashboardHTML has no inline <script> block")
+        node = shutil.which("node")
+        if node:
+            with TemporaryDirectory(prefix="tokenburn-dashboard-js-") as jsdir:
+                js = Path(jsdir) / "inline.js"
+                js.write_text(script_match.group(1))
+                subprocess.run([node, "--check", str(js)], check=True, timeout=30)
     # Append in the same source file to fixture private ingestion paths without adding
     # production API or relying on a second implementation of the display logic.
     with TemporaryDirectory(prefix="tokenburn-headline-") as directory:

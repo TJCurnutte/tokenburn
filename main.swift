@@ -1,5 +1,4 @@
 import AppKit
-import Network
 import ServiceManagement
 import SQLite3
 import UserNotifications
@@ -946,6 +945,30 @@ final class LiteLLMSource {
     }
 }
 
+// MARK: - SQLite WAL-shm recovery helper
+
+/// One cheap READWRITE pass lets SQLite (re)build a WAL database's shared-memory
+/// index: a clean WAL database keeps journal_mode=wal in its header forever, and
+/// after the owning process exits the -shm file is gone — a READONLY connection
+/// cannot initialize it and reports SQLITE_READONLY. This writes no frames into the
+/// database; afterwards plain READONLY access works again.
+private enum SQLiteProbe {
+    static func initShm(_ path: String) {
+        var db: OpaquePointer?
+        guard sqlite3_open_v2(path, &db, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK, let db else {
+            sqlite3_close(db)
+            return
+        }
+        sqlite3_busy_timeout(db, 100)
+        var stmt: OpaquePointer?
+        if sqlite3_prepare_v2(db, "SELECT 1 FROM sqlite_master LIMIT 1", -1, &stmt, nil) == SQLITE_OK {
+            _ = sqlite3_step(stmt)
+        }
+        sqlite3_finalize(stmt)
+        sqlite3_close(db)
+    }
+}
+
 // MARK: - Antigravity source (direct Google traffic)
 
 /// Antigravity (the IDE) calls Google models DIRECTLY — its traffic never passes
@@ -958,7 +981,7 @@ final class LiteLLMSource {
 ///                     field 6 { field 1: end epoch secs (when present) }
 ///                     field 9 { f1: model enum, f2: fresh input, f3: output, f5: cache-read }
 ///                     field 20 { field 3: gen_metadata idx }
-///   gen_metadata.data: field 1 { f3: model enum, f19: model name }
+///   gen_metadata.data: field 1 { f3: model enum, f19: model id, f21: display label }
 /// Read-only and never blocking: every scan runs on a dedicated serial utility queue
 /// with a 100 ms busy timeout; any open/query failure skips that DB for this scan
 /// (a failed DB is never marked clean, so the (mtime, size) cache can't pin it
@@ -971,7 +994,7 @@ final class LiteLLMSource {
 final class AntigravitySource {
     static let sourceName = "Antigravity"
     private static let dir = NSHomeDirectory() + "/.gemini/antigravity/conversations"
-    private static let scanWindow: TimeInterval = 30 * 86400   // only recent steps are credited
+    private static let scanWindow: TimeInterval = 365 * 86400   // retain a full year of history
     private static let sqliteChunk = 400                        // idx placeholders per gen_metadata query
 
     private(set) var reqs: [Req] = []                // credited steps (main-confined)
@@ -994,6 +1017,23 @@ final class AntigravitySource {
     private var watermark: [String: Int64] = [:]
     /// Queue-confined: DBs whose (mtime, size) have not changed since their last clean scan.
     private var clean: [String: (mtime: Date, size: Int)] = [:]
+    /// Queue-confined: model enum -> resolved model id. Seeded with the enums verified
+    /// against live Antigravity telemetry; gen_metadata rows carrying both the enum
+    /// (f1.f3) and a name (f1.f19 / normalized f1.f21) extend it at scan time. The
+    /// getter stays internal so the QA fixture can pin the seed without touching the
+    /// queue-confined writer.
+    private(set) var enumModels: [UInt64: String] = AntigravitySource.seedEnums
+    /// Model enums verified against live Antigravity telemetry (steps.metadata f9.f1,
+    /// cross-checked with gen_metadata f1.f19 / f1.f21 display labels).
+    private static let seedEnums: [UInt64: String] = [
+        1198: "gemini-3.5-flash-lite",
+        1403: "claude-sonnet-5-5-low",
+        1437: "gemini-4-carbon", 1438: "gemini-4-carbon",
+        1466: "gemini-4-neon", 1467: "gemini-4-neon", 1532: "gemini-4-neon",
+        1533: "gemini-4-neon", 1534: "gemini-4-neon",
+        1526: "gemini-4-hydrogen", 1527: "gemini-4-hydrogen",
+        1530: "gemini-4-hydrogen-tiered-high", 1531: "gemini-4-hydrogen-tiered-xhigh",
+    ]
     private let queue = DispatchQueue(label: "tokenburn.antigravity", qos: .utility)
     /// CLI modes must not persist state: an uncredited scan that advanced the on-disk
     /// watermark would hide real usage from the live app.
@@ -1178,7 +1218,9 @@ final class AntigravitySource {
                         let idx = sqlite3_column_int64(gstmt, 0)
                         if let blob = sqlite3_column_blob(gstmt, 1) {
                             let data = Data(bytes: blob, count: Int(sqlite3_column_bytes(gstmt, 1)))
-                            if let n = Self.genModelName(data) { names[idx] = n }
+                            let info = Self.genModelInfo(data)
+                            if let n = info.name { names[idx] = n }
+                            if let n = info.name, let en = info.modelEnum, en != 0 { enumModels[en] = n }
                         }
                     } else if rc == SQLITE_DONE {
                         break
@@ -1191,7 +1233,9 @@ final class AntigravitySource {
             }
         }
         let reqs = parsed.map { s -> Req in
-            let model = s.genIdx.flatMap { names[Int64($0)] } ?? Self.fallbackModel(s.modelEnum)
+            let model = s.genIdx.flatMap { names[Int64($0)] }
+                ?? enumModels[s.modelEnum]
+                ?? Self.fallbackModel(s.modelEnum)
             let start = Date(timeIntervalSince1970: s.start)
             return Req(start: start, end: start.addingTimeInterval(s.end - s.start), genStart: start,
                        prompt: s.prompt, completion: s.completion, cached: s.cached, spend: 0,
@@ -1200,24 +1244,10 @@ final class AntigravitySource {
         return .ok(reqs: reqs, maxIdx: maxIdx)
     }
 
-    /// One cheap READWRITE pass lets SQLite (re)build the shared-memory WAL index: a
-    /// clean WAL database keeps journal_mode=wal in its header forever, and after the
-    /// IDE closes a conversation the -shm file is gone — a READONLY connection cannot
-    /// initialize it and reports SQLITE_READONLY. This writes no frames into the
-    /// database; afterwards plain READONLY access works again.
+    /// One cheap READWRITE pass lets SQLite (re)build the shared-memory WAL index —
+    /// shared with LocalAgentsSource via SQLiteProbe.initShm.
     private func initShm(_ path: String) {
-        var db: OpaquePointer?
-        guard sqlite3_open_v2(path, &db, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK, let db else {
-            sqlite3_close(db)
-            return
-        }
-        sqlite3_busy_timeout(db, 100)
-        var stmt: OpaquePointer?
-        if sqlite3_prepare_v2(db, "SELECT 1 FROM steps LIMIT 1", -1, &stmt, nil) == SQLITE_OK {
-            _ = sqlite3_step(stmt)
-        }
-        sqlite3_finalize(stmt)
-        sqlite3_close(db)
+        SQLiteProbe.initShm(path)
     }
 
     func persistWatermark() {   // queue-confined
@@ -1270,10 +1300,74 @@ final class AntigravitySource {
                       freshIn: fresh, output: out, cacheRead: cache, genIdx: genIdx)
     }
 
-    /// gen_metadata.data → the model name (field 1.19) when present.
-    private static func genModelName(_ d: Data) -> String? {
-        guard let f1 = Pb.embedded(d, field: 1), let name = Pb.text(f1, field: 19), !name.isEmpty else { return nil }
-        return name
+    /// gen_metadata.data → (model name, model enum). The name prefers field 1.19 (the
+    /// model id); when it is empty or missing, the display label in field 1.21 is
+    /// normalized ("Gemini 4 Hydrogen (High)" -> "gemini-4-hydrogen"). The enum
+    /// (field 1.3) rides along so scanOne can record enum → name for later steps.
+    static func genModelInfo(_ d: Data) -> (name: String?, modelEnum: UInt64?) {
+        guard let f1 = Pb.embedded(d, field: 1) else { return (nil, nil) }
+        let id = Pb.text(f1, field: 19)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let name: String?
+        if !id.isEmpty {
+            name = id
+        } else {
+            let label = Pb.text(f1, field: 21)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let normalized = normalizeModelLabel(label)
+            name = normalized.isEmpty ? nil : normalized
+        }
+        return (name, Pb.varint(f1, field: 3))
+    }
+
+    /// gen_metadata.data → the model name (field 1.19, falling back to a normalized
+    /// field 1.21 display label) when present.
+    static func genModelName(_ d: Data) -> String? {
+        genModelInfo(d).name
+    }
+
+    /// Display label → canonical proxy-style model id: lowercased, words dash-joined.
+    /// Trailing parenthesized tier tags follow each provider's real naming: dropped on
+    /// Google-style ids ("Gemini 4 Hydrogen (High)" -> "gemini-4-hydrogen") and kept
+    /// lowercased on Anthropic-style ids ("Claude Sonnet 5.5 (Low)" ->
+    /// "claude-sonnet-5-5-low", where version dots become dashes too, matching ids
+    /// like claude-sonnet-4-5). Version dots stay on Gemini ids ("Gemini 3.5 Flash
+    /// Lite" -> "gemini-3.5-flash-lite").
+    static func normalizeModelLabel(_ raw: String) -> String {
+        var outside = ""
+        var tags: [String] = []
+        var depth = 0
+        var current = ""
+        for ch in raw {
+            if ch == "(" {
+                depth += 1
+            } else if ch == ")" {
+                if depth > 0 {
+                    depth -= 1
+                    if depth == 0 {
+                        tags.append(current)
+                        current = ""
+                    }
+                }
+            } else if depth > 0 {
+                current.append(ch)
+            } else {
+                outside.append(ch)
+            }
+        }
+        var id = outside.lowercased()
+            .components(separatedBy: .whitespacesAndNewlines)
+            .filter { !$0.isEmpty }
+            .joined(separator: "-")
+        if id.hasPrefix("claude") {
+            if let tag = tags.last {
+                let suffix = tag.lowercased()
+                    .components(separatedBy: .whitespacesAndNewlines)
+                    .filter { !$0.isEmpty }
+                    .joined(separator: "-")
+                if !suffix.isEmpty { id += "-" + suffix }
+            }
+            id = id.replacingOccurrences(of: ".", with: "-")
+        }
+        return id
     }
 }
 
@@ -1351,6 +1445,465 @@ private enum Pb {
 
     static func text(_ data: Data, field: Int) -> String? {
         embedded(data, field: field).map { String(decoding: $0, as: UTF8.self) }
+    }
+}
+
+// MARK: - Local direct sources (Factory sessions, Codex, Claude Code)
+
+/// Tracks usage written locally by AI tools that never route through the LiteLLM
+/// proxy: Factory CLI sessions (cumulative tokenUsage counters in each session's
+/// .settings.json), Codex's local threads SQLite store, and Claude Code's JSONL
+/// transcripts (only when Claude Code is NOT pointed at this proxy — the host check
+/// below keeps LiteLLM-routed Claude Code traffic zero-double-count). Every source
+/// is scanned incrementally with (mtime, size) file caching and a persisted
+/// watermark, so idle ticks are near-free and relaunches never re-credit. Tokens are
+/// credited through HistoryStore.creditLocal — spend is always 0, since none of
+/// these paths is billed through the proxy — exactly like AntigravitySource.
+/// Read-only and never blocking: scans run on a dedicated serial utility queue; any
+/// open/query failure skips that source for this scan (a failed file is never marked
+/// clean, so the (mtime, size) cache can't pin it unreadable forever). Totals are
+/// published back on the main queue, matching HistoryStore's confinement.
+final class LocalAgentsSource {
+    static let factorySourceName = "Factory (Direct)"
+    static let codexSourceName = "Codex"
+    static let claudeSourceName = "Claude Code"
+    /// Same retention horizon as AntigravitySource: one full year.
+    private static let retain: TimeInterval = 365 * 86400
+
+    private(set) var reqs: [Req] = []                // credited requests (main-confined)
+    private(set) var lastScan: Date?
+    private(set) var lastIssue: String?
+    private(set) var stepCount = 0                   // requests credited since launch
+    private(set) var newestEnd: Date?
+    /// Same shape as AntigravitySource.onCredit; always called on main. spend is 0
+    /// (local usage is not billed through the proxy) and resnapshot is always false —
+    /// the persisted watermark below is this stream's dedup mechanism.
+    var onCredit: ((Req, Double, Double, Bool) -> Void)?
+
+    /// CLI modes must not persist state: an uncredited scan that advanced the on-disk
+    /// watermark would hide real usage from the live app.
+    private let passive: Bool
+    private let queue = DispatchQueue(label: "tokenburn.localagents", qos: .utility)
+
+    // Injectable paths (defaults are the real user homes; QA points them at a temp dir).
+    private let factorySettingsPath: String
+    private let factorySessionsDir: String
+    private let codexDBPath: String
+    private let claudeSettingsPath: String
+    private let claudeProjectsDir: String
+    private let watermarkURL: URL
+
+    /// Queue-confined: paths whose (mtime, size) have not changed since their last clean scan.
+    private var clean: [String: (mtime: Date, size: Int)] = [:]
+    /// Queue-confined dedup state, persisted as one flat JSON object:
+    /// "factory:<dir>/<file>:<modelKey>" -> [prompt, cached, completion] cumulative
+    /// counters, "codex:<threadId>" -> cumulative tokens_used,
+    /// "claude:<relPath>" -> byte offset.
+    private var watermark: [String: Any] = [:]
+    private var watermarkDirty = false
+    /// Queue-confined Factory custom-model state derived from settings.json:
+    /// proxyModelIds are NEVER credited (LiteLLM-routed traffic the proxy already
+    /// counts — zero double-counting), customModelNames maps id -> display model.
+    private var proxyModelIds: Set<String> = []
+    private var customModelNames: [String: String] = [:]
+    private var factorySettingsClean: (mtime: Date, size: Int)?
+
+    init(factorySettingsPath: String = NSHomeDirectory() + "/.factory/settings.json",
+         factorySessionsDir: String = NSHomeDirectory() + "/.factory/sessions",
+         codexDBPath: String = NSHomeDirectory() + "/.codex/state_5.sqlite",
+         claudeSettingsPath: String = NSHomeDirectory() + "/.claude/settings.json",
+         claudeProjectsDir: String = NSHomeDirectory() + "/.claude/projects",
+         watermarkURL: URL? = nil,
+         allowPersist: Bool = false) {
+        self.factorySettingsPath = factorySettingsPath
+        self.factorySessionsDir = factorySessionsDir
+        self.codexDBPath = codexDBPath
+        self.claudeSettingsPath = claudeSettingsPath
+        self.claudeProjectsDir = claudeProjectsDir
+        self.watermarkURL = watermarkURL
+            ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+                .appendingPathComponent("TokenBurn/local-agents-seen.json")
+        self.passive = allowPersist ? false
+            : (CommandLine.arguments.contains("--once") || CommandLine.arguments.contains("--export-csv"))
+        if let data = try? Data(contentsOf: self.watermarkURL),
+           let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
+            watermark = obj
+        }
+    }
+
+    /// Kick a scan (never blocks the caller). Runs at launch, on the 10s fast timer,
+    /// after wake, and on Refresh Now.
+    func scanIfNeeded() {
+        queue.async { [weak self] in self?.scan() }
+    }
+
+    /// Synchronous variant for --once diagnostics (no UI to block).
+    func scanNow() {
+        queue.sync { scan() }
+    }
+
+    func newestCompleted(at now: Date) -> Date? {
+        guard let newestEnd, newestEnd > now else { return newestEnd }
+        return reqs.lazy.map(\.end).filter { $0 <= now }.max()
+    }
+
+    /// Sums usage over [from, to] with the same spread arithmetic as
+    /// LiteLLMSource.totals and AntigravitySource.totals. Runs on main.
+    func totals(from: Date, to: Date) -> (all: Totals, groups: [String: Totals], groups2: [String: Totals]) {
+        var all = Totals()
+        var groups: [String: Totals] = [:]
+        var groups2: [String: Totals] = [:]
+        func bump(_ t: inout Totals, _ r: Req, _ f: Double, _ fo: Double) {
+            t.tokens += r.total * f
+            t.cached += r.cached * f
+            t.completion += r.completion * fo
+            t.fresh += max(r.prompt - r.cached, 0) * f + r.completion * fo
+            t.spend += r.spend * f
+            t.requests += f
+            t.rowCount += 1
+        }
+        for r in reqs {
+            guard let (f, fo) = r.fractions(from: from, to: to) else { continue }
+            bump(&all, r, f, fo)
+            bump(&groups[r.source, default: Totals()], r, f, fo)
+            bump(&groups2[r.model, default: Totals()], r, f, fo)
+        }
+        return (all, groups, groups2)
+    }
+
+    private struct ScanBatch {
+        var reqs: [Req] = []
+        var failed = 0
+    }
+
+    private func scan() {   // queue-confined
+        refreshFactorySettings()
+        var freshReqs = scanFactorySessions()
+        let codex = scanCodex()
+        freshReqs.append(contentsOf: codex.reqs)
+        let claude = scanClaudeCode()
+        freshReqs.append(contentsOf: claude.reqs)
+        let failed = codex.failed + claude.failed
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            for r in freshReqs {
+                self.reqs.append(r)
+                self.stepCount += 1
+                if r.end > (self.newestEnd ?? .distantPast) { self.newestEnd = r.end }
+                self.onCredit?(r, r.total, 0, false)
+            }
+            self.lastScan = Date()
+            self.lastIssue = failed > 0 ? "\(failed) local source file(s) unreadable this scan" : nil
+            self.prune()
+            self.persistWatermark()
+        }
+    }
+
+    // --- Factory Direct ----------------------------------------------------------
+
+    private func refreshFactorySettings() {
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: factorySettingsPath),
+              let mtime = attrs[.modificationDate] as? Date,
+              let size = (attrs[.size] as? NSNumber)?.intValue else { return }
+        if let c = factorySettingsClean, c.mtime == mtime, c.size == size { return }
+        factorySettingsClean = (mtime: mtime, size: size)
+        proxyModelIds = []
+        customModelNames = [:]
+        guard let data = FileManager.default.contents(atPath: factorySettingsPath),
+              let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let models = obj["customModels"] as? [[String: Any]] else { return }
+        let proxyHost = URLComponents(string: Config.baseURL)?.host
+        for m in models {
+            guard let id = m["id"] as? String, !id.isEmpty else { continue }
+            if let name = m["model"] as? String, !name.isEmpty { customModelNames[id] = name }
+            if let base = m["baseUrl"] as? String,
+               let comps = URLComponents(string: base), let host = comps.host, host == proxyHost {
+                proxyModelIds.insert(id)
+            }
+        }
+    }
+
+    private func scanFactorySessions() -> [Req] {
+        var fresh: [Req] = []
+        guard let dirs = try? FileManager.default.contentsOfDirectory(atPath: factorySessionsDir) else { return fresh }
+        for dirName in dirs.sorted() {
+            let dirPath = factorySessionsDir + "/" + dirName
+            guard let files = try? FileManager.default.contentsOfDirectory(atPath: dirPath) else { continue }
+            for file in files.sorted() where file.hasSuffix(".settings.json") {
+                let path = dirPath + "/" + file
+                guard let attrs = try? FileManager.default.attributesOfItem(atPath: path),
+                      let mtime = attrs[.modificationDate] as? Date,
+                      let size = (attrs[.size] as? NSNumber)?.intValue else { continue }
+                if let c = clean[path], c.mtime == mtime, c.size == size { continue }
+                guard let data = FileManager.default.contents(atPath: path),
+                      let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+                      let usage = obj["tokenUsage"] as? [String: Any],
+                      let byModel = usage["byModel"] as? [String: Any] else { continue }
+                clean[path] = (mtime: mtime, size: size)
+                let now = Date()
+                for (modelKey, raw) in byModel {
+                    guard let stats = raw as? [String: Any] else { continue }
+                    guard !proxyModelIds.contains(modelKey) else { continue }
+                    let inp = Self.num(stats["inputTokens"])
+                    let out = Self.num(stats["outputTokens"])
+                    let think = Self.num(stats["thinkingTokens"])
+                    let cr = Self.num(stats["cacheReadTokens"])
+                    let cc = Self.num(stats["cacheCreationTokens"])
+                    let totalPrompt = inp + cr + cc
+                    let totalComp = out + think
+                    // Keyed by the session file's path (not just the filename) so two
+                    // sessions with same-named files never share a watermark.
+                    let key = "factory:\(dirName)/\(file):\(modelKey)"
+                    let isInitial = watermark[key] == nil
+                    let prev = triple(key)
+                    let dp = max(0, totalPrompt - prev[0])
+                    let dc = min(dp, max(0, cr - prev[1]))
+                    let dcomp = max(0, totalComp - prev[2])
+                    watermark[key] = [totalPrompt, cr, totalComp]
+                    watermarkDirty = true
+                    guard dp + dcomp > 0 else { continue }
+                    guard now.timeIntervalSince(mtime) <= Self.retain else { continue }
+                    let end = min(mtime, now)
+                    // Initial backfill of a multi-minute/hour session spreads across its
+                    // file lifetime [ctime, end] (clamped to 6h) so an existing session
+                    // doesn't emit a bogus 1-second spike into the live rate pill; freshly
+                    // written files (ctime ≈ mtime) and live incremental deltas keep 1s.
+                    let ctime = (attrs[.creationDate] as? Date) ?? end
+                    let span = isInitial && end.timeIntervalSince(ctime) > 60
+                        ? min(6 * 3600, end.timeIntervalSince(ctime)) : 1
+                    let start = end.addingTimeInterval(-span)
+                    fresh.append(Req(start: start, end: end, genStart: start,
+                                     prompt: dp, completion: dcomp, cached: dc, spend: 0,
+                                     source: Self.factorySourceName,
+                                     model: customModelNames[modelKey] ?? modelKey))
+                }
+            }
+        }
+        return fresh
+    }
+
+    // --- Codex (local threads SQLite) --------------------------------------------
+
+    private func scanCodex() -> ScanBatch {
+        var batch = ScanBatch()
+        let walPath = codexDBPath + "-wal"
+        guard let dbAttrs = try? FileManager.default.attributesOfItem(atPath: codexDBPath),
+              let dbMtime = dbAttrs[.modificationDate] as? Date,
+              let dbSize = (dbAttrs[.size] as? NSNumber)?.intValue else { return batch }
+        let walAttrs = try? FileManager.default.attributesOfItem(atPath: walPath)
+        let walMtime = (walAttrs?[.modificationDate] as? Date) ?? .distantPast
+        let walSize = (walAttrs?[.size] as? NSNumber)?.intValue ?? 0
+        let stamp = (mtime: max(dbMtime, walMtime), size: dbSize + walSize)
+        if let c = clean["codex-db"], c.mtime == stamp.mtime, c.size == stamp.size { return batch }
+        var db: OpaquePointer?
+        guard sqlite3_open_v2(codexDBPath, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK, let db else {
+            let rc = sqlite3_errcode(db)
+            sqlite3_close(db)
+            if rc == SQLITE_READONLY || rc == SQLITE_BUSY || rc == SQLITE_CANTOPEN { SQLiteProbe.initShm(codexDBPath) }
+            batch.failed += 1
+            return batch
+        }
+        sqlite3_busy_timeout(db, 100)
+        defer { sqlite3_close(db) }
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, "SELECT id, model, tokens_used, updated_at, created_at FROM threads WHERE tokens_used > 0", -1, &stmt, nil) == SQLITE_OK else {
+            sqlite3_finalize(stmt)
+            let rc = sqlite3_errcode(db)
+            if rc == SQLITE_READONLY || rc == SQLITE_BUSY || rc == SQLITE_CANTOPEN { SQLiteProbe.initShm(codexDBPath) }
+            batch.failed += 1
+            return batch
+        }
+        defer { sqlite3_finalize(stmt) }
+        while true {
+            let rc = sqlite3_step(stmt)
+            if rc == SQLITE_ROW {
+                guard let id = Self.columnText(stmt, 0), !id.isEmpty else { continue }
+                let model = Self.columnText(stmt, 1) ?? ""
+                let tokens = sqlite3_column_double(stmt, 2)
+                let key = "codex:\(id)"
+                let isInitial = watermark[key] == nil
+                let prev = scalar(key)
+                watermark[key] = tokens
+                watermarkDirty = true
+                guard tokens.isFinite, tokens > prev else { continue }
+                guard let updated = Self.columnEpoch(stmt, 3) else { continue }
+                let now = Date()
+                guard now.timeIntervalSince(updated) <= Self.retain else { continue }
+                let delta = tokens - prev
+                let end = min(updated, now)
+                let created = Self.columnEpoch(stmt, 4) ?? end
+                let span = isInitial && end.timeIntervalSince(created) > 60
+                    ? min(6 * 3600, end.timeIntervalSince(created)) : 1
+                let start = end.addingTimeInterval(-span)
+                batch.reqs.append(Req(start: start, end: end, genStart: start,
+                                      prompt: delta, completion: 0, cached: 0, spend: 0,
+                                      source: Self.codexSourceName,
+                                      model: model.isEmpty ? "codex" : model))
+            } else if rc == SQLITE_DONE {
+                break
+            } else {
+                let err = sqlite3_errcode(db)
+                if err == SQLITE_BUSY || err == SQLITE_READONLY { SQLiteProbe.initShm(codexDBPath) }
+                batch.failed += 1
+                return batch
+            }
+        }
+        clean["codex-db"] = stamp   // only a fully scanned DB is marked clean
+        return batch
+    }
+
+    // --- Claude Code direct JSONL transcripts -------------------------------------
+
+    /// True when Claude Code's configured ANTHROPIC_BASE_URL points at this proxy:
+    /// its traffic already lands in LiteLLMSource, so its local transcripts must stay
+    /// out of the local stream (zero double-counting).
+    private func claudeUsesProxy() -> Bool {
+        guard let data = FileManager.default.contents(atPath: claudeSettingsPath),
+              let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let env = obj["env"] as? [String: Any],
+              let base = env["ANTHROPIC_BASE_URL"] as? String, !base.isEmpty,
+              let comps = URLComponents(string: base), let host = comps.host,
+              host == URLComponents(string: Config.baseURL)?.host else { return false }
+        return true
+    }
+
+    private func scanClaudeCode() -> ScanBatch {
+        var batch = ScanBatch()
+        if claudeUsesProxy() { return batch }
+        guard let dirs = try? FileManager.default.contentsOfDirectory(atPath: claudeProjectsDir) else { return batch }
+        let now = Date()
+        for dirName in dirs.sorted() {
+            let dirPath = claudeProjectsDir + "/" + dirName
+            var isDir: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: dirPath, isDirectory: &isDir), isDir.boolValue,
+                  let files = try? FileManager.default.contentsOfDirectory(atPath: dirPath) else { continue }
+            for file in files.sorted() where file.hasSuffix(".jsonl") {
+                let path = dirPath + "/" + file
+                guard let attrs = try? FileManager.default.attributesOfItem(atPath: path),
+                      let mtime = attrs[.modificationDate] as? Date,
+                      let size = (attrs[.size] as? NSNumber)?.intValue else { continue }
+                if let c = clean[path], c.mtime == mtime, c.size == size { continue }
+                let key = "claude:\(dirName)/\(file)"
+                let offset = Int64(scalar(key))
+                if offset >= size {
+                    watermark[key] = Double(size)
+                    watermarkDirty = true
+                    clean[path] = (mtime: mtime, size: size)
+                    continue
+                }
+                guard let fh = FileHandle(forReadingAtPath: path) else { batch.failed += 1; continue }
+                defer { clean[path] = (mtime: mtime, size: size) }   // only a fully read file is marked clean
+                if offset > 0 { fh.seek(toFileOffset: UInt64(offset)) }
+                let chunk = fh.readDataToEndOfFile()
+                try? fh.close()
+                let bytes = [UInt8](chunk)
+                var consumed = 0
+                var lineStart = 0
+                for (i, b) in bytes.enumerated() where b == 0x0A {
+                    let lineData = Data(bytes[lineStart..<i])
+                    lineStart = i + 1
+                    consumed = i + 1
+                    creditClaudeLine(lineData, mtime: mtime, now: now, into: &batch)
+                }
+                watermark[key] = Double(offset + Int64(consumed))
+                watermarkDirty = true
+            }
+        }
+        return batch
+    }
+
+    private func creditClaudeLine(_ lineData: Data, mtime: Date, now: Date, into batch: inout ScanBatch) {
+        guard let obj = (try? JSONSerialization.jsonObject(with: lineData)) as? [String: Any],
+              (obj["type"] as? String) == "assistant",
+              let msg = obj["message"] as? [String: Any],
+              let usage = msg["usage"] as? [String: Any] else { return }
+        let inp = Self.num(usage["input_tokens"])
+        let out = Self.num(usage["output_tokens"])
+        let cr = Self.num(usage["cache_read_input_tokens"])
+        let cc = Self.num(usage["cache_creation_input_tokens"])
+        let prompt = inp + cr + cc
+        guard prompt + out > 0 else { return }
+        let model = (msg["model"] as? String) ?? ""
+        let end: Date
+        if let ts = obj["timestamp"] as? String, let d = Self.parseISO(ts) {
+            end = min(d, now)
+        } else {
+            end = min(mtime, now)
+        }
+        guard now.timeIntervalSince(end) <= Self.retain else { return }
+        let start = end.addingTimeInterval(-1)
+        batch.reqs.append(Req(start: start, end: end, genStart: start,
+                              prompt: prompt, completion: out, cached: cr, spend: 0,
+                              source: Self.claudeSourceName,
+                              model: model.isEmpty ? "claude" : model))
+    }
+
+    // --- shared helpers ----------------------------------------------------------
+
+    private func triple(_ key: String) -> [Double] {
+        (watermark[key] as? [Double]) ?? [0, 0, 0]
+    }
+
+    private func scalar(_ key: String) -> Double {
+        (watermark[key] as? Double) ?? 0
+    }
+
+    private func prune() {   // main-confined
+        let cutoff = Date().addingTimeInterval(-Self.retain)
+        guard reqs.contains(where: { $0.end < cutoff }) else { return }
+        reqs = reqs.filter { $0.end >= cutoff }
+    }
+
+    func persistWatermark() {   // queue-confined
+        guard !passive, watermarkDirty else { return }
+        watermarkDirty = false
+        guard let data = try? JSONSerialization.data(withJSONObject: watermark, options: [.sortedKeys]) else { return }
+        let dir = watermarkURL.deletingLastPathComponent()
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? data.write(to: watermarkURL, options: [.atomic])
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: watermarkURL.path)
+    }
+
+    private static func num(_ any: Any?) -> Double {
+        let v: Double
+        if let n = any as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID() { v = n.doubleValue }
+        else if let s = any as? String { v = Double(s) ?? 0 }
+        else { return 0 }
+        return v.isFinite ? v : 0
+    }
+
+    private static func columnText(_ stmt: OpaquePointer?, _ i: Int32) -> String? {
+        guard let c = sqlite3_column_text(stmt, i) else { return nil }
+        return String(cString: c)
+    }
+
+    /// SQLite timestamps arrive as epoch seconds, epoch millis, or ISO text — the
+    /// shapes local tool databases actually store. Nil when nothing parses.
+    private static func columnEpoch(_ stmt: OpaquePointer?, _ i: Int32) -> Date? {
+        if sqlite3_column_type(stmt, i) != SQLITE_NULL {
+            let v = sqlite3_column_double(stmt, i)
+            if v.isFinite, v > 0 {
+                let secs = v > 1e11 ? v / 1000 : v
+                if secs <= 4_107_753_600 { return Date(timeIntervalSince1970: secs) }
+            }
+        }
+        guard let text = columnText(stmt, i)?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
+        if let v = Double(text), v.isFinite, v > 0 {
+            let secs = v > 1e11 ? v / 1000 : v
+            if secs <= 4_107_753_600 { return Date(timeIntervalSince1970: secs) }
+        }
+        if let d = parseISO(text) { return d }
+        return nil
+    }
+
+    private static func parseISO(_ raw: String) -> Date? {
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return nil }
+        let style = Date.ISO8601FormatStyle(includingFractionalSeconds: text.contains("."))
+        if let d = try? style.parse(text) { return d }
+        if let d = try? Date.ISO8601FormatStyle(dateTimeSeparator: .space,
+                                                includingFractionalSeconds: text.contains(".")).parse(text) { return d }
+        return nil
     }
 }
 
@@ -2030,9 +2583,33 @@ final class HistoryStore {
     /// than that (deep-sweep stragglers) miss their minute — accepted drift; the day's
     /// authoritative totals remain the server's daily aggregates, and "models" is a
     /// breakdown of them.
-    func accrueModels(from litellm: LiteLLMSource, and antigravity: AntigravitySource) {
-        guard !onceMode else { return }
-        let upto = Date().addingTimeInterval(-(Config.logLag + 7))
+    /// Shared per-model fold for accrueModels and creditLocalNow: keyed by display
+    /// name ("unknown" when blank), spend and tokens both additive.
+    private func foldModel(name: String, spend: Double, tokens: Double, into rec: inout DayRec) {
+        let label = name.isEmpty ? "unknown" : name
+        if let i = rec.models.firstIndex(where: { $0.name == label }) {
+            rec.models[i].spend += spend
+            rec.models[i].tokens += tokens
+        } else {
+            rec.models.append(DayRec.ModelRec(name: label, spend: spend, tokens: tokens))
+        }
+    }
+
+    /// Folds per-model spend/tokens from the live cache into the UTC day buckets using
+    /// the same f = overlap/duration spread as every other rate in the app. Runs on the
+    /// 60s history timer; spans are folded once each (disjoint [cursor, upto] windows),
+    /// ending ≥12s in the past so LiteLLM's ~5s log lag has landed. Rows logged later
+    /// than that (deep-sweep stragglers) miss their minute — accepted drift; the day's
+    /// authoritative totals remain the server's daily aggregates, and "models" is a
+    /// breakdown of them.
+    ///
+    /// Local (non-proxy) usage is intentionally NOT folded here: every local credit
+    /// (Antigravity steps, Factory Direct sessions, Codex threads, Claude Code
+    /// transcripts) is folded into `models` exactly once, at ingest time, by
+    /// creditLocalNow — folding it here again would double-count.
+    func accrueModels(from litellm: LiteLLMSource, now: Date = Date(), allowOnce: Bool = false) {
+        guard !onceMode || allowOnce else { return }
+        let upto = now.addingTimeInterval(-(Config.logLag + 7))
         var cal = Calendar(identifier: .gregorian)
         cal.timeZone = TimeZone(identifier: "UTC")!
         let cursor: Date
@@ -2053,25 +2630,12 @@ final class HistoryStore {
             let dayStart = cal.startOfDay(for: segStart)
             let segEnd = min(cal.date(byAdding: .day, value: 1, to: dayStart) ?? segStart, upto)
             guard segEnd > segStart else { break }
-            var groups = litellm.totals(from: segStart, to: segEnd, by: \.model).groups
-            // Antigravity never routed through the proxy, so its per-model usage is
-            // additive here rather than an overlap with LiteLLM's models.
-            for (name, g) in antigravity.totals(from: segStart, to: segEnd).groups2 {
-                var cur = groups[name] ?? Totals()
-                cur.add(g)
-                groups[name] = cur
-            }
+            let groups = litellm.totals(from: segStart, to: segEnd, by: \.model).groups
             if !groups.isEmpty {
                 let key = Self.dayKey.string(from: segStart)
                 var rec = days[key] ?? DayRec()
                 for (name, g) in groups {
-                    let label = name.isEmpty ? "unknown" : name
-                    if let i = rec.models.firstIndex(where: { $0.name == label }) {
-                        rec.models[i].spend += g.spend
-                        rec.models[i].tokens += g.tokens
-                    } else {
-                        rec.models.append(DayRec.ModelRec(name: label, spend: g.spend, tokens: g.tokens))
-                    }
+                    foldModel(name: name, spend: g.spend, tokens: g.tokens, into: &rec)
                 }
                 days[key] = rec
                 daysRevision += 1
@@ -2169,6 +2733,10 @@ final class HistoryStore {
         let key = Self.dayKey.string(from: r.start)
         var rec = days[key] ?? DayRec()
         foldSource(r, tokens, 0, into: &rec)
+        // The model is folded here — once, at ingest — so every local source's models
+        // accrue even when the 60s accrueModels window has already passed. accrueModels
+        // deliberately does NOT re-fold local sources (that would double-count).
+        foldModel(name: r.model, spend: 0, tokens: max(tokens, 0), into: &rec)
         rec.localTokens += max(tokens, 0)
         days[key] = rec
         daysRevision += 1
@@ -2212,10 +2780,11 @@ final class HistoryStore {
         let spend: Double
     }
 
-    /// Top-5 per-source lines for a span, plus a single "other" line combining the
-    /// stored "Other" fold and the unattributed residual (tokens the aggregates count
-    /// but this app never saw logged). Never returns more than 6 lines.
-    func sourceLines(_ r: Span) -> [SourceLine] {
+    /// Top per-source lines for a span (default 5, plus a single "other" line
+    /// combining the stored "Other" fold and the unattributed residual). The dashboard
+    /// passes `limit: Int.max` so every attributed app is listed instead of collapsing
+    /// the tail into "other"; the menu keeps the compact top-5.
+    func sourceLines(_ r: Span, limit: Int = 5) -> [SourceLine] {
         var cal = Calendar(identifier: .gregorian)
         cal.timeZone = TimeZone(identifier: "UTC")!
         let today = cal.startOfDay(for: Date())
@@ -2238,7 +2807,7 @@ final class HistoryStore {
         guard !named.isEmpty else { return [] }
         let attributedTok = named.values.reduce(0) { $0 + $1.t }
         let attributedSpend = named.values.reduce(0) { $0 + $1.s }
-        var lines = named.filter { $0.key != "Other" }.sorted { $0.value.t > $1.value.t }.prefix(5)
+        var lines = named.filter { $0.key != "Other" }.sorted { $0.value.t > $1.value.t }.prefix(limit)
             .map { SourceLine(name: $0.key, tokens: $0.value.t, spend: $0.value.s) }
         let otherTok = max(totalTokens - attributedTok, 0) + (named["Other"]?.t ?? 0)
         let otherSpend = max(totalSpend - attributedSpend, 0) + (named["Other"]?.s ?? 0)
@@ -2260,12 +2829,23 @@ final class HistoryStore {
     /// Per-model totals across the span's UTC day window, sorted by tokens descending
     /// with a spend tie-breaker, capped at `limit`. The single top-models calculation
     /// shared by the menu's Top Models block (limit 5) and the dashboard's per-range
-    /// model rollup (limit .max, which ranks nothing differently).
+    /// model rollup (limit .max, which ranks nothing differently). `.all` covers every
+    /// stored day — anchored at the earliest known day and, like `chart(.all)`,
+    /// tolerant of future-dated buckets under clock skew.
     func topModels(_ r: Span, limit: Int = 5) -> [ModelTotal] {
         var cal = Calendar(identifier: .gregorian)
         cal.timeZone = TimeZone(identifier: "UTC")!
-        let end = cal.startOfDay(for: Date())
-        let first = cal.date(byAdding: .day, value: -(r.spanDays - 1), to: end) ?? end
+        let today = cal.startOfDay(for: Date())
+        let end: Date
+        let first: Date
+        if r == .all {
+            guard let firstStored = firstDay else { return [] }
+            first = firstStored
+            end = max(today, days.keys.compactMap { Self.dayKey.date(from: $0) }.max() ?? today)
+        } else {
+            end = today
+            first = cal.date(byAdding: .day, value: -(r.spanDays - 1), to: end) ?? end
+        }
         var byModel: [String: (tokens: Double, spend: Double)] = [:]
         var day = first
         while day <= end {
@@ -2328,6 +2908,14 @@ final class HistoryStore {
         }
     }
 
+    /// The on-disk per-day model cap: at most 64 entries, ranked tokens-first with a
+    /// spend tie-breaker. Internal so the QA fixture can pin the ranking without
+    /// writing history files (save() itself is a no-op under --once).
+    static func cappedModels(_ models: [DayRec.ModelRec]) -> [DayRec.ModelRec] {
+        guard models.count > 64 else { return models }
+        return Array(models.sorted { ($0.tokens, $0.spend) > ($1.tokens, $1.spend) }.prefix(64))
+    }
+
     func save(synchronous: Bool = false) {
         guard !onceMode else { return }   // --once must not race the live app's history.json
         guard mergeDone else { saveSoon(); return }   // re-scheduled; merge completes in ms
@@ -2341,11 +2929,13 @@ final class HistoryStore {
         guard daysRevision != lastSavedRevision else { return }
         let dir = fileURL.deletingLastPathComponent()
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        // Persist at most the day's top-8 models by spend (the on-disk cap; the
-        // in-memory accumulator keeps everything so intra-day merges stay additive).
+        // Persist at most the day's top-64 models (the on-disk cap; the in-memory
+        // accumulator keeps everything so intra-day merges stay additive). Ranking is
+        // tokens-first so high-token zero-spend local models (Antigravity, Factory
+        // Direct, Codex) are never dropped in favor of low-token paid proxy rows.
         var payload = days
-        for (key, rec) in payload where rec.models.count > 8 {
-            payload[key]?.models = Array(rec.models.sorted { $0.spend > $1.spend }.prefix(8))
+        for (key, rec) in payload where rec.models.count > 64 {
+            payload[key]?.models = Self.cappedModels(rec.models)
         }
         if synchronous {
             if let err = Self.writePayload(payload, to: fileURL) { lastError = err }
@@ -2888,6 +3478,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let menu = NSMenu()
     let litellm = LiteLLMSource()
     let antigravity = AntigravitySource()
+    let localAgents = LocalAgentsSource()
     let history: HistoryStore
     let notifications = SpikeNotifier()
     var peak = 0.0
@@ -2927,6 +3518,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         DispatchQueue.main.async {
             guard let self else { return done("{}") }
             done(self.dashboardStatsJSON())
+        }
+    }, csvProvider: { [weak self] done in
+        DispatchQueue.main.async {
+            guard let self else { return done("") }
+            done(self.history.csvDocument())
         }
     })
 
@@ -3076,6 +3672,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         antigravity.onCredit = { [weak history] req, tokens, _, _ in
             history?.creditLocal(req, tokens)
         }
+        // Factory Direct sessions, Codex threads and Claude Code transcripts (the same
+        // non-proxy credit path as Antigravity: additive localTokens/bySource, spend 0,
+        // deduped by LocalAgentsSource's own persisted watermark).
+        localAgents.onCredit = { [weak history] req, tokens, _, _ in
+            history?.creditLocal(req, tokens)
+        }
         // Burn-spike notifications: the delegate must be set before the app finishes
         // launching (verified-safe) so cold-launch clicks reach didReceive. setup()
         // itself is a no-op under --once (bare binary -> requestAuthorization Code=1).
@@ -3090,14 +3692,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         traceMark("status item + menu ready; firing first poll")
         poll()
         antigravity.scanIfNeeded()
+        localAgents.scanIfNeeded()
         let t1 = Timer.scheduledTimer(withTimeInterval: Config.pollInterval, repeats: true) { _ in self.litellm.poll() }
         RunLoop.main.add(t1, forMode: .common)   // keep polling while the menu is open (tracking mode)
         let t3 = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { _ in
             self.history.fetchIfNeeded()
-            self.history.accrueModels(from: self.litellm, and: self.antigravity)
+            self.history.accrueModels(from: self.litellm)
             self.antigravity.scanIfNeeded()
         }
         RunLoop.main.add(t3, forMode: .common)
+        // 10s local-scan cadence: (mtime, size) caching keeps idle ticks near-free, so
+        // active local tools (Factory sessions, Codex threads, Claude Code transcripts)
+        // surface in the live pill within ~10s of their usage.
+        let t4 = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { _ in
+            self.localAgents.scanIfNeeded()
+        }
+        RunLoop.main.add(t4, forMode: .common)
         // 1-second display updates: a dispatch timer with no leeway resists run-loop
         // coalescing. Each tick brackets its work with a user-initiated activity
         // assertion so the app can nap between ticks instead of holding the assertion
@@ -3265,10 +3875,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         ])
     }
 
-    /// End at the newest completed log (LiteLLM or Antigravity), even if the last
-    /// successful poll was later.
+    /// End at the newest completed log (LiteLLM, Antigravity or any local agent
+    /// source), even if the last successful poll was later.
     func windowSpan(now: Date = Date()) -> RateWindow {
-        let newest = [litellm.newestCompleted(at: now), antigravity.newestCompleted(at: now)]
+        let newest = [litellm.newestCompleted(at: now), antigravity.newestCompleted(at: now),
+                      localAgents.newestCompleted(at: now)]
             .compactMap { $0 }.max()
         let age = newest.map { now.timeIntervalSince($0) }
         // Grace changes the label, not which logs count. Never revive the pre-wake
@@ -3301,8 +3912,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         all.add(ag.all)
         groups = merged(groups, ag.groups)
         groups2 = merged(groups2, ag.groups2)
+        let la = localAgents.totals(from: window.end.addingTimeInterval(-window.span), to: window.end)
+        all.add(la.all)
+        groups = merged(groups, la.groups)
+        groups2 = merged(groups2, la.groups2)
         var five = result.five
         five.add(antigravity.totals(from: window.end.addingTimeInterval(-300), to: window.end).all)
+        five.add(localAgents.totals(from: window.end.addingTimeInterval(-300), to: window.end).all)
         return LiveRates(window: window, totals: (all, groups, groups2), five: five)
     }
 
@@ -3317,6 +3933,73 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return out
     }
 
+    private struct OpenAppSpec {
+        let bundleID: String
+        let name: String
+        let linked: [String]
+        let mode: String
+    }
+
+    /// Known local AI apps, in dashboard order. `linked` names the TokenBurn sources
+    /// whose live-window and daily-history numbers this app drives; `mode` says how its
+    /// usage is tracked ("local-db": local telemetry DBs; "proxy+local": both proxy and
+    /// direct/local streams; "proxy": usage only visible through the LiteLLM proxy;
+    /// "cloud-only": usage never surfaces locally; "local": on-device inference).
+    private static let openAppSpecs: [OpenAppSpec] = [
+        .init(bundleID: "com.google.antigravity", name: "Antigravity", linked: ["Antigravity"], mode: "local-db"),
+        .init(bundleID: "com.electron.factory", name: "Factory", linked: ["Factory Droid", "Factory (Direct)"], mode: "proxy+local"),
+        .init(bundleID: "com.anysphere.sand", name: "Grok Bot", linked: [], mode: "cloud-only"),
+        .init(bundleID: "io.neural-forge.command-deck", name: "Vilya", linked: [], mode: "proxy"),
+        .init(bundleID: "com.todesktop.230313mzl4w4u92", name: "Cursor", linked: ["Cursor"], mode: "proxy"),
+        .init(bundleID: "com.openai.codex", name: "Codex", linked: ["Codex"], mode: "local-db"),
+        .init(bundleID: "com.anthropic.claudefordesktop", name: "Claude", linked: ["Claude Code", "Claude"], mode: "proxy+local"),
+        .init(bundleID: "com.ollama.ollama", name: "Ollama", linked: ["Ollama"], mode: "local"),
+    ]
+
+    /// Which AI apps are open on this Mac and what each is burning. Pure reads of
+    /// NSWorkspace state, the live window and the persisted day record — no
+    /// subprocesses, no scanning.
+    func openAppsSnapshot(window: RateWindow, rates: LiveRates) -> [[String: Any]] {
+        let day = HistoryStore.dayKey.string(from: window.now)
+        let rec = history.days[day]
+        var linked = Set<String>()
+        var out: [[String: Any]] = []
+        let running = NSWorkspace.shared.runningApplications
+        for spec in Self.openAppSpecs {
+            let isRunning = running.contains { $0.bundleIdentifier == spec.bundleID }
+            var liveTokens = 0.0, todayTokens = 0.0, todaySpend = 0.0
+            for name in spec.linked {
+                if let t = rates.totals.groups[name] { liveTokens += t.tokens }
+                if let st = rec?.bySource?[name] { todayTokens += st.t; todaySpend += st.s }
+            }
+            out.append(["name": spec.name,
+                        "running": isRunning,
+                        "streaming": liveTokens / window.span > 0,
+                        "tokPerSec": liveTokens / window.span,
+                        "todayTokens": todayTokens,
+                        "todaySpend": todaySpend,
+                        "trackingMode": spec.mode,
+                        "linked": Array(spec.linked)])
+            linked.formUnion(spec.linked)
+        }
+        // Streaming sources with no dedicated app row (local gateways, CLI clients):
+        // surface them so nothing live is invisible on the dashboard.
+        for (name, totals) in rates.totals.groups.sorted(by: { $0.value.tokens > $1.value.tokens }) {
+            guard totals.tokens > 0, !linked.contains(name) else { continue }
+            let st = rec?.bySource?[name]
+            out.append(["name": name,
+                        "running": false,
+                        "streaming": true,
+                        "tokPerSec": totals.tokens / window.span,
+                        "todayTokens": st?.t ?? 0,
+                        "todaySpend": st?.s ?? 0,
+                        "trackingMode": "proxy",
+                        "linked": [name]])
+            linked.insert(name)
+        }
+        return out
+    }
+
     /// Wake-from-sleep: zero the EMA (a pre-sleep rate must never replay as "live"),
     /// force a poll, and wait for post-wake logs before showing a rate again.
     func handleWake() {
@@ -3327,6 +4010,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         pendingState = nil
         litellm.forcePoll()
         antigravity.scanIfNeeded()   // pick up steps written while the Mac slept
+        localAgents.scanIfNeeded()   // same for Factory sessions / Codex / Claude Code
         refresh()
     }
 
@@ -3723,6 +4407,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         refreshRowRef?.flashRefreshing()
         litellm.forcePoll()
         antigravity.scanIfNeeded()
+        localAgents.scanIfNeeded()
         history.fetch()
         refresh()
     }
@@ -4067,27 +4752,40 @@ final class PrefsEditor: NSObject, NSTextFieldDelegate {
 
 /// The built-in web dashboard: a minimal HTTP/1.1 GET server bound strictly to the
 /// loopback interface (never 0.0.0.0), preferring port 48321 and falling back to an
-/// ephemeral port when that is taken. Serves one self-contained page (zero CDN, no
-/// external fonts) and a JSON snapshot; anything else 404s. Responses close the
-/// connection after send (Connection: close), so each poll costs one fresh loopback
-/// connection — simple, robust, and stateless.
+/// ephemeral port when that is taken. NWListener rejects this pinned
+/// requiredLocalEndpoint bind on some macOS versions (EINVAL before the socket is
+/// even touched), so the listener is plain Darwin sockets — AF_INET/SOCK_STREAM on
+/// INADDR_LOOPBACK, SO_REUSEADDR, non-blocking, driven by DispatchSource read sources
+/// (a write source only buffers a response that outgrew one write). Serves one
+/// self-contained page (zero CDN, no external fonts), a JSON snapshot, and the CSV
+/// history export; anything else 404s. Responses close the connection after send
+/// (Connection: close), so each poll costs one fresh loopback connection — simple,
+/// robust, and stateless.
 final class DashboardServer {
-    /// Preferred fixed port; when taken, the server falls back to an ephemeral port.
+    /// Preferred fixed port; when taken (or refused), the server falls back to an
+    /// ephemeral port.
     static let preferredPort: UInt16 = 48321
+    /// Request-head cap: a head larger than this is closed unanswered.
+    static let maxHeadBytes = 65_536
 
     /// Builds a /api/stats body and hands it back asynchronously. Implementations hop
     /// to the main queue themselves — the server queue never touches app state.
     typealias StatsProvider = (@escaping (String) -> Void) -> Void
+    /// Builds the CSV history body for /api/export.csv (same async contract).
+    typealias CSVProvider = (@escaping (String) -> Void) -> Void
 
     private let statsProvider: StatsProvider
+    private let csvProvider: CSVProvider
     private let queue = DispatchQueue(label: "tokenburn.dashboard", qos: .userInitiated)
-    private var listener: NWListener?
+    private var listenFD: Int32 = -1
+    private var acceptSource: DispatchSourceRead?
     private var pendingReady: ((URL) -> Void)?
     private var conns: [ObjectIdentifier: Conn] = [:]
     private(set) var url: URL?
 
-    init(statsProvider: @escaping StatsProvider) {
+    init(statsProvider: @escaping StatsProvider, csvProvider: @escaping CSVProvider) {
         self.statsProvider = statsProvider
+        self.csvProvider = csvProvider
     }
 
     /// Bind loopback-only and publish `url` once ready. Safe to call repeatedly: an
@@ -4101,16 +4799,15 @@ final class DashboardServer {
                 return
             }
             self.pendingReady = onReady
-            guard self.listener == nil else { return }   // a bind attempt is in flight
-            self.bind(port: Self.preferredPort, allowFallback: true)
+            guard self.listenFD < 0 else { return }   // a bind attempt is in flight
+            self.bind(tryPreferred: true)
         }
     }
 
     func stop() {
         queue.async { [weak self] in
             guard let self else { return }
-            self.listener?.cancel()
-            self.listener = nil
+            self.teardownListener()
             self.pendingReady = nil
             self.conns.values.forEach { $0.close() }
             self.conns.removeAll()
@@ -4118,75 +4815,98 @@ final class DashboardServer {
         }
     }
 
-    private func bind(port: UInt16, allowFallback: Bool) {
-        let params = NWParameters.tcp
-        // Loopback-only: the dashboard must never listen on an external interface.
-        let bound = NWEndpoint.Port(rawValue: port) ?? .any
-        params.requiredLocalEndpoint = NWEndpoint.hostPort(host: "127.0.0.1", port: bound)
-        let listener: NWListener
-        do {
-            listener = try NWListener(using: params, on: bound)
-        } catch {
-            retryEphemeral(allowFallback)
+    private func teardownListener() {
+        acceptSource?.cancel()
+        acceptSource = nil
+        if listenFD >= 0 {
+            close(listenFD)
+            listenFD = -1
+        }
+    }
+
+    /// Bind the preferred port; any failure (EADDRINUSE, sandbox EPERM/EINVAL) falls
+    /// back to an ephemeral port. If even that cannot bind, the server stays unbound
+    /// and `url` stays nil.
+    private func bind(tryPreferred: Bool) {
+        guard let fd = Self.makeListener(port: tryPreferred ? Self.preferredPort : 0) else {
+            if tryPreferred { bind(tryPreferred: false) }
             return
         }
-        self.listener = listener
-        listener.stateUpdateHandler = { [weak self, weak listener] state in
-            guard let self, let listener else { return }
-            switch state {
-            case .ready:
-                let p = listener.port?.rawValue ?? port
-                self.url = URL(string: "http://127.0.0.1:\(p)/")
-                let ready = self.pendingReady
-                self.pendingReady = nil
-                if let url = self.url { ready?(url) }
-            case .waiting(let error):
-                // The preferred port is taken: stop waiting on it and fall back to an
-                // ephemeral port instead of retrying in the background forever.
-                guard Self.addressInUse(error) else { break }
-                listener.cancel()
-                self.listener = nil
-                retryEphemeral(allowFallback)
-            case .failed:
-                listener.cancel()
-                self.listener = nil
-                self.url = nil
-            default:
-                break
+        listenFD = fd
+        var addr = sockaddr_in()
+        var len = socklen_t(MemoryLayout<sockaddr_in>.size)
+        let ok = withUnsafeMutablePointer(to: &addr) { ptr -> Int32 in
+            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
+                getsockname(fd, sa, &len)
             }
         }
-        listener.newConnectionHandler = { [weak self] connection in
-            self?.accept(connection)
+        let port = ok == 0 ? UInt16(bigEndian: addr.sin_port) : 0
+        url = URL(string: "http://127.0.0.1:\(port)/")
+        installAcceptSource()
+        let ready = pendingReady
+        pendingReady = nil
+        if let url { ready?(url) }
+    }
+
+    /// AF_INET/SOCK_STREAM listener on 127.0.0.1:port with SO_REUSEADDR + O_NONBLOCK.
+    /// Nil on any socket failure.
+    private static func makeListener(port: UInt16) -> Int32? {
+        let fd = socket(AF_INET, SOCK_STREAM, 0)
+        guard fd >= 0 else { return nil }
+        var yes: Int32 = 1
+        _ = setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &yes, socklen_t(MemoryLayout<Int32>.size))
+        var addr = sockaddr_in()
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_port = port.bigEndian
+        addr.sin_addr = in_addr(s_addr: INADDR_LOOPBACK.bigEndian)
+        let bound = withUnsafePointer(to: &addr) { ptr -> Int32 in
+            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
+                Darwin.bind(fd, sa, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
         }
-        listener.start(queue: queue)
-    }
-
-    private func retryEphemeral(_ allowFallback: Bool) {
-        if allowFallback { bind(port: 0, allowFallback: false) }
-    }
-
-    private static func addressInUse(_ error: Error?) -> Bool {
-        guard let nwError = error as? NWError else { return false }
-        if case .posix(POSIXErrorCode.EADDRINUSE) = nwError { return true }
-        return false
-    }
-
-    private func accept(_ connection: NWConnection) {
-        let conn = Conn(connection, queue: queue) { [weak self] conn, path in
-            self?.route(conn, path: path)
-        } onClose: { [weak self] conn in
-            self?.conns.removeValue(forKey: ObjectIdentifier(conn))
+        guard bound == 0, listen(fd, 16) == 0 else {
+            close(fd)
+            return nil
         }
-        conns[ObjectIdentifier(conn)] = conn
+        let flags = fcntl(fd, F_GETFL, 0)
+        if flags >= 0 { _ = fcntl(fd, F_SETFL, flags | O_NONBLOCK) }
+        return fd
     }
 
-    private func route(_ conn: Conn, path raw: String) {
+    private func installAcceptSource() {
+        let src = DispatchSource.makeReadSource(fileDescriptor: listenFD, queue: queue)
+        src.setEventHandler { [weak self] in
+            guard let self else { return }
+            while self.listenFD >= 0, let cfd = Self.acceptOne(from: self.listenFD) {
+                let conn = Conn(fd: cfd, queue: self.queue) { [weak self] c, path, headOnly in
+                    self?.route(c, path: path, headOnly: headOnly)
+                } onClose: { [weak self] c in
+                    self?.conns.removeValue(forKey: ObjectIdentifier(c))
+                }
+                self.conns[ObjectIdentifier(conn)] = conn
+            }
+        }
+        src.resume()
+        acceptSource = src
+    }
+
+    /// accept() with O_NONBLOCK semantics: nil once the backlog is drained.
+    private static func acceptOne(from fd: Int32) -> Int32? {
+        while true {
+            let cfd = accept(fd, nil, nil)
+            if cfd >= 0 { return cfd }
+            if errno == EINTR { continue }
+            return nil
+        }
+    }
+
+    private func route(_ conn: Conn, path raw: String, headOnly: Bool = false) {
         let path = raw.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false)
             .first.map(String.init) ?? raw
         switch path {
         case "/", "/index.html":
             conn.send(Data(Self.dashboardHTML.utf8), contentType: "text/html; charset=utf-8",
-                      status: "200 OK", cacheControl: nil)
+                      status: "200 OK", cacheControl: nil, headOnly: headOnly)
         case "/api/stats":
             statsProvider { [weak self, weak conn] json in
                 // The stats provider gathers state on the main queue; route the reply
@@ -4194,59 +4914,87 @@ final class DashboardServer {
                 // from the queue it was started on.
                 self?.queue.async { [weak conn] in
                     conn?.send(Data(json.utf8), contentType: "application/json; charset=utf-8",
-                               status: "200 OK", cacheControl: "no-store")
+                               status: "200 OK", cacheControl: "no-store", headOnly: headOnly)
+                }
+            }
+        case "/api/export.csv":
+            csvProvider { [weak self, weak conn] csv in
+                self?.queue.async { [weak conn] in
+                    conn?.send(Data(csv.utf8), contentType: "text/csv; charset=utf-8",
+                               status: "200 OK", cacheControl: "no-store",
+                               disposition: "attachment; filename=\"TokenBurn-history.csv\"",
+                               headOnly: headOnly)
                 }
             }
         default:
             conn.send(Data("Not Found\n".utf8), contentType: "text/plain; charset=utf-8",
-                      status: "404 Not Found", cacheControl: nil)
+                      status: "404 Not Found", cacheControl: nil, headOnly: headOnly)
         }
     }
 
     /// One accepted connection: buffers the request head, routes the target, replies,
     /// closes. All callbacks run on the server queue.
     private final class Conn {
-        enum Head { case incomplete, reject, target(String) }
+        enum Head { case incomplete, reject, target(String, Bool) }
 
-        private let connection: NWConnection
-        private let onRequest: (Conn, String) -> Void
+        private var fd: Int32
+        private let queue: DispatchQueue
+        private let onRequest: (Conn, String, Bool) -> Void
         private let onClose: (Conn) -> Void
         private var buffer = Data()
+        private var pendingOut = Data()   // response bytes not yet written
+        private var readSource: DispatchSourceRead?
+        private var writeSource: DispatchSourceWrite?
+        private var routed = false
         private var closed = false
 
-        init(_ connection: NWConnection, queue: DispatchQueue,
-             onRequest: @escaping (Conn, String) -> Void, onClose: @escaping (Conn) -> Void) {
-            self.connection = connection
+        init(fd: Int32, queue: DispatchQueue,
+             onRequest: @escaping (Conn, String, Bool) -> Void, onClose: @escaping (Conn) -> Void) {
+            self.fd = fd
+            self.queue = queue
             self.onRequest = onRequest
             self.onClose = onClose
-            connection.stateUpdateHandler = { [weak self] state in
-                guard let self else { return }
-                switch state {
-                case .ready: self.receive()
-                case .failed, .cancelled: self.close()
-                default: break
-                }
-            }
-            connection.start(queue: queue)
+            var yes: Int32 = 1
+            _ = setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &yes, socklen_t(MemoryLayout<Int32>.size))
+            let flags = fcntl(fd, F_GETFL, 0)
+            if flags >= 0 { _ = fcntl(fd, F_SETFL, flags | O_NONBLOCK) }
+            let src = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
+            src.setEventHandler { [weak self] in self?.readable() }
+            src.resume()
+            readSource = src
         }
 
-        private func receive() {
-            connection.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { [weak self] data, _, isComplete, error in
-                guard let self, !self.closed else { return }
-                if let data, !data.isEmpty { self.buffer.append(data) }
-                // Browsers may FIN their side right after sending the request, so a
-                // complete request head must still be answered even when the read
-                // ended (isComplete) or errored; only close when no head parsed.
-                switch Self.head(in: self.buffer) {
-                case .target(let path):
-                    self.onRequest(self, path)
-                case .incomplete:
-                    guard error == nil, !isComplete else { self.close(); return }
-                    guard self.buffer.count <= 65_536 else { self.close(); return }
-                    self.receive()
-                case .reject:
-                    self.close()
+        private func readable() {
+            guard !closed else { return }
+            var chunk = [UInt8](repeating: 0, count: 65_536)
+            let n = chunk.withUnsafeMutableBytes { buf -> Int in
+                recv(fd, buf.baseAddress, buf.count, 0)
+            }
+            if n > 0 {
+                buffer.append(contentsOf: chunk[0..<n])
+                if !routed {
+                    switch Self.head(in: buffer) {
+                    case .target(let path, let headOnly):
+                        routed = true
+                        onRequest(self, path, headOnly)
+                    case .reject:
+                        close()
+                    case .incomplete:
+                        if buffer.count > DashboardServer.maxHeadBytes { close() }
+                    }
                 }
+            } else if n == 0 {
+                // Peer FINed its side. A complete request head must still be answered
+                // even when the read ended (browsers half-close after sending); only
+                // close unanswered when no head parsed.
+                if !routed, case .target(let path, let headOnly) = Self.head(in: buffer) {
+                    routed = true
+                    onRequest(self, path, headOnly)
+                } else {
+                    close()
+                }
+            } else if errno != EAGAIN && errno != EWOULDBLOCK {
+                close()
             }
         }
 
@@ -4255,24 +5003,96 @@ final class DashboardServer {
             let headText = String(decoding: data[..<end.lowerBound], as: UTF8.self)
             let line = headText.components(separatedBy: "\r\n").first ?? ""
             let parts = line.split(separator: " ")
-            guard parts.count >= 2, parts[0] == "GET", parts[1].hasPrefix("/") else { return .reject }
-            return .target(String(parts[1]))
+            guard parts.count >= 2, parts[1].hasPrefix("/") else { return .reject }
+            if parts[0] == "GET" { return .target(String(parts[1]), false) }
+            if parts[0] == "HEAD" { return .target(String(parts[1]), true) }
+            return .reject
         }
 
-        func send(_ body: Data, contentType: String, status: String, cacheControl: String?) {
+        func send(_ body: Data, contentType: String, status: String, cacheControl: String?,
+                  disposition: String? = nil, headOnly: Bool = false) {
             guard !closed else { return }
             var head = "HTTP/1.1 \(status)\r\nContent-Type: \(contentType)\r\nContent-Length: \(body.count)\r\nConnection: close\r\n"
             if let cacheControl { head += "Cache-Control: \(cacheControl)\r\n" }
+            if let disposition { head += "Content-Disposition: \(disposition)\r\n" }
             head += "\r\n"
-            connection.send(content: Data(head.utf8) + body, isComplete: true,
-                            completion: .contentProcessed { [weak self] _ in self?.close() })
+            let payload = headOnly ? Data(head.utf8) : (Data(head.utf8) + body)
+            writeOrBuffer(payload)
+        }
+
+        private func writeOrBuffer(_ payload: Data) {
+            guard !closed else { return }
+            let n = payload.withUnsafeBytes { buf -> Int in
+                guard let base = buf.baseAddress else { return -1 }
+                return write(fd, base, buf.count)
+            }
+            if n == payload.count {
+                close()
+                return
+            }
+            if n > 0 {
+                pendingOut = payload.subdata(in: payload.startIndex + n..<payload.endIndex)
+            } else if n < 0 && errno != EAGAIN && errno != EWOULDBLOCK {
+                close()
+                return
+            } else {
+                pendingOut = payload
+            }
+            installWriteSource()
+        }
+
+        private func installWriteSource() {
+            guard writeSource == nil, !closed else { return }
+            let src = DispatchSource.makeWriteSource(fileDescriptor: fd, queue: queue)
+            src.setEventHandler { [weak self] in self?.flushPending() }
+            src.resume()
+            writeSource = src
+        }
+
+        private func flushPending() {
+            guard !closed else { return }
+            guard !pendingOut.isEmpty else { close(); return }
+            let n = pendingOut.withUnsafeBytes { buf -> Int in
+                guard let base = buf.baseAddress else { return -1 }
+                return write(fd, base, buf.count)
+            }
+            if n == pendingOut.count {
+                close()
+            } else if n > 0 {
+                pendingOut = pendingOut.subdata(in: pendingOut.startIndex + n..<pendingOut.endIndex)
+            } else if n < 0 && errno != EAGAIN && errno != EWOULDBLOCK {
+                close()
+            }
         }
 
         func close() {
             guard !closed else { return }
             closed = true
-            connection.cancel()
             onClose(self)
+            let rs = readSource
+            readSource = nil
+            let ws = writeSource
+            writeSource = nil
+            // The descriptor must outlive both sources: close only once every cancel
+            // handler has run (otherwise a recycled fd could be observed by a stale
+            // source). Strong captures keep self alive until the handlers run.
+            if let rs {
+                rs.setEventHandler(handler: {})
+                rs.setCancelHandler { [self] in releaseFD() }
+                rs.cancel()
+            }
+            if let ws {
+                ws.setEventHandler(handler: {})
+                ws.setCancelHandler { [self] in releaseFD() }
+                ws.cancel()
+            }
+            if rs == nil && ws == nil { releaseFD() }
+        }
+
+        private func releaseFD() {
+            guard fd >= 0 else { return }
+            Darwin.close(fd)
+            fd = -1
         }
     }
 
@@ -4340,64 +5160,111 @@ final class DashboardServer {
     <title>TokenBurn</title>
     <style>
     :root {
-      --bg:#0d0c0b; --panel:#171310; --line:#2c241a; --ink:#f2e9d8; --muted:#a4947c;
-      --amber:#ffb340; --amber-dim:#c98a2e; --hot:#ff6b4a; --ok:#63c98b;
+      --bg:#09090b; --panel:#111114; --panel2:#16161a; --line:rgba(255,255,255,0.08);
+      --ink:#f4f4f5; --muted:#8f8f98; --amber:#ffb340; --amber-dim:#b97e2b;
+      --emerald:#34d399; --rose:#fb7185;
+      --mono:ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
     }
     * { box-sizing: border-box; }
     html, body { margin: 0; padding: 0; }
     body {
-      background: var(--bg); color: var(--ink); max-width: 1080px; margin: 0 auto;
-      font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
-      padding: 22px 26px 48px;
+      background: var(--bg); color: var(--ink);
+      font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
+      max-width: 1260px; margin: 0 auto; padding: 20px 22px 34px;
     }
-    header { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-bottom: 18px; }
-    .brand { display: flex; align-items: baseline; gap: 9px; }
-    .brand h1 { font-size: 19px; font-weight: 700; margin: 0; letter-spacing: .2px; }
-    .brand .sub { color: var(--muted); font-size: 12px; }
+    header { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
+    .brand { display: flex; align-items: center; gap: 9px; }
+    .brand h1 { font-size: 18px; font-weight: 700; margin: 0; letter-spacing: .2px; }
     .brand svg { width: 20px; height: 20px; }
     .pill {
       border: 1px solid var(--line); background: var(--panel); border-radius: 999px;
-      padding: 5px 14px; font-weight: 600; font-size: 12.5px; white-space: nowrap;
-      font-variant-numeric: tabular-nums; font-family: ui-monospace, "SF Mono", Menlo, monospace;
+      padding: 5px 13px; font-weight: 600; font-size: 12.5px; white-space: nowrap;
+      font-variant-numeric: tabular-nums; font-family: var(--mono);
     }
     .pill.t-low { color: var(--amber); }
     .pill.t-mid { color: #ff9f2e; }
-    .pill.t-hot { color: var(--hot); }
+    .pill.t-hot { color: var(--rose); }
     .pill.t-off { color: #c0563f; }
-    #refreshinfo { margin-left: auto; color: var(--muted); font-size: 12px; }
-    nav.periods { display: flex; gap: 6px; margin-bottom: 16px; }
-    nav.periods button {
-      border: 1px solid var(--line); background: transparent; color: var(--muted);
-      padding: 5px 14px; border-radius: 999px; font-size: 13px; font-weight: 600; cursor: pointer;
+    #exportbtn {
+      margin-left: auto; text-decoration: none; color: var(--ink);
+      border: 1px solid var(--line); background: var(--panel); border-radius: 999px;
+      padding: 5px 13px; font-size: 12.5px; font-weight: 600;
     }
+    #exportbtn:hover { background: var(--panel2); }
+    .dotwrap { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; font-family: var(--mono); }
+    .dot, .cdot { width: 7px; height: 7px; border-radius: 50%; background: #3f3f46; flex: none; }
+    .dot { background: var(--emerald); animation: pulse 2.4s infinite; }
+    @keyframes pulse {
+      0% { box-shadow: 0 0 0 0 rgba(52,211,153,.45); }
+      70% { box-shadow: 0 0 0 6px rgba(52,211,153,0); }
+      100% { box-shadow: 0 0 0 0 rgba(52,211,153,0); }
+    }
+    nav.periods { display: flex; gap: 6px; margin-bottom: 14px; flex-wrap: wrap; }
+    nav.periods button, .modes button, .sorts button, .search {
+      border: 1px solid var(--line); background: transparent; color: var(--muted);
+      border-radius: 999px; cursor: pointer;
+    }
+    nav.periods button { padding: 5px 13px; font-size: 13px; font-weight: 600; }
+    nav.periods button:hover, .modes button:hover, .sorts button:hover { color: var(--ink); }
     nav.periods button.on { background: var(--amber); border-color: var(--amber); color: #241703; }
-    section.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(168px, 1fr)); gap: 12px; margin-bottom: 16px; }
-    .kpi { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
-    .kpi .label { color: var(--muted); font-size: 11.5px; text-transform: uppercase; letter-spacing: .08em; }
-    .kpi .value { font-size: 23px; font-weight: 700; margin-top: 5px; font-variant-numeric: tabular-nums; }
-    .kpi .note { color: var(--muted); font-size: 11.5px; margin-top: 2px; }
-    section.card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; margin-bottom: 16px; }
-    section.card h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin: 0 0 12px; font-weight: 700; }
+    #openapps { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }
+    .chip {
+      display: inline-flex; align-items: center; gap: 7px;
+      border: 1px solid var(--line); background: var(--panel); border-radius: 999px;
+      padding: 4px 11px; font-size: 12.5px; color: var(--ink); font-variant-numeric: tabular-nums;
+    }
+    .chip .ctok { color: var(--muted); font-family: var(--mono); font-size: 11.5px; }
+    .chip.streaming .cdot { background: var(--emerald); animation: pulse 1.6s infinite; }
+    .chip.local .cdot { background: var(--amber); }
+    .chip .tag { color: var(--muted); font-size: 10.5px; border: 1px solid var(--line); border-radius: 999px; padding: 0 6px; }
+    section.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(168px, 1fr)); gap: 12px; margin-bottom: 14px; }
+    .kpi { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 13px 15px; min-width: 0; overflow: hidden; }
+    .kpi .label { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .08em; white-space: nowrap; }
+    .kpi .value { font-size: clamp(18px, 2.2vw, 26px); font-weight: 700; margin-top: 5px; font-variant-numeric: tabular-nums; font-family: var(--mono); white-space: nowrap; }
+    .kpi .note { color: var(--muted); font-size: 11.5px; margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    section.card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; margin-bottom: 14px; min-width: 0; overflow: hidden; }
+    .tblwrap { width: 100%; overflow-x: auto; }
+    .cardhead { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
+    .cardhead h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin: 0; font-weight: 700; }
+    .spacer { flex: 1; }
+    .modes button, .sorts button { font-size: 11.5px; font-weight: 600; padding: 3px 10px; }
+    .modes button.on { background: var(--panel2); color: var(--ink); }
+    .search { padding: 4px 10px; background: var(--panel2); color: var(--ink); border-radius: 8px; width: 150px; }
+    .search::placeholder { color: var(--muted); }
+    .legend { display: flex; gap: 14px; color: var(--muted); font-size: 11.5px; align-items: center; flex-wrap: wrap; }
+    .legend .sw { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
     table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
-    th { text-align: left; color: var(--muted); font-size: 11.5px; text-transform: uppercase; letter-spacing: .06em; font-weight: 600; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+    th { text-align: left; color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .06em; font-weight: 600; padding: 6px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
     th.num, td.num { text-align: right; }
-    td { padding: 7px 8px; border-bottom: 1px solid rgba(44,36,26,.55); font-size: 13px; vertical-align: middle; }
+    th.sortable { cursor: pointer; user-select: none; }
+    th.sortable:hover { color: var(--ink); }
+    td { padding: 7px 6px; border-bottom: 1px solid rgba(255,255,255,0.05); font-size: 12.5px; vertical-align: middle; white-space: nowrap; }
+    td.namecell { max-width: 230px; }
+    .namewrap { display: flex; align-items: center; gap: 6px; min-width: 0; }
+    .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
     tr:last-child td { border-bottom: none; }
-    .badge { font-size: 10px; font-weight: 700; padding: 2px 7px; border-radius: 999px; background: rgba(99,201,139,.16); color: var(--ok); margin-left: 8px; }
-    .sharewrap { display: flex; align-items: center; gap: 10px; }
-    .sharewrap .pct { color: var(--muted); font-size: 12px; min-width: 46px; text-align: right; }
-    .bar { position: relative; height: 7px; background: #241d15; border-radius: 999px; overflow: hidden; min-width: 70px; flex: 1; }
+    .badge { font-size: 9.5px; font-weight: 700; letter-spacing: .03em; padding: 2px 6px; border-radius: 999px; flex: none; text-transform: uppercase; }
+    .badge.live { background: rgba(52,211,153,.15); color: var(--emerald); text-transform: none; }
+    .badge.open { background: rgba(255,179,64,.14); color: var(--amber); }
+    .badge.local { background: rgba(255,255,255,.07); color: var(--muted); text-transform: none; }
+    .sharewrap { display: flex; align-items: center; gap: 8px; }
+    .sharewrap .pct { color: var(--muted); font-size: 12px; min-width: 42px; text-align: right; font-family: var(--mono); }
+    .bar { position: relative; height: 7px; background: #1c1c21; border-radius: 999px; overflow: hidden; min-width: 44px; flex: 1; }
     .bar i { position: absolute; inset: 0 auto 0 0; background: linear-gradient(90deg, var(--amber-dim), var(--amber)); border-radius: 999px; }
-    td.sav-pos { color: var(--ok); font-weight: 600; }
+    td.sav-pos { color: var(--emerald); font-weight: 600; font-family: var(--mono); }
     #chart svg { display: block; width: 100%; height: auto; }
-    .empty { color: var(--muted); padding: 26px 0; text-align: center; font-size: 13px; }
+    #chart text { font-family: var(--mono); }
+    .grid2 { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+    @media (min-width: 1020px) { .grid2 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+    .empty { color: var(--muted); padding: 24px 0; text-align: center; font-size: 13px; }
     #tooltip {
       position: fixed; display: none; pointer-events: none; z-index: 10;
-      background: #241d15; border: 1px solid var(--line); border-radius: 8px; padding: 8px 11px;
-      font-size: 12px; color: var(--ink); box-shadow: 0 6px 24px rgba(0,0,0,.45); white-space: nowrap;
+      background: #16161a; border: 1px solid var(--line); border-radius: 8px; padding: 8px 11px;
+      font-size: 12px; color: var(--ink); box-shadow: 0 6px 24px rgba(0,0,0,.5); white-space: nowrap;
+      font-variant-numeric: tabular-nums;
     }
     #tooltip b { color: var(--amber); }
-    footer { color: var(--muted); font-size: 12px; line-height: 1.55; border-top: 1px solid var(--line); padding-top: 14px; margin-top: 6px; }
+    footer { color: var(--muted); font-size: 12px; border-top: 1px solid var(--line); padding-top: 12px; margin-top: 4px; font-family: var(--mono); }
     </style>
     </head>
     <body>
@@ -4405,35 +5272,57 @@ final class DashboardServer {
       <div class="brand">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 4.5 13.5H10L9 22l9-11.5h-5.6L13 2z" fill="#ffb340"/></svg>
         <h1>TokenBurn</h1>
-        <span class="sub">LiteLLM burn monitor</span>
       </div>
       <div id="pill" class="pill t-low">connecting…</div>
-      <div id="refreshinfo">live · refreshes every 3s</div>
+      <a id="exportbtn" href="/api/export.csv" download>Export CSV</a>
+      <div class="dotwrap"><span class="dot"></span><span id="refreshinfo">Live · 3s</span></div>
     </header>
     <nav class="periods" id="periods">
       <button data-p="1 Day">1 Day</button>
       <button data-p="1 Week" class="on">1 Week</button>
       <button data-p="1 Month">1 Month</button>
       <button data-p="1 Year">1 Year</button>
+      <button data-p="All Time">All Time</button>
     </nav>
+    <section id="openapps"></section>
     <section class="kpis" id="kpis"></section>
     <section class="card">
-      <h2>Daily Usage & Spend</h2>
+      <div class="cardhead">
+        <h2>Daily Burn</h2>
+        <div class="modes" id="modes">
+          <button data-m="combined" class="on">Combined</button>
+          <button data-m="tokens">Tokens</button>
+          <button data-m="localproxy">Local vs Proxy</button>
+          <button data-m="spend">Spend</button>
+        </div>
+        <div class="spacer"></div>
+        <div class="legend">
+          <span><span class="sw" style="background:#ffb340"></span>Proxy</span>
+          <span><span class="sw" style="background:#34d399"></span>Local</span>
+          <span><span class="sw" style="background:#fb7185;border-radius:50%"></span>Spend $</span>
+        </div>
+      </div>
       <div id="chart"></div>
     </section>
-    <section class="card">
-      <h2>Applications You Were Using</h2>
-      <div id="apps"></div>
+    <section class="grid2">
+      <section class="card">
+        <div class="cardhead">
+          <h2>Applications</h2>
+          <div class="spacer"></div>
+          <input class="search" id="appsearch" placeholder="Search" type="search" autocomplete="off"/>
+        </div>
+        <div id="apps"></div>
+      </section>
+      <section class="card">
+        <div class="cardhead">
+          <h2>Models</h2>
+          <div class="spacer"></div>
+          <input class="search" id="modelsearch" placeholder="Search" type="search" autocomplete="off"/>
+        </div>
+        <div id="models"></div>
+      </section>
     </section>
-    <section class="card">
-      <h2>Direct API Price vs. Actual Burned (By Model)</h2>
-      <div id="models"></div>
-    </section>
-    <footer>
-      <b>Direct API List Price</b> is an estimate based on standard uncached provider retail rates ($ per 1M
-      tokens) for the models you used; <b>Actual Burned</b> is what your LiteLLM proxy billed.
-      Savings = estimate − actual. Served locally from TokenBurn — nothing leaves this machine.
-    </footer>
+    <footer>127.0.0.1 · Local-only</footer>
     <div id="tooltip"></div>
     <script>
     (function () {
@@ -4453,8 +5342,15 @@ final class DashboardServer {
       };
       var money = function (v) {
         if (!isFinite(v) || v <= 0) return '$0.00';
+        if (v >= 1000) return '$' + v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
         if (v >= 0.005) return '$' + v.toFixed(2);
         return '$' + v.toFixed(Math.min(6, Math.max(3, Math.ceil(-Math.log10(v)) + 1)));
+      };
+      var moneyC = function (v) {
+        if (!isFinite(v) || v <= 0) return '$0.00';
+        if (v >= 1e7) return '$' + (v / 1e6).toFixed(1) + 'M';
+        if (v >= 1e6) return '$' + (v / 1e6).toFixed(2) + 'M';
+        return money(v);
       };
       var fmtRate = function (n) {
         if (!isFinite(n)) return '0';
@@ -4462,136 +5358,249 @@ final class DashboardServer {
         return n < 10 ? n.toFixed(1) : String(Math.round(n));
       };
       var dayLabel = function (iso) {
-        return new Date(iso + 'T00:00:00Z').toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+        return new Date(iso.slice(0, 10) + 'T00:00:00Z').toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+      };
+      var emptyRange = function () {
+        return { tokens: 0, proxyTokens: 0, localTokens: 0, completion: 0, spend: 0, requests: 0,
+                 directListPrice: 0, savings: 0, savingsPct: 0, coveragePct: 0, apps: [], models: [], daily: [] };
       };
       var data = null;
       var period = '1 Week';
+      var mode = 'combined';
+      var appSort = { key: 'tokens', desc: true };
+      var modelSort = { key: 'tokens', desc: true };
+      var curBuckets = [];
+      var srcApp = {};
+      var liveBySrc = {};
+      function range() { return (data && data.ranges && data.ranges[period]) || emptyRange(); }
       function render() {
-        if (!data || !data.ranges) return;
+        if (!data) return;
         var live = data.live || {};
-        var rng = data.ranges[period] || { tokens: 0, completion: 0, spend: 0, requests: 0, directListPrice: 0, savings: 0, savingsPct: 0, apps: [], models: [], daily: [] };
+        var rng = range();
+        var openApps = data.openApps || [];
+        srcApp = {};
+        liveBySrc = {};
+        (data.liveApps || []).forEach(function (a) { if (a.name) liveBySrc[a.name] = a; });
+        openApps.forEach(function (a) { (a.linked || []).forEach(function (s) { srcApp[s] = a; });
+                                         if (a.name) srcApp[a.name] = a; });
         renderPill(live);
+        renderOpenApps(openApps);
         renderKpis(rng);
-        renderChart(rng.daily);
-        renderApps(rng, liveAppsByName());
+        renderChart(rng.daily || []);
+        renderApps(rng);
         renderModels(rng);
-      }
-      function liveAppsByName() {
-        var set = {};
-        (data.liveApps || []).forEach(function (a) { if (a.name) set[a.name] = true; });
-        return set;
       }
       function renderPill(live) {
         var pill = $('pill');
+        pill.title = live.statusText || '';
         if (live.offline) {
           pill.className = 'pill t-off';
           pill.textContent = 'offline';
-          pill.title = live.statusText || '';
+          return;
+        }
+        if (live.proxyOffline) {
+          pill.className = 'pill t-off';
+          pill.textContent = '⚡︎ ' + fmtRate(live.tokPerSec) + ' tok/s · proxy down';
           return;
         }
         var rate = live.perHour || 0;
         pill.className = 'pill ' + (rate >= 5 ? 't-hot' : rate >= 1 ? 't-mid' : 't-low');
-        pill.textContent = '⚡︎ ' + fmtRate(live.tokPerSec) + ' tok/s' + (rate > 0 ? ' · ' + money(rate) + '/hr' : '');
-        pill.title = live.statusText || '';
+        pill.textContent = '⚡︎ ' + fmtRate(live.tokPerSec) + ' tok/s' + (rate > 0 ? ' · ' + moneyC(rate) + '/hr' : '');
       }
-      var savingsNote = function (rng) {
-        var bits = [];
-        if ((rng.directListPrice || 0) > 0) bits.push((rng.savingsPct || 0).toFixed(1) + '% vs list');
-        if (typeof rng.coveragePct === 'number' && rng.coveragePct > 0 && rng.coveragePct < 99.95)
-          bits.push(Math.round(rng.coveragePct) + '% of spend attributed');
-        return bits.join(' · ') || '—';
-      };
+      function renderOpenApps(apps) {
+        var box = $('openapps');
+        var visible = apps.filter(function (a) { return a.running || a.streaming || (a.todayTokens || 0) > 0; });
+        visible.sort(function (a, b) {
+          return (b.streaming ? 4 : b.running ? 2 : 0) - (a.streaming ? 4 : a.running ? 2 : 0)
+            || (b.todayTokens || 0) - (a.todayTokens || 0);
+        });
+        if (!visible.length) { box.innerHTML = ''; return; }
+        box.innerHTML = visible.map(function (a) {
+          var cls = 'chip';
+          var state = '';
+          if (a.streaming) { cls += ' streaming'; state = fmtRate(a.tokPerSec) + ' tok/s'; }
+          else if ((a.todayTokens || 0) > 0) { cls += ' local'; state = fmtTok(a.todayTokens) + ' tok today'; }
+          var tag = a.trackingMode && a.trackingMode !== 'proxy' ? '<span class="tag">' + esc(a.trackingMode) + '</span>' : '';
+          return '<span class="' + cls + '" title="' + esc(a.name + ' · ' + (a.trackingMode || '')) + '">' +
+            '<span class="cdot"></span>' + esc(a.name) +
+            (state ? '<span class="ctok">' + esc(state) + '</span>' : '') + tag + '</span>';
+        }).join('');
+      }
       function renderKpis(rng) {
         var cards = [
-          { label: 'Tokens Burned', value: fmtTok(rng.tokens), note: fmtTok(rng.completion) + ' output' },
-          { label: 'Actual Burned', value: money(rng.spend), note: 'billed by LiteLLM' },
-          { label: 'Direct API List Price', value: money(rng.directListPrice), note: 'uncached retail estimate' },
-          { label: 'Savings', value: money(rng.savings), note: savingsNote(rng) },
-          { label: 'Requests', value: fmtTok(rng.requests), note: 'proxy requests' }
+          { label: 'Tokens Burned', value: fmtTok(rng.tokens),
+            note: fmtTok(rng.localTokens) + ' local · ' + fmtTok(rng.completion) + ' out' },
+          { label: 'Actual Burned', value: moneyC(rng.spend), note: 'Proxy billed' },
+          { label: 'Direct List Est.', value: moneyC(rng.directListPrice), note: 'Uncached retail' },
+          { label: 'Est. Savings', value: moneyC(rng.savings),
+            note: (rng.savingsPct || 0).toFixed(1) + '% · ' + Math.round(rng.coveragePct || 0) + '% spend attributed' },
+          { label: 'Requests', value: fmtTok(rng.requests),
+            note: rng.requests > 0 ? fmtTok(rng.tokens / rng.requests) + ' tok/req' : '—' }
         ];
         $('kpis').innerHTML = cards.map(function (c) {
           return '<div class="kpi"><div class="label">' + esc(c.label) + '</div><div class="value">' +
             c.value + '</div><div class="note">' + esc(c.note) + '</div></div>';
         }).join('');
       }
+      function bucketize(daily) {
+        if (daily.length <= 90) {
+          return daily.map(function (d) {
+            return { label: d.date, tokens: d.tokens, proxy: d.proxyTokens, local: d.localTokens,
+                     spend: d.spend, requests: d.requests };
+          });
+        }
+        var size = Math.ceil(daily.length / 52);
+        var buckets = [];
+        for (var i = 0; i < daily.length; i += size) {
+          var slice = daily.slice(i, Math.min(i + size, daily.length));
+          var agg = { label: slice[0].date + ' – ' + slice[slice.length - 1].date,
+                      tokens: 0, proxy: 0, local: 0, spend: 0, requests: 0 };
+          slice.forEach(function (d) {
+            agg.tokens += d.tokens; agg.proxy += d.proxyTokens; agg.local += d.localTokens;
+            agg.spend += d.spend; agg.requests += d.requests;
+          });
+          buckets.push(agg);
+        }
+        return buckets;
+      }
       function renderChart(daily) {
         var box = $('chart');
-        if (!daily || !daily.length) { box.innerHTML = '<div class="empty">No daily data yet</div>'; return; }
-        var W = Math.max(320, box.clientWidth || 320), H = 250;
-        var padL = 54, padR = 10, padT = 16, padB = 30;
+        if (!daily || !daily.length) { curBuckets = []; box.innerHTML = '<div class="empty">No daily data yet</div>'; return; }
+        var b = bucketize(daily);
+        curBuckets = b;
+        var W = Math.max(320, box.clientWidth || 320), H = 264;
+        var padL = 52, padR = 58, padT = 14, padB = 28;
         var iw = W - padL - padR, ih = H - padT - padB;
-        var n = daily.length, slot = iw / n;
-        var maxTok = Math.max.apply(null, daily.map(function (d) { return d.tokens; }).concat([0.0001]));
-        var maxSpend = Math.max.apply(null, daily.map(function (d) { return d.spend; }).concat([0]));
-        var bw = Math.max(2, Math.min(30, slot * 0.56));
-        var spendW = Math.max(1.5, Math.min(12, bw * 0.32));
-        var s = ['<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Daily tokens and spend">'];
-        for (var g = 0; g <= 3; g++) {
-          var y = padT + ih * (1 - g / 3);
-          s.push('<line x1="' + padL + '" y1="' + y + '" x2="' + (W - padR) + '" y2="' + y + '" stroke="#2c241a" stroke-width="1"/>');
-          s.push('<text x="' + (padL - 8) + '" y="' + (y + 4) + '" fill="#a4947c" font-size="10.5" text-anchor="end">' + fmtTok(maxTok * g / 3) + '</text>');
+        var n = b.length, slot = iw / n;
+        var maxTok = Math.max.apply(null, b.map(function (d) { return d.tokens; }).concat([0.0001]));
+        var maxSpend = Math.max.apply(null, b.map(function (d) { return d.spend; }).concat([0]));
+        var bw = Math.max(2, Math.min(34, slot * 0.56));
+        var cx = function (i) { return padL + i * slot + slot / 2; };
+        var i, g, y;
+        var showBars = mode !== 'spend';
+        var showLine = mode === 'combined' || mode === 'spend';
+        var s = ['<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Daily burn">'];
+        for (g = 0; g <= 3; g++) {
+          y = padT + ih * (1 - g / 3);
+          s.push('<line x1="' + padL + '" y1="' + y + '" x2="' + (W - padR) + '" y2="' + y + '" stroke="rgba(255,255,255,0.06)" stroke-width="1"/>');
+          if (showBars) {
+            s.push('<text x="' + (padL - 7) + '" y="' + (y + 4) + '" fill="#8f8f98" font-size="10.5" text-anchor="end">' + fmtTok(maxTok * g / 3) + '</text>');
+          }
+          if (showLine && maxSpend > 0) {
+            s.push('<text x="' + (W - padR + 7) + '" y="' + (y + 4) + '" fill="#8f8f98" font-size="10.5" text-anchor="start">' + money(maxSpend * g / 3) + '</text>');
+          }
         }
-        daily.forEach(function (d, i) {
-          var x0 = padL + i * slot + (slot - bw - (maxSpend > 0 ? spendW : 0)) / 2;
-          var hTok = d.tokens > 0 ? Math.max(1, d.tokens / maxTok * ih) : 0;
-          if (hTok > 0) {
-            s.push('<rect class="tokbar" data-i="' + i + '" x="' + x0 + '" y="' + (padT + ih - hTok) +
-              '" width="' + bw + '" height="' + hTok + '" rx="2" fill="#ffb340" opacity="0.92"/>');
+        if (showBars) {
+          for (i = 0; i < n; i++) {
+            var d = b[i];
+            var hTot = d.tokens > 0 ? d.tokens / maxTok * ih : 0;
+            var hLocal = d.local > 0 ? Math.min(hTot, d.local / maxTok * ih) : 0;
+            var hProxy = Math.max(0, hTot - hLocal);
+            var x0 = cx(i) - bw / 2;
+            if (hProxy > 0) {
+              s.push('<rect class="proxybar" data-i="' + i + '" x="' + x0.toFixed(1) + '" y="' + (padT + ih - hTot).toFixed(1) +
+                '" width="' + bw.toFixed(1) + '" height="' + hProxy.toFixed(1) + '" rx="1.5" fill="#ffb340" opacity="0.92"/>');
+            }
+            if (hLocal > 0) {
+              s.push('<rect class="localbar" data-i="' + i + '" x="' + x0.toFixed(1) + '" y="' + (padT + ih - hLocal).toFixed(1) +
+                '" width="' + bw.toFixed(1) + '" height="' + hLocal.toFixed(1) + '" rx="1.5" fill="#34d399" opacity="0.9"/>');
+            }
           }
-          if (maxSpend > 0 && d.spend > 0) {
-            var hS = Math.max(1, d.spend / maxSpend * ih);
-            s.push('<rect class="spendbar" data-i="' + i + '" x="' + (x0 + bw + 1) + '" y="' + (padT + ih - hS) +
-              '" width="' + spendW + '" height="' + hS + '" rx="1.5" fill="#b06a1f" opacity="0.85"/>');
+        }
+        if (showLine && maxSpend > 0) {
+          var pts = [];
+          for (i = 0; i < n; i++) {
+            pts.push(cx(i).toFixed(1) + ',' + (padT + ih - b[i].spend / maxSpend * ih).toFixed(1));
           }
-        });
+          s.push('<polyline points="' + pts.join(' ') + '" fill="none" stroke="#fb7185" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" opacity="0.95"/>');
+          for (i = 0; i < n; i++) {
+            if (b[i].spend > 0) {
+              s.push('<circle cx="' + cx(i).toFixed(1) + '" cy="' + (padT + ih - b[i].spend / maxSpend * ih).toFixed(1) + '" r="2.4" fill="#fb7185"/>');
+            }
+          }
+        }
         var step = Math.max(1, Math.ceil(n / 7));
-        daily.forEach(function (d, i) {
-          if (i % step === 0 || i === n - 1) {
-            s.push('<text x="' + (padL + i * slot + slot / 2) + '" y="' + (H - 8) +
-              '" fill="#a4947c" font-size="10.5" text-anchor="middle">' + esc(dayLabel(d.date)) + '</text>');
-          }
-        });
+        for (i = 0; i < n; i += step) {
+          s.push('<text x="' + cx(i).toFixed(1) + '" y="' + (H - 8) + '" fill="#8f8f98" font-size="10.5" text-anchor="middle">' + esc(dayLabel(b[i].label)) + '</text>');
+        }
+        for (i = 0; i < n; i++) {
+          s.push('<rect class="hitbox" data-i="' + i + '" x="' + (padL + i * slot).toFixed(1) + '" y="' + padT +
+            '" width="' + slot.toFixed(1) + '" height="' + ih.toFixed(1) + '" fill="transparent"/>');
+        }
         s.push('</svg>');
         box.innerHTML = s.join('');
       }
-      function renderApps(rng, liveNames) {
-        var rows = rng.apps || [];
+      function cmp(sort) {
+        return function (a, b) {
+          if (sort.key === 'name') {
+            var an = String(a.name || '').toLowerCase(), bn = String(b.name || '').toLowerCase();
+            return sort.desc ? (an > bn ? -1 : an < bn ? 1 : 0) : (an < bn ? -1 : an > bn ? 1 : 0);
+          }
+          var av = a[sort.key] || 0, bv = b[sort.key] || 0;
+          return sort.desc ? bv - av : av - bv;
+        };
+      }
+      function renderApps(rng) {
+        var rows = (rng.apps || []).slice();
+        var q = ($('appsearch').value || '').toLowerCase();
+        if (q) rows = rows.filter(function (a) { return String(a.name || '').toLowerCase().indexOf(q) >= 0; });
+        rows.sort(cmp(appSort));
         if (!rows.length) { $('apps').innerHTML = '<div class="empty">No per-app data yet</div>'; return; }
-        var html = '<table><thead><tr><th>Application</th><th class="num">Usage</th><th class="num">Actual Burned</th><th style="width:38%">Share</th></tr></thead><tbody>';
+        var html = '<div class="tblwrap"><table><thead><tr>' +
+          '<th class="sortable" data-s="name" data-t="apps">Application</th>' +
+          '<th class="num sortable" data-s="tokens" data-t="apps">Usage</th>' +
+          '<th class="num sortable" data-s="spend" data-t="apps">Actual</th>' +
+          '<th style="width:28%">Share</th></tr></thead><tbody>';
         rows.forEach(function (a) {
           var pct = Math.max(0, Math.min(100, a.sharePct || 0));
-          var live = liveNames[a.name] ? ' <span class="badge">live now</span>' : '';
-          html += '<tr><td>' + esc(a.name) + live + '</td><td class="num">' + fmtTok(a.tokens) +
-            '</td><td class="num">' + money(a.spend) + '</td><td><div class="sharewrap"><div class="bar"><i style="width:' +
+          var la = liveBySrc[a.name];
+          var st = srcApp[a.name];
+          var badge = '';
+          if (la && (la.tokPerSec || 0) > 0) badge = ' <span class="badge live">' + fmtRate(la.tokPerSec) + ' tok/s</span>';
+          else if (st && st.running) badge = ' <span class="badge open">open</span>';
+          html += '<tr><td class="namecell"><div class="namewrap"><span class="nm" title="' + esc(a.name) + '">' + esc(a.name) + '</span>' + badge + '</div></td><td class="num">' + fmtTok(a.tokens) +
+            '</td><td class="num">' + moneyC(a.spend) + '</td><td><div class="sharewrap"><div class="bar"><i style="width:' +
             Math.max(1.5, pct).toFixed(1) + '%"></i></div><span class="pct">' + pct.toFixed(1) + '%</span></div></td></tr>';
         });
-        $('apps').innerHTML = html + '</tbody></table>';
+        $('apps').innerHTML = html + '</tbody></table></div>';
       }
       function renderModels(rng) {
-        var rows = rng.models || [];
+        var rows = (rng.models || []).slice();
+        var q = ($('modelsearch').value || '').toLowerCase();
+        if (q) rows = rows.filter(function (m) { return String(m.name || '').toLowerCase().indexOf(q) >= 0; });
+        rows.sort(cmp(modelSort));
         if (!rows.length) { $('models').innerHTML = '<div class="empty">No per-model data yet</div>'; return; }
-        var html = '<table><thead><tr><th>Model</th><th class="num">Tokens</th><th class="num">Direct List Price</th><th class="num">Actual Burned</th><th class="num">Savings</th></tr></thead><tbody>';
+        var html = '<div class="tblwrap"><table><thead><tr>' +
+          '<th class="sortable" data-s="name" data-t="models">Model</th>' +
+          '<th class="num sortable" data-s="tokens" data-t="models">Tokens</th>' +
+          '<th class="num">Share</th>' +
+          '<th class="num sortable" data-s="directEstimate" data-t="models">List Est.</th>' +
+          '<th class="num sortable" data-s="spend" data-t="models">Actual</th>' +
+          '<th class="num">Savings</th></tr></thead><tbody>';
         rows.forEach(function (m) {
+          var share = Math.max(0, Math.min(100, m.sharePct || 0));
+          var actual = (m.spend || 0) > 0 ? moneyC(m.spend) : '<span class="badge local">local</span>';
           var sav = m.savings || 0;
-          html += '<tr><td>' + esc(m.name) + '</td><td class="num">' + fmtTok(m.tokens) + '</td><td class="num">' +
-            money(m.directEstimate) + '</td><td class="num">' + money(m.spend) + '</td><td class="num' +
-            (sav > 0 ? ' sav-pos' : '') + '">' + money(sav) + '</td></tr>';
+          html += '<tr><td class="namecell"><div class="namewrap"><span class="nm" title="' + esc(m.name) + '">' + esc(m.name) + '</span></div></td><td class="num">' + fmtTok(m.tokens) +
+            '</td><td class="num">' + share.toFixed(1) + '%</td><td class="num">' + moneyC(m.directEstimate) +
+            '</td><td class="num">' + actual + '</td><td class="num' + (sav > 0 ? ' sav-pos' : '') + '">' +
+            moneyC(sav) + '</td></tr>';
         });
-        $('models').innerHTML = html + '</tbody></table>';
+        $('models').innerHTML = html + '</tbody></table></div>';
       }
       var tip = $('tooltip');
       var chartBox = $('chart');
       chartBox.addEventListener('mousemove', function (ev) {
-        var bar = ev.target.closest('[data-i]');
-        if (!bar || !data) { tip.style.display = 'none'; return; }
-        var daily = ((data.ranges[period] || {}).daily) || [];
-        var d = daily[Number(bar.getAttribute('data-i'))];
-        if (!d) { tip.style.display = 'none'; return; }
-        tip.innerHTML = '<b>' + esc(dayLabel(d.date)) + '</b><br>' + fmtTok(d.tokens) + ' tok · ' + money(d.spend) +
-          '<br>' + Math.round(d.requests) + ' reqs';
+        var hit = ev.target.closest('[data-i]');
+        if (!hit || !curBuckets.length) { tip.style.display = 'none'; return; }
+        var b = curBuckets[Number(hit.getAttribute('data-i'))];
+        if (!b) { tip.style.display = 'none'; return; }
+        tip.innerHTML = '<b>' + esc(b.label) + '</b><br>' + fmtTok(b.tokens) + ' tok' +
+          (b.proxy > 0 || b.local > 0 ? '<br>proxy ' + fmtTok(b.proxy) + ' · local ' + fmtTok(b.local) : '') +
+          '<br>' + moneyC(b.spend) + ' · ' + Math.round(b.requests) + ' reqs';
         tip.style.display = 'block';
-        tip.style.left = Math.min(window.innerWidth - 170, ev.clientX + 14) + 'px';
-        tip.style.top = Math.max(8, ev.clientY - 54) + 'px';
+        tip.style.left = Math.min(window.innerWidth - 190, ev.clientX + 14) + 'px';
+        tip.style.top = Math.max(8, ev.clientY - 64) + 'px';
       });
       chartBox.addEventListener('mouseleave', function () { tip.style.display = 'none'; });
       $('periods').addEventListener('click', function (ev) {
@@ -4599,8 +5608,25 @@ final class DashboardServer {
         if (!btn) return;
         period = btn.getAttribute('data-p');
         document.querySelectorAll('#periods button').forEach(function (b) { b.classList.toggle('on', b === btn); });
-        if (data) render(); else poll();
+        render();
       });
+      $('modes').addEventListener('click', function (ev) {
+        var btn = ev.target.closest('button[data-m]');
+        if (!btn) return;
+        mode = btn.getAttribute('data-m');
+        document.querySelectorAll('#modes button').forEach(function (b) { b.classList.toggle('on', b === btn); });
+        renderChart(range().daily || []);
+      });
+      document.body.addEventListener('click', function (ev) {
+        var th = ev.target.closest('th.sortable');
+        if (!th) return;
+        var key = th.getAttribute('data-s');
+        var sort = th.getAttribute('data-t') === 'apps' ? appSort : modelSort;
+        if (sort.key === key) { sort.desc = !sort.desc; } else { sort.key = key; sort.desc = true; }
+        render();
+      });
+      $('appsearch').addEventListener('input', function () { if (data) renderApps(range()); });
+      $('modelsearch').addEventListener('input', function () { if (data) renderModels(range()); });
       function poll() {
         fetch('/api/stats', { cache: 'no-store' }).then(function (r) {
           if (!r.ok) throw new Error('HTTP ' + r.status);
@@ -4608,11 +5634,11 @@ final class DashboardServer {
         }).then(function (json) {
           data = json;
           render();
-          $('refreshinfo').textContent = 'live · updated ' + new Date().toLocaleTimeString() + ' · refreshes every 3s';
+          $('refreshinfo').textContent = 'Live · updated ' + new Date().toLocaleTimeString();
         }).catch(function () {
           $('pill').className = 'pill t-off';
           $('pill').textContent = 'offline';
-          $('refreshinfo').textContent = 'reconnecting · refreshes every 3s';
+          $('refreshinfo').textContent = 'Live · retrying';
         });
       }
       poll();
@@ -4639,7 +5665,12 @@ extension AppDelegate {
             "fiveMinTokPerSec": rates.five.tokens / 300,
             "perHour": window.hasRecentLogs ? rates.perHour : 0,
             "fivePerHour": window.hasRecentLogs ? rates.fivePerHour : 0,
-            "offline": !window.hasRecentLogs || isOffline(at: window.now),
+            // "offline" means nothing is burning anywhere: the proxy is down AND no
+            // local source has recent activity either. proxyOffline/hasRecentLogs let
+            // the dashboard distinguish "proxy down, local traffic still flowing".
+            "offline": isOffline(at: window.now) && !window.hasRecentLogs,
+            "proxyOffline": isOffline(at: window.now),
+            "hasRecentLogs": window.hasRecentLogs,
             "statusText": proxyStatus(window),
         ]
         let liveApps: [[String: Any]] = rates.totals.groups
@@ -4648,10 +5679,11 @@ extension AppDelegate {
             .map { ["name": $0.name, "tokens": $0.totals.tokens, "spend": $0.totals.spend,
                     "tokPerSec": $0.totals.tokens / window.span] }
         var ranges: [String: Any] = [:]
-        for span in HistoryStore.Span.cycleOrder {
+        for span in HistoryStore.Span.cycleOrder + [.all] {
             ranges[span.rawValue] = dashboardRangeStats(span)
         }
-        let payload: [String: Any] = ["live": live, "liveApps": liveApps, "ranges": ranges]
+        let openApps = openAppsSnapshot(window: window, rates: rates)
+        let payload: [String: Any] = ["live": live, "liveApps": liveApps, "openApps": openApps, "ranges": ranges]
         guard JSONSerialization.isValidJSONObject(payload),
               let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]),
               let text = String(data: data, encoding: .utf8) else { return "{}" }
@@ -4659,28 +5691,49 @@ extension AppDelegate {
     }
 
     /// One period's rollup: range totals, per-app share, per-model direct-vs-actual
-    /// pricing, and a zero-filled chronological daily series for charting.
+    /// pricing, and a zero-filled chronological daily series for charting. `.all`
+    /// spans every stored day, anchored at the earliest known day and tolerant of
+    /// future-dated buckets (same convention as `chart(.all)`).
     private func dashboardRangeStats(_ span: HistoryStore.Span) -> [String: Any] {
         var cal = Calendar(identifier: .gregorian)
         cal.timeZone = TimeZone(identifier: "UTC")!
-        let end = cal.startOfDay(for: Date())
-        let first = cal.date(byAdding: .day, value: -(span.spanDays - 1), to: end) ?? end
+        let today = cal.startOfDay(for: Date())
+        let end: Date
+        let first: Date
+        if span == .all {
+            first = history.firstDay ?? today
+            end = max(today, history.days.keys.compactMap { HistoryStore.dayKey.date(from: $0) }.max() ?? today)
+        } else {
+            end = today
+            first = cal.date(byAdding: .day, value: -(span.spanDays - 1), to: end) ?? end
+        }
         var tokens = 0.0, completion = 0.0, spend = 0.0, requests = 0.0
+        var localTokens = 0.0, proxyTokens = 0.0
         var daily: [[String: Any]] = []
         var day = first
         while day <= end {
             let key = HistoryStore.dayKey.string(from: day)
             let rec = history.days[key]
             tokens += (rec?.tokens ?? 0) + (rec?.localTokens ?? 0)
+            proxyTokens += rec?.tokens ?? 0
+            localTokens += rec?.localTokens ?? 0
             completion += rec?.completion ?? 0
             spend += rec?.spend ?? 0
             requests += rec?.requests ?? 0
-            daily.append(["date": key, "tokens": (rec?.tokens ?? 0) + (rec?.localTokens ?? 0),
-                          "spend": rec?.spend ?? 0, "requests": rec?.requests ?? 0])
+            // Built key-by-key: a mixed-type literal here overflows the type-checker's
+            // expression budget inside this builder.
+            var entry: [String: Any] = [:]
+            entry["date"] = key
+            entry["tokens"] = (rec?.tokens ?? 0) + (rec?.localTokens ?? 0)
+            entry["proxyTokens"] = rec?.tokens ?? 0
+            entry["localTokens"] = rec?.localTokens ?? 0
+            entry["spend"] = rec?.spend ?? 0
+            entry["requests"] = rec?.requests ?? 0
+            daily.append(entry)
             guard let next = cal.date(byAdding: .day, value: 1, to: day) else { break }
             day = next
         }
-        let apps: [[String: Any]] = history.sourceLines(span).map {
+        let apps: [[String: Any]] = history.sourceLines(span, limit: Int.max).map {
             ["name": $0.name, "tokens": $0.tokens, "spend": $0.spend,
              "sharePct": tokens > 0 ? $0.tokens / tokens * 100 : 0]
         }
@@ -4718,7 +5771,8 @@ extension AppDelegate {
         let savings = max(0, directListPrice - attributedSpend)
         let coveragePct = spend > 0 ? attributedSpend / spend * 100 : (attributedSpend > 0 ? 100 : 0)
         return [
-            "tokens": tokens, "completion": completion, "spend": spend, "requests": requests,
+            "tokens": tokens, "proxyTokens": proxyTokens, "localTokens": localTokens,
+            "completion": completion, "spend": spend, "requests": requests,
             "directListPrice": directListPrice, "savings": savings,
             "savingsPct": directListPrice > 0 ? savings / directListPrice * 100 : 0,
             "coveragePct": coveragePct,
@@ -4767,6 +5821,7 @@ if CommandLine.arguments.contains("--once") {
     }
     delegate.poll()
     delegate.antigravity.scanNow()
+    delegate.localAgents.scanNow()
     for t in stride(from: 1.0, through: 14.0, by: 1.0) {
         DispatchQueue.main.asyncAfter(deadline: .now() + t) { delegate.poll() }
     }
@@ -4780,6 +5835,8 @@ if CommandLine.arguments.contains("--once") {
         print("requests tracked: \(delegate.litellm.reqs.count)  error: \(delegate.litellm.lastError ?? "none")")
         let agWindow = delegate.antigravity.totals(from: window.end.addingTimeInterval(-w), to: window.end).all
         print("antigravity: \(delegate.antigravity.stepCount) steps / \(bigFmt(delegate.antigravity.reqs.reduce(0) { $0 + $1.total })) tok (last \(Int(w))s: \(bigFmt(agWindow.tokens)) tok)\(delegate.antigravity.lastIssue.map { " — \($0)" } ?? "")")
+        let laWindow = delegate.localAgents.totals(from: window.end.addingTimeInterval(-w), to: window.end).all
+        print("local-agents: \(delegate.localAgents.stepCount) steps / \(bigFmt(delegate.localAgents.reqs.reduce(0) { $0 + $1.total })) tok (last \(Int(w))s: \(bigFmt(laWindow.tokens)) tok)\(delegate.localAgents.lastIssue.map { " — \($0)" } ?? "")")
         print("output (last \(Int(w))s): \(r.all.completion / w) tok/s  new: \(r.all.fresh / w)  total: \(r.all.tokens / w)")
         for (k, v) in r.groups.sorted(by: { $0.value.completion > $1.value.completion }) { print("  \(k): \(v.completion / w) tok/s out (total \(v.tokens / w))") }
         for (k, v) in r.groups2.sorted(by: { $0.value.completion > $1.value.completion }).prefix(5) { print("  model \(k): \(v.completion / w) tok/s out (total \(v.tokens / w))") }
