@@ -10,7 +10,7 @@
 
 [![macOS](https://img.shields.io/badge/macOS-13%2B-black?logo=apple&logoColor=white)](https://tokenburn.neural-forge.io)
 [![Swift](https://img.shields.io/badge/Swift-5-orange?logo=swift&logoColor=white)](/main.swift)
-[![Version](https://img.shields.io/badge/version-1.10-blue)](https://tokenburn.neural-forge.io)
+[![Version](https://img.shields.io/badge/version-2.0-blue)](https://tokenburn.neural-forge.io)
 [![Download](https://img.shields.io/badge/download-zip-success)](https://tokenburn.neural-forge.io/downloads/TokenBurn.zip)
 [![Stars](https://img.shields.io/github/stars/TJCurnutte/tokenburn?style=social)](https://github.com/TJCurnutte/tokenburn/stargazers)
 [![Donate](https://img.shields.io/badge/Donate-support-ffb340)](https://donate.stripe.com/4gM4gAf3J6SR1kjdB08k800)
@@ -39,41 +39,46 @@ One glance and you know: is this session a drip, a stream, or a firehose?
 
 ## 📦 What's Inside (One Menu, Zero Clutter)
 
-| Row in the menu | What it does |
+| Row in the popover | What it does |
 |---|---|
 | **Status pill** | Live tok/s and $/hr, updated every second |
-| **Tokens burned · period** | Day, week, month, or year — **click to cycle without closing** |
-| **Sparkline** | The selected period, charted live from local history |
-| **LiteLLM status** | Connection state + how recently the proxy was polled |
-| **Top models** | Up to 5 most-used models for the selected period |
-| **Open Dashboard…** `⌘D` | Built-in local dashboard (`127.0.0.1:48321`) with open-app status, daily dual-axis charts, all retained apps & models, direct-vs-actual cost, and CSV export |
-| **Refresh Now** `⌘R` | Repoll immediately (cancels a wedged fetch, too) |
-| **Copy Summary** `⌘C` | One-line snapshot: `output tok/s · burn tok/s · $/hr` |
-| **Export CSV…** / **Open History File** | Your data, your file, whenever you want it |
-| **Burn-spike alerts** | One local notification when uncached burn tops **200 tok/s and 3× the trailing 5-min average** |
+| **1D / 1W / 1M / 1Y pills** | Segmented selector inside the dark obsidian popover, updates in place |
+| **CoreGraphics burn chart** | Stacked Proxy (amber) + Local (emerald) bars from local history |
+| **Open & Live apps** | Shows running AI apps (`Antigravity`, `Factory`, `Grok Bot`, `Vilya`, `Codex`, `Claude`) and live streaming streams |
+| **Top models** | Top 5 most-used models for the selected period with proportional fill bars |
+| **LiteLLM status** | Connection dot + poll age (full proxy host in tooltip) |
+| **Open Dashboard…** `⌘D` | Built-in local dashboard (`127.0.0.1:48321`) with dual-axis charts, all retained apps & models, direct-vs-actual cost, and CSV export |
+| **Refresh** `⌘R` / **Copy** `⌘C` | Flashes in place without closing the popover |
+| **Export CSV…** / **History File** | Your data, your file, whenever you want it |
+| **Burn-spike alerts** | Local notification when uncached burn tops **200 tok/s & 3× 5m avg** OR **$/hr ≥ $5/hr**, naming the culprit app + model |
 | **Launch at Login** | Exactly what it says |
 
 <details>
-<summary><b>▸ The whole menu (it's short)</b></summary>
+<summary><b>▸ Inside the dark popover (it's compact)</b></summary>
 
 ```
-⚡ 156 tok/s · $0.52/hr          ← status pill
+⚡ ~45 tok/s · $0.0042/hr       ← status bar pill
 
-Tokens burned • 1 Week: 13.4M tok
-  ▁▂▃▅▆█▆▅▃▂
-click to cycle • day/week/month/year
-LiteLLM • polled 3s ago
-  Top models
-  claude-sonnet-4   6.8M tok · $4.20
-────────────────────────────
-Open Dashboard… ⌘D
-Refresh Now    ⌘R
-Copy Summary   ⌘C
-Export CSV…     Open History File
-Preferences…    Notification Settings…
-✓ Burn-spike alerts
-✓ Launch at Login
-Quit TokenBurn
+⚡ TokenBurn             ⚡ 38 tok/s · $0.0022/hr
+[ 1D ]  [ 1W ]  [ 1M ]  [ 1Y ]
+┌─────────────────────────────────────────┐
+│ TOKENS BURNED · 1 WEEK    $12.49 burned │
+│ 18.76B tok                 167.7k reqs  │
+│                            1.97B local  │
+│  ▄  ▆  ▄  █  ▇  █  ▆                    │
+└─────────────────────────────────────────┘
+OPEN & LIVE
+● Factory 28k/s   ● Antigravity 595.3M   ● Grok Bot cloud
+┌─────────────────────────────────────────┐
+│ TOP MODELS               TOKENS · SPEND │
+│ gemini-4-neon             936.2M  local │
+│ GLM-5.3                   814.0M  $0.47 │
+│ gemini-4-hydrogen         631.9M  local │
+└─────────────────────────────────────────┘
+● LiteLLM · polled 0s ago
+[ Open Dashboard… ⌘D ] [ Refresh ⌘R ] [ Copy ⌘C ]
+[Export CSV…] [History File] [Prefs… ⌘,] [Notifications…]
+[✓ Spike Alerts] [✓ Launch at Login]      [Quit ⌘Q]
 ```
 </details>
 

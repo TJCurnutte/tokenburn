@@ -10,7 +10,7 @@
 
 ## Get it
 
-- [Download TokenBurn](https://tokenburn.neural-forge.io/downloads/TokenBurn.zip): v1.10, zipped app bundle.
+- [Download TokenBurn](https://tokenburn.neural-forge.io/downloads/TokenBurn.zip): v2.0, zipped app bundle.
 - [SHA-256](https://tokenburn.neural-forge.io/downloads/TokenBurn.zip.sha256): verify the download before opening.
 - [Build from source](https://github.com/TJCurnutte/tokenburn#build-from-source): clone, then `./build.sh`.
 
@@ -18,18 +18,18 @@
 
 - [Live tok/s and $/hr](https://tokenburn.neural-forge.io/#features): generated tok/s and live cost-per-hour in the status bar, updated every second.
 - [Color-coded burn tiers](https://tokenburn.neural-forge.io/#features): the $/hr pill shifts from default ink under $1/hr to amber from $1 to $5/hr to red at $5/hr or above.
-- [Tokens burned](https://tokenburn.neural-forge.io/#features): click the summary row to cycle through the last day, week, month, or year.
-- [Sparkline](https://tokenburn.neural-forge.io/#features): the selected period charted live from your local history.
-- [Top 5 models](https://tokenburn.neural-forge.io/#features): the most used models for the selected period, with tokens and cost per model.
-- [Local dashboard](https://tokenburn.neural-forge.io/#features): Open Dashboard… (⌘D) opens a loopback-only dashboard on 127.0.0.1 comparing Direct API list price vs. actual burned, with per-application usage.
-- [Local agent tracking](https://tokenburn.neural-forge.io/#features): reads on-device telemetry from AI tools that bypass the proxy (e.g. Antigravity) and adds it to the live rate, burn history, and dashboard without double-counting LiteLLM traffic.
+- [Tokens burned](https://tokenburn.neural-forge.io/#features): switch 1D, 1W, 1M, or 1Y in the dark obsidian popover with a CoreGraphics stacked bar chart (Proxy + Local).
+- [Open & Live apps](https://tokenburn.neural-forge.io/#features): live status chips for running AI apps (Antigravity, Factory, Grok Bot, Vilya, Codex, Claude).
+- [Top 5 models](https://tokenburn.neural-forge.io/#features): the most used models for the selected period with proportional fill bars.
+- [Local dashboard](https://tokenburn.neural-forge.io/#features): Open Dashboard… (⌘D) opens a loopback-only dashboard on 127.0.0.1:48321 comparing Direct API list price vs. actual burned, with all retained apps/models and CSV export.
+- [Local agent tracking](https://tokenburn.neural-forge.io/#features): reads on-device telemetry from AI tools that bypass the proxy (Antigravity, Factory Direct, Codex, Claude Code) and merges it into the live rate, burn history, and dashboard without double-counting LiteLLM traffic.
 - [History](https://tokenburn.neural-forge.io/#features): daily totals stay on your Mac; exports to CSV.
 
 ## FAQ
 
-- [What is TokenBurn?](https://tokenburn.neural-forge.io/#faq): a free, open-source macOS menu bar app showing live LiteLLM usage.
+- [What is TokenBurn?](https://tokenburn.neural-forge.io/#faq): a free, open-source macOS menu bar app showing live LiteLLM and local AI app usage.
 - [How do I monitor LiteLLM token usage on macOS?](https://tokenburn.neural-forge.io/#faq): install, point it at your proxy URL, pick your LITELLM_API_KEY file.
 - [Does TokenBurn collect my data?](https://tokenburn.neural-forge.io/#faq): no — only your configured proxy, history stays local.
-- [What does the summary in the menu show?](https://tokenburn.neural-forge.io/#faq): tokens burned over the last day, week, month, or year — click to cycle; sparkline included.
+- [What does the summary in the menu show?](https://tokenburn.neural-forge.io/#faq): tokens burned across 1D/1W/1M/1Y, CoreGraphics stacked bars, open AI apps, and Top 5 models.
 - [How do I see what my AI agents are costing per hour?](https://tokenburn.neural-forge.io/#faq): the pill color-codes your live $/hr by burn tier — default ink under $1/hr, amber from $1 to $5/hr, red at $5/hr or above.
-- [Does TokenBurn include a local usage dashboard?](https://tokenburn.neural-forge.io/#faq): yes — a loopback-only dashboard on 127.0.0.1 opens from the menu bar (Open Dashboard…, ⌘D) with per-application usage, top models, and daily charts.
+- [Does TokenBurn include a local usage dashboard?](https://tokenburn.neural-forge.io/#faq): yes — a loopback-only dashboard on 127.0.0.1:48321 opens from the popover (Open Dashboard…, ⌘D) with open apps, daily charts, all models, and CSV export.

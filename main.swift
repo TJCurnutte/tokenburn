@@ -133,6 +133,10 @@ enum Config {
     // sustained across consecutive 1s ticks; at most one notification per cool-down.
     static let spikeFloorTokPerSec: Double = 200   // absolute floor; ignores small bursts
     static let spikeMultiplier: Double = 3         // and > 3x the trailing 5-min average
+    /// Hourly-cost trigger: alerts when the live (or trailing 5-min) burn reaches this
+    /// $/hr rate even while tok/s sits under the floor — a steady-state loop outlasting
+    /// the rate heuristics still bills real money, so the money rate is its own trigger.
+    static let spikeHourlyDollars: Double = 5.0
     static let spikeTicks = 2                      // sustained: 2 consecutive ticks
     static let spikeCooldown: TimeInterval = 30 * 60   // re-arm window between alerts
     static let notifWarmup: TimeInterval = 60      // no alerts during launch/wake warmup
@@ -2978,6 +2982,12 @@ final class HistoryStore {
         var rangeTok = 0.0
         var rangeSpend = 0.0
         var rangeReqs = 0.0
+        // Per-bucket proxy/local token split, bucketed identically to `bars` (tokens
+        // excludes the legacy grokTokens estimate by construction). The popover's
+        // CoreGraphics bar chart draws these two series stacked; empty for the
+        // empty-history Chart().
+        var proxyBuckets: [Double] = []
+        var localBuckets: [Double] = []
     }
 
     /// Memoized chart. The bucket range anchors to the current UTC day, so the cache
@@ -3009,6 +3019,8 @@ final class HistoryStore {
         // bucket; above that widths differ by ≤ 1 day.
         let count = min(30, max(1, span))
         var tok = [Double](repeating: 0, count: count)
+        var tokProxy = [Double](repeating: 0, count: count)
+        var tokLocal = [Double](repeating: 0, count: count)
         var spent = [Double](repeating: 0, count: count)
         var reqs = [Double](repeating: 0, count: count)
         for (key, rec) in days {
@@ -3017,6 +3029,8 @@ final class HistoryStore {
             guard off >= 0, off < span else { continue }
             let idx = min(off * count / span, count - 1)
             tok[idx] += rec.tokens + rec.localTokens
+            tokProxy[idx] += rec.tokens
+            tokLocal[idx] += rec.localTokens
             spent[idx] += rec.spend
             reqs[idx] += rec.requests
         }
@@ -3063,7 +3077,8 @@ final class HistoryStore {
             peakIdx = maxIdx
         }
         return Chart(bars: bars, summary: summary, peak: peak, caption: caption, peakIdx: peakIdx,
-                     rangeTok: rangeTok, rangeSpend: rangeSpend, rangeReqs: reqs.reduce(0, +))
+                     rangeTok: rangeTok, rangeSpend: rangeSpend, rangeReqs: reqs.reduce(0, +),
+                     proxyBuckets: tokProxy, localBuckets: tokLocal)
     }
 
     // MARK: - CSV export (L6/L20)
@@ -3118,6 +3133,36 @@ final class HistoryStore {
 }
 
 // MARK: - Burn-spike local notifications (L5)
+
+/// The spike decision and notification copy, kept free of UNUserNotificationCenter so
+/// the --once QA fixture can pin them directly (the fixture binary runs with --once,
+/// which disables the notifier itself).
+enum SpikeRules {
+    /// A spike is either a burn-rate outlier (uncached tok/s over an absolute floor AND
+    /// far above the trailing 5-min average) or a steady money burn: the live (or
+    /// trailing 5-min) $/hr rate reaching Config.spikeHourlyDollars even while tok/s
+    /// never crosses the rate floor — a cheap-but-billed loop outlasting the rate
+    /// heuristics still bills real money.
+    static func isSpike(burn: Double, fiveBurn: Double, perHour: Double, fivePerHour: Double) -> Bool {
+        let rateSpike = burn > Config.spikeFloorTokPerSec
+            && burn > fiveBurn * Config.spikeMultiplier
+        let hourlySpike = (perHour.isFinite && perHour >= Config.spikeHourlyDollars)
+            || (fivePerHour.isFinite && fivePerHour >= Config.spikeHourlyDollars)
+        return rateSpike || hourlySpike
+    }
+
+    /// Notification body: "culprit — N tok/s uncached · ~$X/hr". The culprit (top live
+    /// source · top model) leads when present; the money segment is omitted at/below
+    /// zero so a spend-free stream never reads "~$0.00/hr".
+    static func bodyText(burn: Double, perHour: Double, culprit: String?) -> String {
+        var text = ""
+        let name = culprit?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !name.isEmpty { text += name + " — " }
+        text += "\(fmt(burn)) tok/s uncached"
+        if perHour > 0 { text += " · ~\(money(perHour))/hr" }
+        return text
+    }
+}
 
 /// UNUserNotificationCenter plumbing for burn-spike alerts. Empirical constraints
 /// (verified on macOS 27 for this ad-hoc-signed LSUIElement app):
@@ -3204,9 +3249,13 @@ final class SpikeNotifier: NSObject, UNUserNotificationCenterDelegate {
 
     /// Called each 1s tick from refresh() with the live burn + trailing 5-min average.
     /// Maintains the 2-tick sustain and the 30-min cool-down; mutates state on main only.
-    func spikeTick(burn: Double, fiveBurn: Double, perHour: Double, warmup: Bool, offline: Bool) {
+    /// The sustained check covers both trigger paths: a steady-state $/hr loop must hold
+    /// across the same consecutive ticks a rate spike needs, so a one-tick accounting
+    /// blip can never fire the alert.
+    func spikeTick(burn: Double, fiveBurn: Double, perHour: Double, fivePerHour: Double,
+                   culprit: String?, warmup: Bool, offline: Bool) {
         guard !onceMode else { return }
-        // Menu toggle (default ON).
+        // Popover toggle (default ON).
         guard UserDefaults.standard.object(forKey: Config.spikeAlertsKey) == nil
                 || UserDefaults.standard.bool(forKey: Config.spikeAlertsKey) else {
             spikeStreak = 0
@@ -3217,9 +3266,8 @@ final class SpikeNotifier: NSObject, UNUserNotificationCenterDelegate {
             spikeStreak = 0
             return
         }
-        let isSpike = burn > Config.spikeFloorTokPerSec
-            && burn > fiveBurn * Config.spikeMultiplier
-        guard isSpike else {
+        guard SpikeRules.isSpike(burn: burn, fiveBurn: fiveBurn,
+                                 perHour: perHour, fivePerHour: fivePerHour) else {
             spikeStreak = 0
             return
         }
@@ -3229,13 +3277,13 @@ final class SpikeNotifier: NSObject, UNUserNotificationCenterDelegate {
         let now = Date()
         if let last = lastSpike, now.timeIntervalSince(last) < Config.spikeCooldown { return }
         lastSpike = now
-        post(burn: burn, perHour: perHour)
+        post(burn: burn, perHour: perHour, culprit: culprit)
     }
 
-    private func post(burn: Double, perHour: Double) {
+    private func post(burn: Double, perHour: Double, culprit: String?) {
         let content = UNMutableNotificationContent()
         content.title = "Token burn spike"
-        content.body = "\(fmt(burn)) tok/s uncached — ~\(money(perHour))/hr"
+        content.body = SpikeRules.bodyText(burn: burn, perHour: perHour, culprit: culprit)
         content.sound = .default
         let req = UNNotificationRequest(identifier: "burn-spike", content: content, trigger: nil)
         UNUserNotificationCenter.current().add(req) { err in
@@ -3251,200 +3299,1324 @@ final class SpikeNotifier: NSObject, UNUserNotificationCenterDelegate {
         completionHandler([.banner, .sound])
     }
 
-    // A click on the notification (default action) opens the TokenBurn menu: activate
-    // the app, then synthesize a click on the status item (verified working).
+    // A click on the notification (default action) opens the TokenBurn popover:
+    // activate the app, then show it against the status item.
     func userNotificationCenter(_ center: UNUserNotificationCenter,
                                 didReceive response: UNNotificationResponse,
                                 withCompletionHandler completionHandler: @escaping () -> Void) {
         DispatchQueue.main.async {
             NSApp.activate(ignoringOtherApps: true)
-            (NSApp.delegate as? AppDelegate)?.showMenuFromNotification()
+            (NSApp.delegate as? AppDelegate)?.showPopoverFromNotification()
         }
         completionHandler()
     }
 }
 
-// MARK: - Keep-open menu views
+// MARK: - Popover UI (dark obsidian redesign, v2.0)
 
-/// The tokens-burned summary line + period sparkline, drawn by one custom view set as
-/// an NSMenuItem.view. A view item's mouseDown never triggers the menu's auto-dismiss
-/// (the standard keep-open pattern), so cycling the period — the menu's primary
-/// interaction — cannot close the menu. Content is fed by the AppDelegate on menu
-/// open, on every 1s tick, and after each cycle click.
-final class SummaryBlockView: NSView {
-    var onCycle: (() -> Void)?
-    /// The exact attributed rows the view draws. Exposed for QA: the muted label run and
-    /// the systemOrange value run on the summary line, the amber-peak tint on the bars,
-    /// and the muted period-detail line under the bars.
-    private(set) var summaryAttr = NSAttributedString()
-    private(set) var barsAttr = NSAttributedString()
-    private(set) var detailAttr = NSAttributedString()
-
-    private static let side: CGFloat = 10
-    private static let pad: CGFloat = 5
-    private static let gap: CGFloat = 2
-
-    override var isFlipped: Bool { true }
-
-    /// Refresh the drawn content. The frame only ever grows within one open session:
-    /// the menu does not reflow while visible, so growing text must not be clipped by
-    /// a stale (smaller) frame. A nil (or empty) detail renders no third line.
-    func configure(summary: NSAttributedString, bars: NSAttributedString, detail: NSAttributedString? = nil) {
-        let detail = detail ?? NSAttributedString()
-        if summary.isEqual(summaryAttr) && bars.isEqual(barsAttr) && detail.isEqual(detailAttr) { return }
-        summaryAttr = summary
-        barsAttr = bars
-        detailAttr = detail
-        let width = max(summary.size().width, max(bars.size().width, detail.size().width)) + 2 * Self.side
-        let height = Self.pad + ceil(summary.size().height) + Self.gap + ceil(bars.size().height)
-                    + (detail.length > 0 ? Self.gap + ceil(detail.size().height) : 0) + Self.pad
-        if frame.size.width < width || frame.size.height < height {
-            frame.size = NSSize(width: max(frame.size.width, width), height: max(frame.size.height, height))
-        }
-        needsDisplay = true
+/// Design tokens for the popover, mirroring the dashboard's dark obsidian theme
+/// (#09090b/#111114/#17171c surfaces, #ffb340 amber, #34d399 emerald, #fb7185 rose).
+private enum TB {
+    static let panel = NSColor(srgbRed: 0x11/255.0, green: 0x11/255.0, blue: 0x14/255.0, alpha: 1)
+    static let card = NSColor(srgbRed: 0x17/255.0, green: 0x17/255.0, blue: 0x1c/255.0, alpha: 1)
+    static let line = NSColor.white.withAlphaComponent(0.08)
+    static let ink = NSColor(srgbRed: 0xf4/255.0, green: 0xf4/255.0, blue: 0xf5/255.0, alpha: 1)
+    static let muted = NSColor(srgbRed: 0x8f/255.0, green: 0x8f/255.0, blue: 0x98/255.0, alpha: 1)
+    static let amber = NSColor(srgbRed: 1.0, green: 0xb3/255.0, blue: 0x40/255.0, alpha: 1)
+    static let amberInk = NSColor(srgbRed: 0x24/255.0, green: 0x17/255.0, blue: 0x03/255.0, alpha: 1)
+    static let amberHover = NSColor(srgbRed: 1.0, green: 0xc2/255.0, blue: 0x62/255.0, alpha: 1)
+    static let amberPress = NSColor(srgbRed: 0xe6/255.0, green: 0x9c/255.0, blue: 0x2c/255.0, alpha: 1)
+    static let emerald = NSColor(srgbRed: 0x34/255.0, green: 0xd3/255.0, blue: 0x99/255.0, alpha: 1)
+    static let rose = NSColor(srgbRed: 0xfb/255.0, green: 0x71/255.0, blue: 0x85/255.0, alpha: 1)
+    static let overlay = NSColor(srgbRed: 0x11/255.0, green: 0x11/255.0, blue: 0x14/255.0, alpha: 0.86)
+    static let idleDot = NSColor.white.withAlphaComponent(0.25)
+    static let hoverFill = NSColor.white.withAlphaComponent(0.07)
+    static let pressedFill = NSColor.white.withAlphaComponent(0.12)
+    static func mono(_ size: CGFloat, _ weight: NSFont.Weight = .regular) -> NSFont {
+        NSFont.monospacedDigitSystemFont(ofSize: size, weight: weight)
     }
-
-    override func draw(_ dirtyRect: NSRect) {
-        summaryAttr.draw(at: NSPoint(x: Self.side, y: Self.pad))
-        let barsY = Self.pad + ceil(summaryAttr.size().height) + Self.gap
-        barsAttr.draw(at: NSPoint(x: Self.side, y: barsY))
-        if detailAttr.length > 0 {
-            detailAttr.draw(at: NSPoint(x: Self.side, y: barsY + ceil(barsAttr.size().height) + Self.gap))
-        }
+    static func sans(_ size: CGFloat, _ weight: NSFont.Weight = .regular) -> NSFont {
+        NSFont.systemFont(ofSize: size, weight: weight)
     }
-
-    override func mouseDown(with event: NSEvent) {
-        onCycle?()
+    static func micro(_ text: String) -> NSTextField {
+        let l = NSTextField(labelWithString: text)
+        l.translatesAutoresizingMaskIntoConstraints = false
+        l.font = sans(9.5, .semibold)
+        l.textColor = muted
+        return l
     }
-
-    // VoiceOver: the block reads as one static text element carrying the full summary
-    // ("Tokens burned · 1 Week: 13.42B tok" plus the period details), not a pair of
-    // shape glyphs.
-    override func isAccessibilityElement() -> Bool { true }
-    override func accessibilityRole() -> NSAccessibility.Role? { .staticText }
-    override func accessibilityLabel() -> String? { "Tokens burned" }
-    override func accessibilityValue() -> Any? {
-        detailAttr.length > 0 ? summaryAttr.string + " " + detailAttr.string : summaryAttr.string
+    static func label(_ text: String, size: CGFloat, color: NSColor,
+                      weight: NSFont.Weight = .regular, mono: Bool = false) -> NSTextField {
+        let l = NSTextField(labelWithString: text)
+        l.translatesAutoresizingMaskIntoConstraints = false
+        l.font = mono ? Self.mono(size, weight) : sans(size, weight)
+        l.textColor = color
+        return l
+    }
+    static func spacer() -> NSView {
+        let v = NSView()
+        v.setContentHuggingPriority(.init(1), for: .horizontal)
+        v.setContentHuggingPriority(.init(1), for: .vertical)
+        v.setContentCompressionResistancePriority(.init(1), for: .horizontal)
+        v.setContentCompressionResistancePriority(.init(1), for: .vertical)
+        return v
     }
 }
 
-/// The Refresh Now row as a custom view: the click routes to the same refresh path as
-/// the retained ⌘R key equivalent, without the menu's auto-dismiss, and the row
-/// briefly shows a "refreshing…" state as acknowledgment.
-final class RefreshRowView: NSView {
-    var onRefresh: (() -> Void)?
-    private(set) var refreshing = false
-    private(set) var normalAttr = NSAttributedString()
-    private(set) var refreshingAttr = NSAttributedString()
-
-    private static let side: CGFloat = 10
-    private static let pad: CGFloat = 4
-
-    override var isFlipped: Bool { true }
-
-    func configure(normal: NSAttributedString, refreshing: NSAttributedString) {
-        normalAttr = normal
-        refreshingAttr = refreshing
-        let width = max(normal.size().width, refreshing.size().width) + 2 * Self.side
-        let height = Self.pad + ceil(max(normal.size().height, refreshing.size().height)) + Self.pad
-        if frame.size.width < width || frame.size.height < height {
-            frame.size = NSSize(width: max(frame.size.width, width), height: max(frame.size.height, height))
-        }
-        needsDisplay = true
+/// Small drawn amber bolt (the dashboard brand mark) for the popover header.
+final class BoltView: NSView {
+    init(size: CGFloat) {
+        super.init(frame: NSRect(x: 0, y: 0, width: size, height: size))
+        translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            widthAnchor.constraint(equalToConstant: size),
+            heightAnchor.constraint(equalToConstant: size),
+        ])
     }
-
-    /// Brief visual acknowledgment of a refresh click; the status row updates in place
-    /// on the next tick as well. Reverts after ~1s even if no tick follows.
-    func flashRefreshing() {
-        refreshing = true
-        needsDisplay = true
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) { [weak self] in
-            self?.refreshing = false
-            self?.needsDisplay = true
-        }
-    }
-
+    required init?(coder: NSCoder) { fatalError("unsupported") }
     override func draw(_ dirtyRect: NSRect) {
-        refreshing ? refreshingAttr.draw(at: NSPoint(x: Self.side, y: Self.pad))
-                   : normalAttr.draw(at: NSPoint(x: Self.side, y: Self.pad))
+        let s = bounds.width
+        // The dashboard's bolt path (24x24 SVG box), y flipped for AppKit coordinates.
+        func pt(_ x: CGFloat, _ y: CGFloat) -> NSPoint {
+            NSPoint(x: x / 24 * s, y: (24 - y) / 24 * s)
+        }
+        let p = NSBezierPath()
+        p.move(to: pt(13, 2))
+        p.line(to: pt(4.5, 13.5))
+        p.line(to: pt(10, 13.5))
+        p.line(to: pt(9, 22))
+        p.line(to: pt(18, 10.5))
+        p.line(to: pt(12.4, 10.5))
+        p.close()
+        TB.amber.setFill()
+        p.fill()
+    }
+}
+
+/// A custom clickable pill used for every interactive element in the popover: rounded
+/// obsidian surface, hover highlight, pressed dimming, optional checkmark (toggles) and
+/// an optional trailing key hint. VoiceOver sees a real button (accessibilityRole +
+/// accessibilityPerformPress), so the custom chrome stays fully accessible.
+final class PillButton: NSView {
+    var onPress: (() -> Void)?
+    private(set) var title = ""
+    private(set) var keyHint = ""
+    private(set) var isChecked = false
+    private var axLabel = ""
+
+    private let label = NSTextField(labelWithString: "")
+    private let check = NSTextField(labelWithString: " ")
+    private var fill: NSColor
+    private var hoverFill: NSColor
+    private var pressedFill: NSColor
+    private var inkColor: NSColor
+    private var hintColor: NSColor
+    private let hoverInkColor: NSColor?
+    private let showsCheck: Bool
+    private var hover = false { didSet { syncLayer() } }
+    private var pressed = false { didSet { syncLayer() } }
+    private var tracking: NSTrackingArea?
+    private let checkWidth: NSLayoutConstraint
+
+    init(title: String,
+         fill: NSColor,
+         ink: NSColor,
+         hoverFill: NSColor,
+         pressedFill: NSColor? = nil,
+         corner: CGFloat = 7,
+         height: CGFloat = 26,
+         keyHint: String = "",
+         hintColor: NSColor? = nil,
+         showsCheck: Bool = false,
+         hoverInk: NSColor? = nil,
+         axLabel: String? = nil) {
+        self.fill = fill
+        self.hoverFill = hoverFill
+        self.pressedFill = pressedFill ?? hoverFill
+        self.inkColor = ink
+        self.hintColor = hintColor ?? TB.muted
+        self.hoverInkColor = hoverInk
+        self.showsCheck = showsCheck
+        self.checkWidth = check.widthAnchor.constraint(equalToConstant: showsCheck ? 13 : 0)
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.cornerRadius = corner
+        layer?.borderWidth = 1
+        layer?.borderColor = TB.line.cgColor
+        translatesAutoresizingMaskIntoConstraints = false
+        check.translatesAutoresizingMaskIntoConstraints = false
+        check.font = TB.sans(10.5, .bold)
+        check.textColor = TB.amber
+        label.translatesAutoresizingMaskIntoConstraints = false
+        label.font = TB.sans(12)
+        label.textColor = ink
+        label.usesSingleLineMode = true
+        label.maximumNumberOfLines = 1
+        label.lineBreakMode = .byTruncatingTail
+        label.setContentCompressionResistancePriority(.required, for: .horizontal)
+        let row = NSStackView(views: showsCheck ? [check, label] : [label])
+        row.orientation = .horizontal
+        row.alignment = .centerY
+        row.spacing = 2
+        row.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(row)
+        NSLayoutConstraint.activate([
+            row.centerXAnchor.constraint(equalTo: centerXAnchor),
+            row.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 9),
+            row.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -9),
+            row.centerYAnchor.constraint(equalTo: centerYAnchor),
+            heightAnchor.constraint(equalToConstant: height),
+            checkWidth,
+        ])
+        setTitle(title, hint: keyHint)
+        self.axLabel = axLabel ?? title
+        syncLayer()
     }
 
-    override func mouseDown(with event: NSEvent) {
-        onRefresh?()
+    required init?(coder: NSCoder) { fatalError("unsupported") }
+
+    func setTitle(_ text: String, hint: String? = nil) {
+        title = text
+        if let hint { keyHint = hint }
+        renderTitle()
+    }
+
+    func setInk(_ color: NSColor) {
+        inkColor = color
+        renderTitle()
+    }
+
+    func setColors(fill: NSColor, hoverFill: NSColor, pressedFill: NSColor, ink: NSColor) {
+        self.fill = fill
+        self.hoverFill = hoverFill
+        self.pressedFill = pressedFill
+        self.inkColor = ink
+        syncLayer()
+    }
+
+    func setChecked(_ on: Bool) {
+        isChecked = on
+        check.stringValue = on ? "✓" : " "
+    }
+
+    private func syncLayer() {
+        layer?.backgroundColor = (pressed ? pressedFill : hover ? hoverFill : fill).cgColor
+        renderTitle()
+    }
+
+    private func renderTitle() {
+        let ink = hoverInkColor != nil && (hover || pressed) ? hoverInkColor! : inkColor
+        let t = NSMutableAttributedString(string: title, attributes: [
+            .font: label.font ?? TB.sans(12),
+            .foregroundColor: ink,
+        ])
+        if !keyHint.isEmpty {
+            t.append(NSAttributedString(string: "  " + keyHint, attributes: [
+                .font: TB.sans(11),
+                .foregroundColor: hintColor,
+            ]))
+        }
+        label.attributedStringValue = t
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let existing = tracking { removeTrackingArea(existing) }
+        let area = NSTrackingArea(rect: .zero,
+                                  options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+                                  owner: self, userInfo: nil)
+        addTrackingArea(area)
+        tracking = area
+    }
+
+    override func mouseEntered(with event: NSEvent) { hover = true }
+    override func mouseExited(with event: NSEvent) { hover = false; pressed = false }
+
+    override func mouseDown(with event: NSEvent) { pressed = true }
+
+    override func mouseUp(with event: NSEvent) {
+        let inside = NSPointInRect(convert(event.locationInWindow, from: nil), bounds)
+        pressed = false
+        if inside { onPress?() }
     }
 
     override func isAccessibilityElement() -> Bool { true }
     override func accessibilityRole() -> NSAccessibility.Role? { .button }
-    override func accessibilityLabel() -> String? { refreshing ? "Refreshing" : "Refresh Now" }
+    override func accessibilityLabel() -> String? { axLabel }
+    override func accessibilityValue() -> Any? { showsCheck ? (isChecked ? "on" : "off") : nil }
+    override func accessibilityPerformPress() -> Bool { onPress?(); return true }
 }
 
-/// The Top 5 most-used models for the summary period, drawn by one custom view set as
-/// an NSMenuItem.view right above the actions separator. Like the summary block, a view
-/// item's mouseDown never triggers the menu's auto-dismiss, and content is fed in place
-/// by the AppDelegate (menu open, 1s tick, cycle click) — the menu's item structure
-/// never changes while open, so cycling between periods with 2 vs 5 models cannot
-/// add/remove rows. With no model usage in the period the view collapses to zero
-/// height, so the menu carries no empty row.
-final class TopModelsView: NSView {
-    /// The exact attributed rows the view draws. Exposed for QA: the muted "Top models"
-    /// header run and the monospaced per-model rows.
-    private(set) var headerAttr = NSAttributedString()
-    private(set) var rowAttrs: [NSAttributedString] = []
+/// The 1D/1W/1M/1Y period selector: four equal segments, the active one amber-filled
+/// with dark ink. Selecting a segment reports through onSelect without closing the
+/// popover.
+final class SegmentedPeriodBar: NSView {
+    var onSelect: ((HistoryStore.Span) -> Void)?
+    private(set) var buttons: [PillButton] = []
+    private(set) var selected: HistoryStore.Span = .week
+    private let order: [HistoryStore.Span] = HistoryStore.Span.cycleOrder
+    private static let labels: [HistoryStore.Span: String] = [.day: "1D", .week: "1W", .month: "1M", .year: "1Y"]
 
-    private static let side: CGFloat = 10
-    private static let pad: CGFloat = 4
-    private static let gap: CGFloat = 2
+    init() {
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        let row = NSStackView()
+        row.orientation = .horizontal
+        row.distribution = .fillEqually
+        row.spacing = 3
+        row.translatesAutoresizingMaskIntoConstraints = false
+        for span in order {
+            let b = PillButton(title: Self.labels[span] ?? "?",
+                               fill: .clear,
+                               ink: TB.muted,
+                               hoverFill: TB.hoverFill,
+                               pressedFill: TB.pressedFill,
+                               corner: 6,
+                               height: 22)
+            b.layer?.borderWidth = 0
+            b.onPress = { [weak self] in self?.select(span) }
+            buttons.append(b)
+            row.addArrangedSubview(b)
+        }
+        addSubview(row)
+        NSLayoutConstraint.activate([
+            row.leadingAnchor.constraint(equalTo: leadingAnchor),
+            row.trailingAnchor.constraint(equalTo: trailingAnchor),
+            row.topAnchor.constraint(equalTo: topAnchor),
+            row.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+        renderSelection()
+    }
+    required init?(coder: NSCoder) { fatalError("unsupported") }
 
-    override var isFlipped: Bool { true }
+    /// Programmatic/keyboard selection path; fires onSelect like a click does.
+    func select(_ span: HistoryStore.Span) {
+        selected = span
+        renderSelection()
+        onSelect?(span)
+    }
 
-    /// Refresh the drawn content. The frame only ever grows within one open session
-    /// (the menu does not reflow while visible — same constraint as SummaryBlockView),
-    /// so a period cycling into fewer rows leaves the extra height blank until the
-    /// next open. A nil header with no rows hides the view (zero height on first build).
-    func configure(header: NSAttributedString?, rows: [NSAttributedString]) {
-        let header = header ?? NSAttributedString()
-        let same = header.isEqual(headerAttr) && rows.elementsEqual(rowAttrs) { $0.isEqual($1) }
-        headerAttr = header
-        rowAttrs = rows
-        isHidden = header.length == 0 && rows.isEmpty
-        guard !same else { return }
-        if !isHidden {
-            let width = max(headerAttr.size().width, rows.map { $0.size().width }.max() ?? 0) + 2 * Self.side
-            let height = Self.pad + ceil(headerAttr.size().height) + Self.gap
-                        + rows.reduce(0) { $0 + ceil($1.size().height) }
-                        + CGFloat(max(0, rows.count - 1)) * Self.gap + Self.pad
-            if frame.size.width < width || frame.size.height < height {
-                frame.size = NSSize(width: max(frame.size.width, width), height: max(frame.size.height, height))
+    /// State-only refresh (no onSelect side effects); used when redrawing content.
+    func setSelected(_ span: HistoryStore.Span) {
+        selected = span
+        renderSelection()
+    }
+
+    private func renderSelection() {
+        for (i, b) in buttons.enumerated() {
+            let active = order[i] == selected
+            if active {
+                b.setColors(fill: TB.amber, hoverFill: TB.amberHover, pressedFill: TB.amberPress, ink: TB.amberInk)
+            } else {
+                b.setColors(fill: .clear, hoverFill: TB.hoverFill, pressedFill: TB.pressedFill, ink: TB.muted)
             }
         }
+    }
+}
+
+/// Rounded obsidian container for popover sections.
+class CardView: NSView {
+    let stack: NSStackView
+
+    init(edge: CGFloat = 10, spacing: CGFloat = 8) {
+        stack = NSStackView()
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.cornerRadius = 10
+        layer?.borderWidth = 1
+        layer?.borderColor = TB.line.cgColor
+        layer?.backgroundColor = TB.card.cgColor
+        translatesAutoresizingMaskIntoConstraints = false
+        stack.orientation = .vertical
+        stack.alignment = .width
+        stack.spacing = spacing
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: edge),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -edge),
+            stack.topAnchor.constraint(equalTo: topAnchor, constant: edge),
+            stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -edge),
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError("unsupported") }
+}
+
+/// CoreGraphics bar chart for the summary card: up to 30 crisp rounded vertical bars,
+/// proxy (amber) and local (emerald) stacked proportionally, the peak bucket accented
+/// brighter, empty buckets drawn as a faint tick so gaps read clearly.
+final class SparkChartView: NSView {
+    struct Model: Equatable {
+        var proxy: [Double] = []
+        var local: [Double] = []
+        var peakIdx = -1
+    }
+    private(set) var chartModel = Model()
+
+    init() {
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        heightAnchor.constraint(equalToConstant: 44).isActive = true
+    }
+    required init?(coder: NSCoder) { fatalError("unsupported") }
+
+    func configure(proxy: [Double], local: [Double], peakIdx: Int) {
+        chartModel = Model(proxy: proxy, local: local, peakIdx: peakIdx)
         needsDisplay = true
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        var y = Self.pad
-        if headerAttr.length > 0 {
-            headerAttr.draw(at: NSPoint(x: Self.side, y: y))
-            y += ceil(headerAttr.size().height) + Self.gap
+        let proxy = chartModel.proxy
+        let local = chartModel.local
+        let count = max(proxy.count, local.count)
+        let baseline = NSBezierPath(rect: NSRect(x: 0, y: 0, width: bounds.width, height: 1))
+        TB.line.setFill()
+        baseline.fill()
+        guard count > 0 else { return }
+        let slot = bounds.width / CGFloat(count)
+        let barW = max(2.0, min(14.0, slot * 0.62))
+        var maxTotal = 0.0
+        for i in 0..<count {
+            let p = i < proxy.count ? proxy[i] : 0
+            let l = i < local.count ? local[i] : 0
+            maxTotal = max(maxTotal, p + l)
         }
-        for row in rowAttrs {
-            row.draw(at: NSPoint(x: Self.side, y: y))
-            y += ceil(row.size().height) + Self.gap
+        let drawH = bounds.height - 3
+        for i in 0..<count {
+            let p = i < proxy.count ? proxy[i] : 0
+            let l = i < local.count ? local[i] : 0
+            let total = p + l
+            let x = CGFloat(i) * slot + (slot - barW) / 2
+            guard total > 0, maxTotal > 0 else {
+                let tick = NSRect(x: x, y: 0, width: max(2, barW), height: 2)
+                NSColor.white.withAlphaComponent(0.10).setFill()
+                NSBezierPath(roundedRect: tick, xRadius: 1, yRadius: 1).fill()
+                continue
+            }
+            let hTotal = CGFloat(total / maxTotal) * drawH
+            let hLocal = l > 0 ? CGFloat(l / total) * hTotal : 0
+            let hProxy = hTotal - hLocal
+            let isPeak = i == chartModel.peakIdx
+            if hProxy > 0 {
+                TB.amber.withAlphaComponent(isPeak ? 1.0 : 0.85).setFill()
+                NSBezierPath(roundedRect: NSRect(x: x, y: 1, width: barW, height: hProxy),
+                             xRadius: 2, yRadius: 2).fill()
+            }
+            if hLocal > 0 {
+                TB.emerald.withAlphaComponent(isPeak ? 1.0 : 0.90).setFill()
+                NSBezierPath(roundedRect: NSRect(x: x, y: 1 + hProxy, width: barW, height: hLocal),
+                             xRadius: 2, yRadius: 2).fill()
+            }
         }
-    }
-
-    // VoiceOver: the block reads as one static text element listing the period's most
-    // used models, not a set of loose rows.
-    override func isAccessibilityElement() -> Bool { true }
-    override func accessibilityRole() -> NSAccessibility.Role? { .staticText }
-    override func accessibilityLabel() -> String? { "Top models" }
-    override func accessibilityValue() -> Any? {
-        rowAttrs.map { $0.string }.joined(separator: "\n")
     }
 }
 
+/// The burn summary card: period micro-label, hero token total, right-aligned compact
+/// metrics (spend · requests · local), the CoreGraphics bar chart, and a bottom row
+/// (date range + peak/top detail).
+final class SummaryCardView: CardView {
+    let chart = SparkChartView()
+    private(set) var micro: NSTextField!
+    private(set) var hero: NSTextField!
+    private(set) var metricLabels: [NSTextField] = []
+    private(set) var rangeLabel: NSTextField!
+    private(set) var detailLabel: NSTextField!
+
+    init() {
+        super.init(edge: 10, spacing: 8)
+        micro = TB.micro("")
+        hero = TB.label("", size: 22, color: TB.amber, weight: .bold, mono: true)
+        hero.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        rangeLabel = TB.label("", size: 10.5, color: TB.muted, mono: true)
+        detailLabel = TB.label("", size: 10.5, color: TB.muted, mono: true)
+        detailLabel.alignment = .right
+        detailLabel.lineBreakMode = .byTruncatingTail
+        detailLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let leftCol = NSStackView(views: [micro, hero])
+        leftCol.orientation = .vertical
+        leftCol.alignment = .leading
+        leftCol.spacing = 0
+        let metricsCol = NSStackView()
+        metricsCol.orientation = .vertical
+        metricsCol.alignment = .trailing
+        metricsCol.spacing = 1
+        for _ in 0..<3 {
+            let l = TB.label("", size: 11, color: TB.muted, mono: true)
+            l.alignment = .right
+            metricLabels.append(l)
+            metricsCol.addArrangedSubview(l)
+        }
+        let topRow = NSStackView(views: [leftCol, TB.spacer(), metricsCol])
+        topRow.orientation = .horizontal
+        topRow.alignment = .top
+        topRow.spacing = 8
+        let bottomRow = NSStackView(views: [rangeLabel, TB.spacer(), detailLabel])
+        bottomRow.orientation = .horizontal
+        bottomRow.alignment = .centerY
+        bottomRow.spacing = 8
+        stack.addArrangedSubview(topRow)
+        stack.addArrangedSubview(chart)
+        stack.addArrangedSubview(bottomRow)
+    }
+
+    required init?(coder: NSCoder) { fatalError("unsupported") }
+
+    func update(microText: String, heroText: String, metrics: [(String, NSColor?)],
+                chart: HistoryStore.Chart, rangeText: String, detailText: String) {
+        micro.stringValue = microText
+        hero.stringValue = heroText
+        for (i, l) in metricLabels.enumerated() {
+            if i < metrics.count, !metrics[i].0.isEmpty {
+                l.stringValue = metrics[i].0
+                l.textColor = metrics[i].1 ?? TB.muted
+                l.isHidden = false
+            } else {
+                l.isHidden = true
+            }
+        }
+        self.chart.configure(proxy: chart.proxyBuckets, local: chart.localBuckets, peakIdx: chart.peakIdx)
+        rangeLabel.stringValue = rangeText
+        detailLabel.stringValue = detailText
+        detailLabel.isHidden = detailText.isEmpty
+    }
+}
+
+/// One open-app chip: status dot + name + compact live/today readout, with full
+/// details in the tooltip. Laid out purely with Auto Layout (same stack pattern as
+/// PillButton and ModelsCardView) so NSVisualEffectView never clips or drops it.
+final class AppChipView: NSView {
+    private(set) var nameText = ""
+    private(set) var readoutText = ""
+    private(set) var dotColor: NSColor = TB.idleDot
+    private(set) var isStreaming = false
+    private(set) var isActiveToday = false
+    private let dot = NSView()
+    private let name = NSTextField(labelWithString: "")
+    private let readout = NSTextField(labelWithString: "")
+
+    init() {
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.cornerRadius = 12
+        layer?.borderWidth = 1
+        layer?.borderColor = TB.line.cgColor
+        layer?.backgroundColor = TB.card.cgColor
+        translatesAutoresizingMaskIntoConstraints = false
+        dot.translatesAutoresizingMaskIntoConstraints = false
+        dot.wantsLayer = true
+        dot.layer?.cornerRadius = 3.5
+        name.translatesAutoresizingMaskIntoConstraints = false
+        name.font = TB.sans(11.5)
+        name.textColor = TB.ink
+        name.usesSingleLineMode = true
+        name.maximumNumberOfLines = 1
+        readout.translatesAutoresizingMaskIntoConstraints = false
+        readout.font = TB.mono(11)
+        readout.textColor = TB.muted
+        readout.usesSingleLineMode = true
+        readout.maximumNumberOfLines = 1
+        let row = NSStackView(views: [dot, name, readout])
+        row.orientation = .horizontal
+        row.alignment = .centerY
+        row.spacing = 6
+        row.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(row)
+        NSLayoutConstraint.activate([
+            dot.widthAnchor.constraint(equalToConstant: 7),
+            dot.heightAnchor.constraint(equalToConstant: 7),
+            row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+            row.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+            row.centerYAnchor.constraint(equalTo: centerYAnchor),
+            heightAnchor.constraint(equalToConstant: 24),
+        ])
+    }
+    required init?(coder: NSCoder) { fatalError("unsupported") }
+
+    func configure(_ app: [String: Any]) {
+        nameText = app["name"] as? String ?? ""
+        let streaming = app["streaming"] as? Bool ?? false
+        let running = app["running"] as? Bool ?? false
+        let todayTokens = app["todayTokens"] as? Double ?? 0
+        let todaySpend = app["todaySpend"] as? Double ?? 0
+        let tokPerSec = app["tokPerSec"] as? Double ?? 0
+        let mode = app["trackingMode"] as? String ?? "proxy"
+        isStreaming = streaming
+        isActiveToday = todayTokens > 0
+        name.stringValue = nameText
+        if streaming {
+            readoutText = fmt(tokPerSec) + "/s"
+        } else if todayTokens > 0 {
+            readoutText = bigFmt(todayTokens)
+        } else if mode == "cloud-only" {
+            readoutText = "cloud"
+        } else {
+            readoutText = ""
+        }
+        readout.stringValue = readoutText
+        readout.isHidden = readoutText.isEmpty
+        dotColor = streaming ? TB.emerald : (running || todayTokens > 0 ? TB.amber : TB.idleDot)
+        dot.layer?.backgroundColor = dotColor.cgColor
+        var tip = nameText
+        if todayTokens > 0 { tip += " · \(bigFmt(todayTokens)) tok today" }
+        if todaySpend > 0 { tip += " · \(money(todaySpend))" }
+        tip += " · tracking: \(mode)"
+        toolTip = tip
+    }
+
+    var desiredWidth: CGFloat {
+        let nameW = ceil(name.attributedStringValue.size().width)
+        let readW = readoutText.isEmpty ? 0 : ceil(readout.attributedStringValue.size().width) + 6
+        return 10 + 7 + 6 + nameW + readW + 10
+    }
+}
+
+/// The open & live apps strip: a vertical stack of Auto-Layout chip rows fed by
+/// openAppsSnapshot. Chips are reused in place (identity is stable across ticks)
+/// and the strip collapses cleanly when nothing is open, streaming, or active today.
+final class OpenAppsView: NSView {
+    private(set) var chips: [AppChipView] = []
+    private(set) var header: NSTextField!
+    private let rowsStack = NSStackView()
+    private var rowStacks: [NSStackView] = []
+    private var lastWidth: CGFloat = 408
+    private var lastLayoutSig = ""
+    private static let gap: CGFloat = 6
+
+    init() {
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        header = TB.micro("OPEN & LIVE")
+        rowsStack.orientation = .vertical
+        rowsStack.alignment = .leading
+        rowsStack.spacing = Self.gap
+        rowsStack.translatesAutoresizingMaskIntoConstraints = false
+        let outer = NSStackView(views: [header, rowsStack])
+        outer.orientation = .vertical
+        outer.alignment = .leading
+        outer.spacing = 6
+        outer.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(outer)
+        NSLayoutConstraint.activate([
+            outer.leadingAnchor.constraint(equalTo: leadingAnchor),
+            outer.trailingAnchor.constraint(equalTo: trailingAnchor),
+            outer.topAnchor.constraint(equalTo: topAnchor),
+            outer.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+        isHidden = true
+    }
+    required init?(coder: NSCoder) { fatalError("unsupported") }
+
+    var isEmpty: Bool { chips.isEmpty }
+
+    func update(_ apps: [[String: Any]]) {
+        var visible = apps.filter {
+            ($0["running"] as? Bool == true) || ($0["streaming"] as? Bool == true)
+                || (($0["todayTokens"] as? Double ?? 0) > 0)
+        }
+        visible.sort {
+            let rank: ([String: Any]) -> Int = {
+                $0["streaming"] as? Bool == true ? 4 : ($0["running"] as? Bool == true ? 2 : 0)
+            }
+            let r0 = rank($0), r1 = rank($1)
+            if r0 != r1 { return r0 > r1 }
+            return ($0["todayTokens"] as? Double ?? 0) > ($1["todayTokens"] as? Double ?? 0)
+        }
+        while chips.count > visible.count { chips.removeLast().removeFromSuperview() }
+        while chips.count < visible.count { chips.append(AppChipView()) }
+        for (i, app) in visible.enumerated() { chips[i].configure(app) }
+        isHidden = visible.isEmpty
+        relayout(width: lastWidth)
+    }
+
+    func prepare(width: CGFloat) {
+        guard width > 0 else { return }
+        lastWidth = width
+        relayout(width: width)
+    }
+
+    private func relayout(width: CGFloat) {
+        guard width > 0 else { return }
+        let sig = "\(Int(width))|" + chips.map { "\($0.nameText):\($0.readoutText)" }.joined(separator: ",")
+        guard sig != lastLayoutSig else { return }
+        lastLayoutSig = sig
+        for row in rowStacks {
+            for v in row.arrangedSubviews { row.removeArrangedSubview(v) }
+            rowsStack.removeArrangedSubview(row)
+            row.removeFromSuperview()
+        }
+        rowStacks.removeAll()
+        guard !chips.isEmpty else { return }
+        var curRow: NSStackView?
+        var x: CGFloat = 0
+        for c in chips {
+            let w = min(c.desiredWidth, width)
+            if curRow == nil || (x > 0 && x + w > width) {
+                let r = NSStackView()
+                r.orientation = .horizontal
+                r.alignment = .centerY
+                r.spacing = Self.gap
+                rowsStack.addArrangedSubview(r)
+                rowStacks.append(r)
+                curRow = r
+                x = 0
+            }
+            curRow?.addArrangedSubview(c)
+            x += w + Self.gap
+        }
+    }
+}
+
+/// One model row: subtle proportional amber fill behind a truncated short name, with
+/// strictly right-aligned tokens and spend/local columns.
+final class ModelBarRowView: NSView {
+    private(set) var nameLabel: NSTextField!
+    private(set) var tokenLabel: NSTextField!
+    private(set) var spendLabel: NSTextField!
+    private(set) var fillFraction: Double = 0
+    private(set) var isLocal = false
+    private let fill = NSView()
+
+    init() {
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        heightAnchor.constraint(equalToConstant: 22).isActive = true
+        fill.wantsLayer = true
+        fill.layer?.backgroundColor = TB.amber.withAlphaComponent(0.10).cgColor
+        fill.layer?.cornerRadius = 4
+        addSubview(fill)
+        nameLabel = TB.label("", size: 12, color: TB.ink)
+        nameLabel.usesSingleLineMode = true
+        nameLabel.maximumNumberOfLines = 1
+        nameLabel.lineBreakMode = .byTruncatingTail
+        nameLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        tokenLabel = TB.label("", size: 12, color: TB.ink, mono: true)
+        tokenLabel.usesSingleLineMode = true
+        tokenLabel.alignment = .right
+        spendLabel = TB.label("", size: 11.5, color: TB.muted, mono: true)
+        spendLabel.usesSingleLineMode = true
+        spendLabel.alignment = .right
+        addSubview(nameLabel)
+        addSubview(tokenLabel)
+        addSubview(spendLabel)
+        NSLayoutConstraint.activate([
+            nameLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+            nameLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
+            nameLabel.trailingAnchor.constraint(lessThanOrEqualTo: tokenLabel.leadingAnchor, constant: -8),
+            tokenLabel.widthAnchor.constraint(equalToConstant: 58),
+            tokenLabel.trailingAnchor.constraint(equalTo: spendLabel.leadingAnchor, constant: -10),
+            tokenLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
+            spendLabel.widthAnchor.constraint(equalToConstant: 62),
+            spendLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+            spendLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+    }
+    required init?(coder: NSCoder) { fatalError("unsupported") }
+
+    func update(name: String, tokens: String, spend: String, local: Bool, fill fraction: Double) {
+        nameLabel.stringValue = name
+        tokenLabel.stringValue = tokens
+        spendLabel.stringValue = spend
+        isLocal = local
+        spendLabel.textColor = local ? TB.muted : TB.ink
+        fillFraction = fraction
+        needsDisplay = true
+        needsLayout = true
+    }
+
+    override func layout() {
+        super.layout()
+        fill.frame = NSRect(x: 0, y: 0, width: max(0, bounds.width * CGFloat(fillFraction)), height: bounds.height)
+    }
+}
+
+/// Top-5 models for the period. Rows are reused in place; with no models in the period
+/// the card hides so the popover reflows with zero dead space.
+final class ModelsCardView: CardView {
+    private(set) var rows: [ModelBarRowView] = []
+    private(set) var headerLabel: NSTextField!
+    private(set) var columnLabel: NSTextField!
+
+    init() {
+        super.init(edge: 10, spacing: 6)
+        headerLabel = TB.micro("TOP MODELS")
+        columnLabel = TB.micro("TOKENS · SPEND")
+        columnLabel.alignment = .right
+        let headerRow = NSStackView(views: [headerLabel, TB.spacer(), columnLabel])
+        headerRow.orientation = .horizontal
+        headerRow.alignment = .centerY
+        headerRow.spacing = 8
+        stack.addArrangedSubview(headerRow)
+        headerRow.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+    }
+    required init?(coder: NSCoder) { fatalError("unsupported") }
+
+    func update(_ models: [HistoryStore.ModelTotal]) {
+        while rows.count > models.count { rows.removeLast().removeFromSuperview() }
+        while rows.count < models.count {
+            let r = ModelBarRowView()
+            rows.append(r)
+            stack.addArrangedSubview(r)
+            r.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        }
+        let maxTokens = models.map { $0.tokens }.max() ?? 0
+        for (i, m) in models.enumerated() {
+            rows[i].update(name: AppDelegate.shortModelName(m.name), tokens: bigFmt(m.tokens),
+                           spend: m.spend > 0 ? money(m.spend) : "local",
+                           local: m.spend <= 0,
+                           fill: maxTokens > 0 ? m.tokens / maxTokens : 0)
+        }
+        isHidden = models.isEmpty
+    }
+}
+
+/// The connection status strip: colored dot + text (no hostname — that lives in the
+/// tooltip) plus the full connection details on hover.
+final class StatusStripView: NSView {
+    enum State { case healthy, reconnecting, attention }
+    private(set) var label: NSTextField!
+    private(set) var state: State = .healthy
+    private let dot = NSView()
+
+    init() {
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        dot.translatesAutoresizingMaskIntoConstraints = false
+        dot.wantsLayer = true
+        dot.layer?.cornerRadius = 3.5
+        label = TB.label("", size: 11, color: TB.muted, mono: true)
+        label.usesSingleLineMode = true
+        label.maximumNumberOfLines = 1
+        label.lineBreakMode = .byTruncatingTail
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        addSubview(dot)
+        addSubview(label)
+        NSLayoutConstraint.activate([
+            dot.leadingAnchor.constraint(equalTo: leadingAnchor),
+            dot.centerYAnchor.constraint(equalTo: centerYAnchor),
+            dot.widthAnchor.constraint(equalToConstant: 7),
+            dot.heightAnchor.constraint(equalToConstant: 7),
+            label.leadingAnchor.constraint(equalTo: dot.trailingAnchor, constant: 7),
+            label.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor),
+            label.centerYAnchor.constraint(equalTo: centerYAnchor),
+            heightAnchor.constraint(equalToConstant: 18),
+        ])
+    }
+    required init?(coder: NSCoder) { fatalError("unsupported") }
+
+    func update(text: String, state: State, tooltip: String) {
+        self.state = state
+        label.stringValue = text
+        label.textColor = state == .attention ? TB.rose : TB.muted
+        dot.layer?.backgroundColor = (state == .healthy ? TB.emerald
+                                      : state == .reconnecting ? TB.amber : TB.rose).cgColor
+        toolTip = tooltip
+    }
+}
+
+/// Conditional warning banner (deep-sweep issue: amber; malformed baseURL override: rose).
+final class WarningBannerView: NSView {
+    private let icon = TB.label("⚠︎", size: 11, color: TB.amber, weight: .bold)
+    private let label = NSTextField(labelWithString: "")
+
+    init() {
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.cornerRadius = 8
+        layer?.borderWidth = 1
+        translatesAutoresizingMaskIntoConstraints = false
+        icon.translatesAutoresizingMaskIntoConstraints = false
+        label.translatesAutoresizingMaskIntoConstraints = false
+        label.font = TB.sans(11)
+        label.usesSingleLineMode = true
+        label.maximumNumberOfLines = 1
+        label.lineBreakMode = .byTruncatingTail
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        addSubview(icon)
+        addSubview(label)
+        NSLayoutConstraint.activate([
+            icon.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
+            icon.centerYAnchor.constraint(equalTo: centerYAnchor),
+            label.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 5),
+            label.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -8),
+            label.centerYAnchor.constraint(equalTo: centerYAnchor),
+            heightAnchor.constraint(equalToConstant: 20),
+        ])
+        isHidden = true
+    }
+    required init?(coder: NSCoder) { fatalError("unsupported") }
+
+    func update(_ text: String, rose: Bool) {
+        let tint = rose ? TB.rose : TB.amber
+        label.stringValue = text
+        label.textColor = tint
+        icon.textColor = tint
+        layer?.backgroundColor = tint.withAlphaComponent(0.12).cgColor
+        layer?.borderColor = tint.withAlphaComponent(0.35).cgColor
+        isHidden = text.isEmpty
+    }
+}
+
+/// One immutable snapshot of everything the popover renders. Built by the AppDelegate
+/// on the 1s tick and on open; a pure value over app state, so tests can construct and
+/// feed it directly.
+struct PopoverDisplay {
+    var rateText: String = ""
+    var rateTooltip: String = ""
+    var period: HistoryStore.Span = .week
+    var microText: String = ""
+    var heroText: String = ""
+    var metrics: [(String, NSColor?)] = []
+    var chart: HistoryStore.Chart = HistoryStore.Chart()
+    var rangeText: String = ""
+    var detailText: String = ""
+    var models: [HistoryStore.ModelTotal] = []
+    var openApps: [[String: Any]] = []
+    var statusText: String = ""
+    var statusState: StatusStripView.State = .healthy
+    var statusTooltip: String = ""
+    var spikeAlertsOn: Bool = true
+    var launchAtLogin: Bool = false
+    var warningDeep: String? = nil
+    var warningBase: String? = nil
+}
+
+/// Content of the TokenBurn status popover: a fixed-width (384pt) dark obsidian panel
+/// with a live summary card, open-apps strip, top-models card, status strip and
+/// controls. Self-sizing: every update recomputes preferredContentSize so the popover
+/// hugs its content with no dead space.
+final class PopoverViewController: NSViewController {
+    static let width: CGFloat = 432
+    private static let margin: CGFloat = 12
+
+    private(set) var stack: NSStackView!
+    private(set) var brandLabel: NSTextField!
+    private(set) var ratePill: NSTextField!
+    private(set) var periodBar: SegmentedPeriodBar!
+    private(set) var summaryCard: SummaryCardView!
+    private(set) var openApps: OpenAppsView!
+    private(set) var modelsCard: ModelsCardView!
+    private(set) var statusStrip: StatusStripView!
+    private(set) var deepWarning: WarningBannerView!
+    private(set) var baseWarning: WarningBannerView!
+    private(set) var dashboardButton: PillButton!
+    private(set) var refreshButton: PillButton!
+    private(set) var copyButton: PillButton!
+    private(set) var exportButton: PillButton!
+    private(set) var historyButton: PillButton!
+    private(set) var prefsButton: PillButton!
+    private(set) var notifButton: PillButton!
+    private(set) var spikeToggle: PillButton!
+    private(set) var loginToggle: PillButton!
+    private(set) var quitButton: PillButton!
+
+    var onPeriod: ((HistoryStore.Span) -> Void)?
+    var onDashboard: (() -> Void)?
+    var onRefresh: (() -> Void)?
+    var onCopy: (() -> Void)?
+    var onExport: (() -> Void)?
+    var onHistory: (() -> Void)?
+    var onPrefs: (() -> Void)?
+    var onNotif: (() -> Void)?
+    var onSpikeToggle: (() -> Void)?
+    var onLoginToggle: (() -> Void)?
+    var onQuit: (() -> Void)?
+
+    var onSizeChange: ((NSSize) -> Void)?
+
+    private var contentWidth: CGFloat { Self.width - 2 * Self.margin }
+
+    override func loadView() {
+        view = makeRootView()
+    }
+
+    func update(_ display: PopoverDisplay) {
+        loadViewIfNeeded()
+        setRateText(display.rateText)
+        ratePill.toolTip = display.rateTooltip
+        periodBar.setSelected(display.period)
+        summaryCard.update(microText: display.microText,
+                           heroText: display.heroText,
+                           metrics: display.metrics,
+                           chart: display.chart,
+                           rangeText: display.rangeText,
+                           detailText: display.detailText)
+        openApps.update(display.openApps)
+        modelsCard.update(display.models)
+        statusStrip.update(text: display.statusText,
+                           state: display.statusState,
+                           tooltip: display.statusTooltip)
+        deepWarning.update(display.warningDeep ?? "", rose: false)
+        baseWarning.update(display.warningBase ?? "", rose: true)
+        syncToggles(spikeOn: display.spikeAlertsOn, loginOn: display.launchAtLogin)
+        relayout()
+    }
+
+    func syncToggles(spikeOn: Bool, loginOn: Bool) {
+        spikeToggle?.setChecked(spikeOn)
+        loginToggle?.setChecked(loginOn)
+    }
+
+    func flashRefreshing() {
+        flash(refreshButton, to: "Refreshing…", backTo: "Refresh", hint: "⌘R")
+    }
+
+    func flashCopied() {
+        flash(copyButton, to: "Copied!", backTo: "Copy", hint: "⌘C")
+    }
+
+    /// Identity signature of the rendered structure: card containers plus model rows.
+    /// Stable across in-place ticks (no rebuilds), so QA can pin "structure frozen".
+    func structureIDs() -> [ObjectIdentifier] {
+        var ids = [ObjectIdentifier(summaryCard), ObjectIdentifier(openApps),
+                   ObjectIdentifier(modelsCard), ObjectIdentifier(statusStrip)]
+        ids += modelsCard.rows.map { ObjectIdentifier($0) }
+        return ids
+    }
+
+    private func flash(_ button: PillButton, to: String, backTo: String, hint: String) {
+        button.setTitle(to, hint: hint)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) { [weak button] in
+            button?.setTitle(backTo, hint: hint)
+        }
+    }
+
+    private func relayout() {
+        openApps.prepare(width: contentWidth)
+        let height = ceil(stack.fittingSize.height) + 2 * Self.margin
+        let size = NSSize(width: Self.width, height: max(height, 120))
+        if preferredContentSize != size {
+            preferredContentSize = size
+            onSizeChange?(size)
+        }
+    }
+
+    private func setRateText(_ text: String) {
+        let bolt = "\u{26A1}\u{FE0E}"
+        let warn = "\u{26A0}\u{FE0E}"
+        let dot = "·"
+        let pill = NSMutableAttributedString()
+        let valueFont = TB.mono(11, .semibold)
+        func run(_ s: String, _ color: NSColor) {
+            pill.append(NSAttributedString(string: s, attributes: [.font: valueFont, .foregroundColor: color]))
+        }
+        if text.hasPrefix(bolt) {
+            run(bolt, TB.amber)
+            run(String(text.dropFirst(bolt.count)), TB.ink)
+        } else if text.hasPrefix(dot) {
+            run(dot, TB.amber)
+            run(String(text.dropFirst(dot.count)), TB.ink)
+        } else if text.hasPrefix(warn) {
+            run(warn, TB.rose)
+            run(String(text.dropFirst(warn.count)), TB.ink)
+        } else {
+            run(text, TB.muted)
+        }
+        ratePill.attributedStringValue = pill
+    }
+
+    private func makeRootView() -> NSVisualEffectView {
+        let effect = NSVisualEffectView(frame: NSRect(x: 0, y: 0, width: Self.width, height: 120))
+        effect.material = .hudWindow
+        effect.blendingMode = .behindWindow
+        effect.state = .active
+        effect.appearance = NSAppearance(named: .darkAqua)
+
+        let overlay = NSView()
+        overlay.wantsLayer = true
+        overlay.translatesAutoresizingMaskIntoConstraints = false
+        overlay.layer?.backgroundColor = TB.overlay.cgColor
+        overlay.layer?.cornerRadius = 10
+        overlay.layer?.borderWidth = 1
+        overlay.layer?.borderColor = TB.line.cgColor
+        effect.addSubview(overlay)
+        NSLayoutConstraint.activate([
+            overlay.leadingAnchor.constraint(equalTo: effect.leadingAnchor),
+            overlay.trailingAnchor.constraint(equalTo: effect.trailingAnchor),
+            overlay.topAnchor.constraint(equalTo: effect.topAnchor),
+            overlay.bottomAnchor.constraint(equalTo: effect.bottomAnchor),
+        ])
+
+        stack = NSStackView()
+        stack.orientation = .vertical
+        stack.alignment = .width
+        stack.spacing = 10
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        effect.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: effect.leadingAnchor, constant: Self.margin),
+            stack.trailingAnchor.constraint(equalTo: effect.trailingAnchor, constant: -Self.margin),
+            stack.topAnchor.constraint(equalTo: effect.topAnchor, constant: Self.margin),
+            stack.bottomAnchor.constraint(equalTo: effect.bottomAnchor, constant: -Self.margin),
+            effect.widthAnchor.constraint(equalToConstant: Self.width),
+        ])
+
+        buildHeader()
+        buildCards()
+        buildStatus()
+        buildFooter()
+        for child in stack.arrangedSubviews {
+            child.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        }
+        return effect
+    }
+
+    private func buildHeader() {
+        let bolt = BoltView(size: 13)
+        brandLabel = TB.label("TokenBurn", size: 14, color: TB.ink, weight: .bold)
+        ratePill = TB.label("", size: 11, color: TB.ink, weight: .semibold, mono: true)
+        ratePill.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        periodBar = SegmentedPeriodBar()
+        periodBar.onSelect = { [weak self] span in self?.onPeriod?(span) }
+        let header = NSStackView(views: [bolt, brandLabel, TB.spacer(), ratePill])
+        header.orientation = .horizontal
+        header.alignment = .centerY
+        header.spacing = 7
+        stack.addArrangedSubview(header)
+        stack.addArrangedSubview(periodBar)
+    }
+
+    private func buildCards() {
+        summaryCard = SummaryCardView()
+        stack.addArrangedSubview(summaryCard)
+        openApps = OpenAppsView()
+        stack.addArrangedSubview(openApps)
+        modelsCard = ModelsCardView()
+        stack.addArrangedSubview(modelsCard)
+    }
+
+    private func buildStatus() {
+        statusStrip = StatusStripView()
+        stack.addArrangedSubview(statusStrip)
+        deepWarning = WarningBannerView()
+        stack.addArrangedSubview(deepWarning)
+        baseWarning = WarningBannerView()
+        stack.addArrangedSubview(baseWarning)
+    }
+
+    private func buildFooter() {
+        dashboardButton = PillButton(title: "Open Dashboard…",
+                                     fill: TB.amber, ink: TB.amberInk,
+                                     hoverFill: TB.amberHover, pressedFill: TB.amberPress,
+                                     corner: 8, height: 30, keyHint: "⌘D",
+                                     hintColor: TB.amberInk.withAlphaComponent(0.70),
+                                     axLabel: "Open Dashboard…")
+        dashboardButton.onPress = { [weak self] in self?.onDashboard?() }
+        refreshButton = PillButton(title: "Refresh", fill: TB.card, ink: TB.ink,
+                                   hoverFill: TB.hoverFill, pressedFill: TB.pressedFill,
+                                   corner: 8, height: 30, keyHint: "⌘R",
+                                   axLabel: "Refresh Now")
+        refreshButton.onPress = { [weak self] in self?.onRefresh?() }
+        copyButton = PillButton(title: "Copy", fill: TB.card, ink: TB.ink,
+                                hoverFill: TB.hoverFill, pressedFill: TB.pressedFill,
+                                corner: 8, height: 30, keyHint: "⌘C",
+                                axLabel: "Copy Summary")
+        copyButton.onPress = { [weak self] in self?.onCopy?() }
+        let primary = NSStackView(views: [dashboardButton, refreshButton, copyButton])
+        primary.orientation = .horizontal
+        primary.distribution = .fillProportionally
+        primary.spacing = 6
+        stack.addArrangedSubview(primary)
+
+        exportButton = PillButton(title: "Export CSV…", fill: TB.card, ink: TB.ink,
+                                  hoverFill: TB.hoverFill, pressedFill: TB.pressedFill,
+                                  corner: 7, height: 24, axLabel: "Export CSV…")
+        exportButton.onPress = { [weak self] in self?.onExport?() }
+        historyButton = PillButton(title: "History File", fill: TB.card, ink: TB.ink,
+                                   hoverFill: TB.hoverFill, pressedFill: TB.pressedFill,
+                                   corner: 7, height: 24, axLabel: "Open History File")
+        historyButton.onPress = { [weak self] in self?.onHistory?() }
+        prefsButton = PillButton(title: "Prefs…", fill: TB.card, ink: TB.ink,
+                                 hoverFill: TB.hoverFill, pressedFill: TB.pressedFill,
+                                 corner: 7, height: 24, keyHint: "⌘,",
+                                 axLabel: "Preferences…")
+        prefsButton.onPress = { [weak self] in self?.onPrefs?() }
+        notifButton = PillButton(title: "Notifications…", fill: TB.card, ink: TB.ink,
+                                 hoverFill: TB.hoverFill, pressedFill: TB.pressedFill,
+                                 corner: 7, height: 24, axLabel: "Notification Settings…")
+        notifButton.onPress = { [weak self] in self?.onNotif?() }
+        let row1 = NSStackView(views: [exportButton, historyButton, prefsButton, notifButton])
+        row1.orientation = .horizontal
+        row1.distribution = .fillProportionally
+        row1.spacing = 6
+        stack.addArrangedSubview(row1)
+
+        spikeToggle = PillButton(title: "Spike Alerts", fill: TB.card, ink: TB.ink,
+                                 hoverFill: TB.hoverFill, pressedFill: TB.pressedFill,
+                                 corner: 7, height: 24, showsCheck: true,
+                                 axLabel: "Burn-spike alerts")
+        spikeToggle.onPress = { [weak self] in self?.onSpikeToggle?() }
+        loginToggle = PillButton(title: "Launch at Login", fill: TB.card, ink: TB.ink,
+                                 hoverFill: TB.hoverFill, pressedFill: TB.pressedFill,
+                                 corner: 7, height: 24, showsCheck: true,
+                                 axLabel: "Launch at Login")
+        loginToggle.onPress = { [weak self] in self?.onLoginToggle?() }
+        quitButton = PillButton(title: "Quit", fill: TB.card, ink: TB.muted,
+                                hoverFill: TB.rose.withAlphaComponent(0.12),
+                                pressedFill: TB.rose.withAlphaComponent(0.20),
+                                corner: 7, height: 24, keyHint: "⌘Q", hoverInk: TB.rose,
+                                axLabel: "Quit TokenBurn")
+        quitButton.onPress = { [weak self] in self?.onQuit?() }
+        let row2 = NSStackView(views: [spikeToggle, loginToggle, TB.spacer(), quitButton])
+        row2.orientation = .horizontal
+        row2.alignment = .centerY
+        row2.spacing = 5
+        stack.addArrangedSubview(row2)
+    }
+}
+
+/// Owns the NSPopover shown from the status item: dark, transient, animated, with a
+/// global click-outside dismissal (needed because .accessory apps are not always
+/// active) and local keyboard shortcuts while open (Esc, 1-4, Left/Right, ⌘D/⌘R/⌘C/
+/// ⌘,/⌘Q). Monitors are installed on show and removed on close/terminate.
+final class PopoverController: NSObject, NSPopoverDelegate {
+    let popover: NSPopover = {
+        let p = NSPopover()
+        p.behavior = .transient
+        p.animates = true
+        p.appearance = NSAppearance(named: .darkAqua)
+        return p
+    }()
+    let content = PopoverViewController()
+    weak var app: AppDelegate?
+    var isOpen: Bool { popover.isShown }
+
+    private var clickMonitor: Any?
+    private var keyMonitor: Any?
+
+    init(app: AppDelegate) {
+        self.app = app
+        super.init()
+        popover.contentViewController = content
+        popover.delegate = self
+        wireActions()
+        content.onSizeChange = { [weak self] size in
+            self?.popover.contentSize = size
+        }
+    }
+
+    func toggle(from button: NSStatusBarButton?) {
+        if isOpen { close() } else { show(from: button) }
+    }
+
+    func show(from button: NSStatusBarButton?) {
+        guard let button, button.window != nil else { return }   // headless-safe (tests)
+        NSApp.activate(ignoringOtherApps: true)
+        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .maxY)
+        content.view.window?.makeKey()
+    }
+
+    func close() {
+        if popover.isShown {
+            popover.close()   // popoverDidClose runs the cleanup
+        } else {
+            handleClosed()
+        }
+    }
+
+    func teardown() {
+        close()
+        removeMonitors()
+    }
+
+    func popoverWillShow(_ notification: Notification) {
+        app?.popoverOpen = true
+        installMonitors()
+        app?.updateUITimerLeeway()
+    }
+
+    func popoverDidClose(_ notification: Notification) {
+        handleClosed()
+    }
+
+    private func handleClosed() {
+        app?.popoverOpen = false
+        removeMonitors()
+        app?.updateUITimerLeeway()
+    }
+
+    private func installMonitors() {
+        guard clickMonitor == nil, keyMonitor == nil else { return }
+        clickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+            guard let self, self.popover.isShown else { return }
+            // Clicks on our own status button are handled by the button action (toggle);
+            // a global close here would close-then-instantly-reopen.
+            if let button = self.app?.item.button,
+               let window = button.window,
+               NSPointInRect(NSEvent.mouseLocation, window.convertToScreen(button.bounds)) {
+                return
+            }
+            self.close()
+        }
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            self?.handleKey(event) ?? event
+        }
+    }
+
+    private func removeMonitors() {
+        if let m = clickMonitor { NSEvent.removeMonitor(m); clickMonitor = nil }
+        if let m = keyMonitor { NSEvent.removeMonitor(m); keyMonitor = nil }
+    }
+
+    private func handleKey(_ event: NSEvent) -> NSEvent? {
+        guard popover.isShown else { return event }
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        let bare = flags.isEmpty
+        let chars = event.charactersIgnoringModifiers ?? ""
+        switch event.keyCode {
+        case 53:                                   // Esc
+            close()
+            return nil
+        case 123 where bare:                       // Left arrow
+            cycle(-1)
+            return nil
+        case 124 where bare:                       // Right arrow
+            cycle(1)
+            return nil
+        default:
+            break
+        }
+        if bare, chars.count == 1, let digit = chars.first,
+           let idx = digit.wholeNumberValue, (1...4).contains(idx) {
+            content.periodBar.select(HistoryStore.Span.cycleOrder[idx - 1])
+            return nil
+        }
+        if flags == .command {
+            switch chars.lowercased() {
+            case "d": app?.openDashboard(); return nil
+            case "r": app?.refreshNow(); return nil
+            case "c": app?.copySummary(); return nil
+            case ",": app?.editConfig(); return nil
+            case "q": NSApp.terminate(nil); return nil
+            default: break
+            }
+        }
+        return event
+    }
+
+    private func cycle(_ direction: Int) {
+        let order = HistoryStore.Span.cycleOrder
+        let idx = order.firstIndex(of: app?.summarySpan ?? .week) ?? 0
+        content.periodBar.select(order[(idx + direction + order.count) % order.count])
+    }
+
+    private func wireActions() {
+        content.onPeriod = { [weak self] span in self?.app?.setSummarySpan(span) }
+        content.onDashboard = { [weak self] in self?.app?.openDashboard() }
+        content.onRefresh = { [weak self] in self?.app?.refreshNow() }
+        content.onCopy = { [weak self] in self?.app?.copySummary() }
+        content.onExport = { [weak self] in self?.app?.exportCSV() }
+        content.onHistory = { [weak self] in self?.app?.openHistoryFile() }
+        content.onPrefs = { [weak self] in self?.app?.editConfig() }
+        content.onNotif = { [weak self] in self?.app?.openNotificationSettings() }
+        content.onSpikeToggle = { [weak self] in self?.app?.toggleSpikeAlerts() }
+        content.onLoginToggle = { [weak self] in self?.app?.toggleLogin() }
+        content.onQuit = { NSApp.terminate(nil) }
+    }
+}
 // MARK: - App
 
-final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate {
     struct RateWindow {
         let now: Date
         let end: Date
@@ -3475,12 +4647,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-    let menu = NSMenu()
     let litellm = LiteLLMSource()
     let antigravity = AntigravitySource()
     let localAgents = LocalAgentsSource()
     let history: HistoryStore
     let notifications = SpikeNotifier()
+    /// Dark obsidian popover shown from the status item (v2.0 — replaces the v1 NSMenu).
+    lazy var popoverController = PopoverController(app: self)
+    /// True while the popover is open — the 1s tick refreshes its content in place.
+    var popoverOpen = false
+    /// Convenience accessor for QA fixtures.
+    var popoverContent: PopoverViewController? { popoverController.content }
+    /// Non-modal preferences window; retained while open, cleared on close.
+    private var prefsEditor: PrefsEditor?
     var peak = 0.0
     var headlineEMA = 0.0
     private var lastRateTick: TimeInterval?
@@ -3506,11 +4685,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let stored = HistoryStore.Span(rawValue: UserDefaults.standard.string(forKey: Config.historyRangeKey) ?? "") ?? .week
         return HistoryStore.Span.cycleOrder.contains(stored) ? stored : .week
     }()
-    /// The open menu's keep-open rows (nil whenever the menu is closed — items are
-    /// rebuilt on every open).
-    private weak var summaryViewRef: SummaryBlockView?
-    private weak var topModelsRef: TopModelsView?
-    private weak var refreshRowRef: RefreshRowView?
     /// Built-in local dashboard: a loopback-only HTTP server serving the live snapshot.
     /// The stats closure hops to the main queue — the dashboard queue never touches
     /// app state directly.
@@ -3647,14 +4821,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 }
             }
         }
-        menu.delegate = self
-        // Informational rows (rates, history, platforms) have no click action; with the
-        // default autoenablesItems=true AppKit marks them "disabled" and dims their text
-        // hard — most of the menu then reads as greyed out. Turning auto-validation off
-        // renders every row at full label color; actionable items keep their targets and
-        // are never disabled anyway.
-        menu.autoenablesItems = false
-        item.menu = menu
         // Per-source history: every first-seen log row (and positive re-snapshot deltas)
         // buckets into history by its request's start day. Runs on main (ingest is main).
         litellm.onCredit = { [weak history] req, tokens, spend, resnapshot in
@@ -3683,18 +4849,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // itself is a no-op under --once (bare binary -> requestAuthorization Code=1).
         notifications.setup()
         item.button?.font = .monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .medium)
-        // Click-to-refresh: with .menu set the click still opens the menu natively; the
-        // button action fires IN ADDITION (verified-safe pattern on macOS 26/27). Kicking
-        // the refresh on click means fresh numbers land by the time the user reads the
-        // open menu, instead of waiting for the next poll cycle.
+        // Click toggles the popover; a stale-data click still kicks a forced poll first
+        // (see togglePopover), so fresh numbers land by the time the popover is readable.
         item.button?.target = self
-        item.button?.action = #selector(statusClicked)
+        item.button?.action = #selector(togglePopover(_:))
         traceMark("status item + menu ready; firing first poll")
         poll()
         antigravity.scanIfNeeded()
         localAgents.scanIfNeeded()
         let t1 = Timer.scheduledTimer(withTimeInterval: Config.pollInterval, repeats: true) { _ in self.litellm.poll() }
-        RunLoop.main.add(t1, forMode: .common)   // keep polling while the menu is open (tracking mode)
+        RunLoop.main.add(t1, forMode: .common)   // keep polling while the popover is open
         let t3 = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { _ in
             self.history.fetchIfNeeded()
             self.history.accrueModels(from: self.litellm)
@@ -3708,12 +4872,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self.localAgents.scanIfNeeded()
         }
         RunLoop.main.add(t4, forMode: .common)
-        // 1-second display updates: a dispatch timer with no leeway resists run-loop
-        // coalescing. Each tick brackets its work with a user-initiated activity
-        // assertion so the app can nap between ticks instead of holding the assertion
-        // (and never napping) for its whole lifetime.
+        // 1-second display updates: a dispatch timer with a small leeway while the
+        // popover is closed lets macOS coalesce wakeups on battery instead of forcing
+        // an exact fire every second; it tightens to zero leeway while the popover is
+        // open (live numbers under the user's eyes). Each tick brackets its work with a
+        // user-initiated activity assertion so the app can nap between ticks instead of
+        // holding the assertion (and never napping) for its whole lifetime.
         let src = DispatchSource.makeTimerSource(queue: .main)
-        src.schedule(deadline: .now(), repeating: 1.0, leeway: .seconds(0))
+        src.schedule(deadline: .now(), repeating: 1.0, leeway: .milliseconds(200))
         src.setEventHandler { [weak self] in
             guard let self else { return }
             let activity = ProcessInfo.processInfo.beginActivity(options: .userInitiated, reason: "TokenBurn 1s updates")
@@ -3739,6 +4905,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        popoverController.teardown()
         dashboard.stop()
         if let wakeObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver)
@@ -3747,102 +4914,100 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         history.save(synchronous: true)   // terminate-time save must not race process exit
     }
 
+    /// Retune the 1s display timer's leeway: zero while the popover is open (live
+    /// numbers under the user's eyes), 200ms otherwise so macOS can coalesce the
+    /// wakeups on battery instead of forcing a precise tick every second.
+    func updateUITimerLeeway() {
+        guard let uiTimer else { return }
+        uiTimer.schedule(deadline: .now(), repeating: 1.0,
+                         leeway: popoverOpen ? .seconds(0) : .milliseconds(200))
+    }
+
     func poll() {
         litellm.poll()
         history.fetchIfNeeded()
     }
 
-    /// Summary block click: advance the period (1 Day → 1 Week → 1 Month → 1 Year →
-    /// back), persist the choice on the shared "historyRange" key, and redraw the block
-    /// in place. The view-item click never dismisses the menu.
+    /// Period selection (segment click or keyboard 1-4): switch the summary period,
+    /// persist the choice on the shared "historyRange" key, and refresh the open
+    /// popover in place without closing it.
+    func setSummarySpan(_ span: HistoryStore.Span) {
+        summarySpan = span
+        UserDefaults.standard.set(span.rawValue, forKey: Config.historyRangeKey)
+        let rates = refresh(openingPopover: true)
+        popoverController.content.update(popoverDisplay(rates))
+    }
+
+    /// Period cycle (programmatic path and the Left/Right keyboard route):
+    /// 1 Day → 1 Week → 1 Month → 1 Year → back.
     func cycleSummarySpan() {
         let order = HistoryStore.Span.cycleOrder
         let idx = order.firstIndex(of: summarySpan) ?? order.firstIndex(of: .week)!
-        summarySpan = order[(idx + 1) % order.count]
-        UserDefaults.standard.set(summarySpan.rawValue, forKey: Config.historyRangeKey)
-        feedSummaryView()
+        setSummarySpan(order[(idx + 1) % order.count])
     }
 
-    /// Attributed summary line — the QA-pinned styling contract: muted label run
-    /// ("Tokens burned · 1 Week: ") and a systemOrange semibold value run ("13.42B tok").
-    func summaryAttributed(span: HistoryStore.Span, tokens: String) -> NSAttributedString {
-        attrRow([
-            styledRun("Tokens burned · \(span.rawValue): ", .secondaryLabelColor),
-            styledRun(tokens, .systemOrange, semibold: true),
-        ])
-    }
-
-    /// Feed the summary block its current content: the tokens-burned line for the cycled
-    /// period, that period's daily-bars sparkline, and a compact muted detail line
-    /// (spend · requests · top app). Called on menu open (rebuild), on every 1s tick
-    /// while the menu is open (updateLiveMenuItems), and after each cycle click — so an
-    /// open menu always shows fresh history numbers. The Top Models block rides the
-    /// same call sites via feedTopModelsView().
-    func feedSummaryView() {
-        guard let view = summaryViewRef else { return }
+    /// Everything the popover renders, as one immutable snapshot: the header rate pill,
+    /// the period summary (hero + metrics + CoreGraphics chart buckets), the open-app
+    /// chips, the status strip and any warnings. Pure function of app state; consumed
+    /// by PopoverViewController.update and by the QA fixture.
+    func popoverDisplay(_ rates: LiveRates) -> PopoverDisplay {
+        let window = rates.window
         let histPending = history.loadPending
         let chart = histPending ? HistoryStore.Chart() : history.chart(summarySpan)
-        let tokens = histPending ? "…" : bigFmt(chart.rangeTok) + " tok"
-        let detail = histPending ? "" : summaryDetailLine(chart)
-        view.configure(summary: summaryAttributed(span: summarySpan, tokens: tokens),
-                       bars: attributedBars(chart.bars, peakIdx: chart.peakIdx, prefix: "  "),
-                       detail: detail.isEmpty ? nil : detailRow(detail))
-        feedTopModelsView()
-    }
-
-    /// The open menu's Top Models block — the same (revision, period) memoization as the
-    /// summary detail line, so unchanged history is recognized without rescanning the
-    /// day dict on every 1s tick.
-    private var topModelsCache: (rev: Int, span: HistoryStore.Span, list: [HistoryStore.ModelTotal])?
-
-    /// Feed the Top Models block: a muted "Top models" header plus up to five compact
-    /// monospaced rows — name · tokens · spend — for the current summary period, or
-    /// nothing when the period has no per-model usage (the view hides, keeping the menu
-    /// compact). Consumes the same shared HistoryStore.topModels calculation as the
-    /// dashboard's per-range rollup, so the two surfaces can never drift.
-    func feedTopModelsView() {
-        guard let view = topModelsRef else { return }
-        if history.loadPending {
-            view.configure(header: nil, rows: [])
-            return
-        }
         let models: [HistoryStore.ModelTotal]
-        if let c = topModelsCache, c.rev == history.historyRevision, c.span == summarySpan {
+        if histPending {
+            models = []
+        } else if let c = topModelsCache, c.rev == history.historyRevision, c.span == summarySpan {
             models = c.list
         } else {
             models = history.topModels(summarySpan)
             topModelsCache = (history.historyRevision, summarySpan, models)
         }
-        guard !models.isEmpty else {
-            view.configure(header: nil, rows: [])
-            return
+        let detail = summaryDetailLine(chart)
+        var rightParts: [String] = []
+        if !chart.peak.isEmpty { rightParts.append(chart.peak) }
+        if let top = detail.components(separatedBy: " · ").first(where: { $0.hasPrefix("top:") }) {
+            rightParts.append(top)
         }
-        let width = min(models.map { Self.shortModelName($0.name).count }.max() ?? 0, 24)
-        view.configure(header: styledRun("  Top models", .secondaryLabelColor),
-                       rows: models.map { topModelRow($0, nameWidth: width) })
+        let rangeLocal = chart.localBuckets.reduce(0, +)
+        var metrics: [(String, NSColor?)] = []
+        if chart.rangeSpend > 0 && !proxyBillsNothing {
+            metrics.append(("\(money(chart.rangeSpend)) burned", nil))
+        }
+        if chart.rangeReqs > 0 {
+            metrics.append(("\(bigFmt(chart.rangeReqs)) reqs", nil))
+        }
+        if rangeLocal > 0 {
+            metrics.append(("\(bigFmt(rangeLocal)) local", TB.emerald))
+        }
+        return PopoverDisplay(
+            rateText: ratePillText(rates),
+            rateTooltip: "TokenBurn · LiteLLM output tok/s",
+            period: summarySpan,
+            microText: "TOKENS BURNED · \(summarySpan.rawValue.uppercased())",
+            heroText: histPending ? "…" : bigFmt(chart.rangeTok) + " tok",
+            metrics: metrics,
+            chart: chart,
+            rangeText: chart.summary.components(separatedBy: " · ").first ?? chart.summary,
+            detailText: rightParts.joined(separator: " · "),
+            models: models,
+            openApps: openAppsSnapshot(window: window, rates: rates),
+            statusText: statusStripText(window),
+            statusState: statusState(window),
+            statusTooltip: statusTooltip(window, rates),
+            spikeAlertsOn: UserDefaults.standard.object(forKey: Config.spikeAlertsKey) == nil
+                || UserDefaults.standard.bool(forKey: Config.spikeAlertsKey),
+            launchAtLogin: SMAppService.mainApp.status == .enabled,
+            warningDeep: litellm.deepIssue,
+            warningBase: Config.baseURLWarning)
     }
 
-    /// One compact menu row for a top model: display name padded to the block's shared
-    /// column, then tokens and — when the model billed anything — its spend.
-    private func topModelRow(_ m: HistoryStore.ModelTotal, nameWidth: Int) -> NSAttributedString {
-        var text = "  " + Self.shortModelName(m.name)
-            .padding(toLength: max(nameWidth, 1), withPad: " ", startingAt: 0) + "   "
-        text += bigFmt(m.tokens) + " tok"
-        if m.spend > 0 { text += " · " + money(m.spend) }
-        return styledRun(text, .labelColor)
-    }
+    /// The popover period's Top-Models rollup — the same (revision, period) memoization
+    /// the menu used, so unchanged history is recognized without rescanning the day
+    /// dict on every 1s tick.
+    private var topModelsCache: (rev: Int, span: HistoryStore.Span, list: [HistoryStore.ModelTotal])?
 
-    /// Menu display name for a model: strip the common provider prefixes
-    /// ("anthropic/claude-…" → "claude-…") and cap the length for the compact row.
-    private static func shortModelName(_ name: String) -> String {
-        let prefixes = ["anthropic/", "openai/", "google/", "meta-llama/", "mistralai/",
-                        "deepseek-ai/", "x-ai/", "qwen/", "moonshotai/", "bedrock/", "azure/", "amazon/"]
-        let stripped = prefixes.first(where: { name.hasPrefix($0) })
-            .map { String(name.dropFirst($0.count)) } ?? name
-        return stripped.count > 24 ? String(stripped.prefix(23)) + "…" : stripped
-    }
-
-    /// Compact period details under the sparkline: "$12.40 burned · 4.2k reqs · top:
+    /// Compact period details under the chart: "$12.40 burned · 4.2k reqs · top:
     /// Cursor". Spend is omitted when zero (or when the proxy demonstrably bills
     /// nothing), requests when zero, and the top app when none is attributed — an all-
     /// empty period renders no line at all. Memoized on the history revision + period:
@@ -3867,12 +5032,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return text
     }
 
-    /// The detail line's styling — muted, indented to align under the sparkline.
-    private func detailRow(_ text: String) -> NSAttributedString {
-        NSAttributedString(string: "  " + text, attributes: [
-            .font: Self.rowFont,
-            .foregroundColor: NSColor.secondaryLabelColor,
-        ])
+    /// Compact display name for a model: strip the common provider prefixes
+    /// ("anthropic/claude-…" → "claude-…") and cap the length for the model rows.
+    static func shortModelName(_ name: String) -> String {
+        let prefixes = ["anthropic/", "openai/", "google/", "meta-llama/", "mistralai/",
+                        "deepseek-ai/", "x-ai/", "qwen/", "moonshotai/", "bedrock/", "azure/", "amazon/"]
+        let stripped = prefixes.first(where: { name.hasPrefix($0) })
+            .map { String(name.dropFirst($0.count)) } ?? name
+        return stripped.count > 24 ? String(stripped.prefix(23)) + "…" : stripped
     }
 
     /// End at the newest completed log (LiteLLM, Antigravity or any local agent
@@ -4016,7 +5183,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @discardableResult
     func refresh(window: RateWindow? = nil, uptime: TimeInterval = ProcessInfo.processInfo.systemUptime,
-                 openingMenu: Bool = false) -> LiveRates {
+                 openingPopover: Bool = false) -> LiveRates {
         let window = window ?? windowSpan()
         let now = window.now
         let span = window.span
@@ -4064,12 +5231,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
 
         // Burn-spike alert (L5): one local notification when uncached burn far exceeds
-        // the trailing 5-min average. Guards (toggle, authorization, warmup, offline)
-        // and the sustain/cool-down state live in SpikeNotifier, main-thread only.
-        if !openingMenu {
+        // the trailing 5-min average, or when the live (or 5-min) burn rate reaches the
+        // hourly-cost floor — a steady-state loop outlasting the rate heuristics still
+        // bills money. Guards (toggle, authorization, warmup, offline), the sustain
+        // state and the cool-down live in SpikeNotifier, main-thread only.
+        if !openingPopover {
             notifications.spikeTick(burn: t.fresh / span,
                                     fiveBurn: five.fresh / 300,
                                     perHour: rates.perHour,
+                                    fivePerHour: rates.fivePerHour,
+                                    culprit: spikeCulprit(rates),
                                     warmup: now.timeIntervalSince(started) < Config.notifWarmup
                                         || (wokeAt.map { now.timeIntervalSince($0) < Config.notifWarmup } ?? false),
                                     offline: offline || !window.hasRecentLogs)
@@ -4161,63 +5332,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         item.button?.setAccessibilityLabel("TokenBurn")
         let connection = offline && barState != .offline ? ", proxy offline" : ""
         item.button?.setAccessibilityValue(spoken + connection + (window.delayed ? ", \(logRecency)" : ""))
-        // While the menu is open, live-number titles update IN PLACE each tick
-        // (updateLiveMenuItems): the menu's structure stays frozen from menuWillOpen —
-        // no add/remove/reorder while visible — and rebuild() runs only on open/close.
-        // Same gate the full rebuild used: while an item is highlighted (user hovering
-        // or keyboard-navigating) nothing changes under the cursor; skipped values catch
-        // up on the next idle tick.
-        if menuOpen, !openingMenu, menu.highlightedItem == nil {
-            updateLiveMenuItems(rates)
+        // While the popover is open, its content updates IN PLACE each tick: the card
+        // structures are built once and re-fed (no add/remove/reorder), so the popover
+        // can reflow height only when a period switch changes what is visible.
+        if popoverOpen, !openingPopover {
+            popoverController.content.update(popoverDisplay(rates))
         }
         return rates
     }
 
-    var menuOpen = false
-    private var menuBuiltOnce = false   // TOKENBURN_TRACE one-shot mark
-    func menuWillOpen(_ menu: NSMenu) {
-        let rates = refresh(openingMenu: true)
-        menuOpen = true
-        rebuild(rates: rates)
-    }
-    func menuDidClose(_ menu: NSMenu) { menuOpen = false }
+    // MARK: - Status + popover snapshots
 
-    // MARK: - Live in-place menu updates
-
-    /// Tags (stored in NSMenuItem.representedObject by line(live:)) for items whose text
-    /// carries live numbers. updateLiveMenuItems() matches them on the 1s tick while the
-    /// menu is open. Items with actions (controls) are never tagged, so nothing
-    /// clickable ever changes under the cursor.
-    private enum MenuLive {
-        static let status = "status.proxy"   // connection status, independent of log age
-    }
-
-    /// In-place refresh of the visible menu's live content. Runs on the 1s tick while
-    /// the menu is open AND nothing is highlighted (refresh() holds the gate — the same
-    /// one the per-tick full rebuild used). Structure is frozen from menuWillOpen: this
-    /// never adds, removes, or reorders items. The live surfaces are the status row and
-    /// the summary block view (fed via feedSummaryView, which also feeds the Top Models
-    /// block); the warning rows are static.
-    func updateLiveMenuItems(_ rates: LiveRates) {
-        for item in menu.items {
-            guard let tag = item.representedObject as? String, tag == MenuLive.status else { continue }
-            let styled = statusRow(rates.window)
-            // Styled rows come from the same shared helper rebuild() uses, so attributes
-            // always match a fresh build; skip only when both views agree.
-            if styled.string == item.title, item.attributedTitle?.string == styled.string { continue }
-            item.title = styled.string
-            item.attributedTitle = styled
-        }
-        feedSummaryView()
-    }
-
-    /// Status row as a single secondary-colored run — the shared attributed builder for
-    /// rebuild() and updateLiveMenuItems() so both paths apply identical styling.
-    private func statusRow(_ window: RateWindow) -> NSAttributedString {
-        styledRun(proxyStatus(window), .secondaryLabelColor)
-    }
-
-    private func proxyStatus(_ window: RateWindow) -> String {
+    /// Shared connection-status builder. `withHost` inserts the proxy hostname into the
+    /// ready line (the dashboard snapshot shows it); the popover strip keeps the
+    /// hostname out of the visible text and surfaces it in the status tooltip instead.
+    private func statusLine(_ window: RateWindow, withHost: Bool) -> String {
         if window.warmingUp { return "Waking up · waiting for fresh logs" }
         let error = litellm.lastError
         if litellm.reconnecting, error?.contains("auth rejected") != true {
@@ -4235,66 +5364,81 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         guard let pollAge else { return "Connecting to LiteLLM…" }
         if isOffline(at: window.now) { return "⚠︎ waiting for proxy · last good poll \(pollAge)s ago" }
-        let host = URLComponents(string: Config.baseURL)?.host ?? "?"
-        return "LiteLLM · \(host) · polled \(pollAge)s ago"
-    }
-
-    /// One styled run for attributed menu rows: monospaced-digit row font (regular or
-    /// semibold) with an explicit color. Every live row is composed through this, so
-    /// rebuild() and the 1s in-place updater (updateLiveMenuItems) can never drift.
-    private func styledRun(_ text: String, _ color: NSColor, semibold: Bool = false) -> NSAttributedString {
-        NSAttributedString(string: text, attributes: [
-            .font: semibold ? Self.rowFontSemibold : Self.rowFont,
-            .foregroundColor: color,
-        ])
-    }
-
-    private func attrRow(_ runs: [NSAttributedString]) -> NSAttributedString {
-        let out = NSMutableAttributedString()
-        runs.forEach { out.append($0) }
-        return out
-    }
-
-    /// Single-run form for static informational rows (the conditional warnings).
-    private func plainRow(_ text: String) -> NSAttributedString {
-        NSAttributedString(string: text, attributes: [.font: Self.rowFont,
-                                                      .foregroundColor: NSColor.labelColor])
-    }
-
-    /// Attributed rows arrive pre-styled from the shared helpers (statusRow,
-    /// summaryAttributed) — the exact NSAttributedString the 1s updater regenerates, so
-    /// rebuild and live updates render identically. The plain title stays as the
-    /// accessibility/fallback view of the same text.
-    func line(_ attr: NSAttributedString, live: String? = nil) {
-        let i = NSMenuItem(title: attr.string, action: nil, keyEquivalent: "")
-        i.attributedTitle = attr
-        if let live { i.representedObject = live }
-        menu.addItem(i)
-    }
-
-    /// Attributed runs for the sparkline: peak cell orange, gap cells dimmed, an optional
-    /// plain prefix (the menu's two-space indent) kept in labelColor. Consumed by the
-    /// summary block view (rebuild/feedSummaryView) — the only sparkline surface left.
-    private func attributedBars(_ bars: String, peakIdx: Int, prefix: String = "") -> NSAttributedString {
-        let a = NSMutableAttributedString()
-        if !prefix.isEmpty {
-            a.append(NSAttributedString(string: prefix,
-                                       attributes: [.font: Self.rowFont, .foregroundColor: NSColor.labelColor]))
+        if withHost {
+            let host = URLComponents(string: Config.baseURL)?.host ?? "?"
+            return "LiteLLM · \(host) · polled \(pollAge)s ago"
         }
-        for (idx, ch) in bars.enumerated() {
-            var color = NSColor.labelColor
-            if idx == peakIdx {
-                color = .systemOrange
-            } else if ch == "·" {
-                color = .secondaryLabelColor
-            }
-            a.append(NSAttributedString(string: String(ch),
-                                       attributes: [.font: Self.rowFont, .foregroundColor: color]))
-        }
-        return a
+        return "LiteLLM · polled \(pollAge)s ago"
     }
-    private static let rowFont = NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .regular)
-    private static let rowFontSemibold = NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .semibold)
+
+    private func proxyStatus(_ window: RateWindow) -> String {
+        statusLine(window, withHost: true)
+    }
+
+    /// Popover status line: connection state without the proxy hostname (that lives in
+    /// the status strip's tooltip, together with the local source summary).
+    func statusStripText(_ window: RateWindow) -> String {
+        statusLine(window, withHost: false)
+    }
+
+    /// Status strip dot state: healthy (proxy answering), reconnecting (self-heal,
+    /// waking or never connected), attention (error / waiting on the proxy).
+    func statusState(_ window: RateWindow) -> StatusStripView.State {
+        if litellm.lastError != nil { return .attention }
+        if window.warmingUp || litellm.reconnecting || litellm.lastSuccess == nil { return .reconnecting }
+        return .healthy
+    }
+
+    /// Full connection details for the status line's tooltip: the configured base URL
+    /// plus any local (non-proxy) sources streaming in the live window.
+    private func statusTooltip(_ window: RateWindow, _ rates: LiveRates) -> String {
+        var text = "LiteLLM · \(Config.baseURL)"
+        let localNames = Set([AntigravitySource.sourceName, LocalAgentsSource.factorySourceName,
+                              LocalAgentsSource.codexSourceName, LocalAgentsSource.claudeSourceName])
+        let locals = rates.totals.groups.keys.filter { localNames.contains($0) }.sorted()
+        if !locals.isEmpty {
+            text += " · local: " + locals.joined(separator: ", ")
+        }
+        return text
+    }
+
+    /// Header rate pill text: mirrors the menu-bar pill for the same window
+    /// ("⚡︎ 352 tok/s · $0.16/hr", or idle/waiting/offline).
+    private func ratePillText(_ rates: LiveRates) -> String {
+        let window = rates.window
+        let t = rates.totals.all
+        let avg5 = rates.five.completion / 300
+        let useFiveWindow = barState == .average
+        let perHour = useFiveWindow ? rates.fivePerHour : rates.perHour
+        let spendKnown = window.hasRecentLogs && !proxyBillsNothing
+            && (barState == .streaming || barState == .average)
+            && (useFiveWindow ? rates.five.spend > 0 : t.spend > 0)
+        let cost = spendKnown ? " · \(money(perHour))/hr" : ""
+        let staleMark = window.delayed ? "~" : ""
+        let bolt = "\u{26A1}\u{FE0E}"
+        switch barState {
+        case .offline: return "⚠︎ offline"
+        case .waiting: return window.warmingUp ? "waking" : "waiting"
+        case .streaming: return bolt + " " + staleMark + fmt(headlineEMA) + " tok/s" + cost
+        case .average: return "· " + staleMark + fmt(avg5) + " tok/s avg" + cost
+        case .idle: return staleMark + "idle"
+        }
+    }
+
+    /// Notification culprit: the top live-window source and model (spend first, tokens
+    /// as tie-break), joined for the spike notification, e.g.
+    /// "Factory Droid · claude-opus-5-5". Nil when nothing burned in the window.
+    private func spikeCulprit(_ rates: LiveRates) -> String? {
+        func top(_ groups: [String: Totals]) -> (String, Totals)? {
+            groups
+                .filter { $0.value.tokens > 0 || $0.value.spend > 0 }
+                .max { ($0.value.spend, $0.value.tokens) < ($1.value.spend, $1.value.tokens) }
+        }
+        guard let source = top(rates.totals.groups) else { return nil }
+        guard let model = top(rates.totals.groups2), model.0 != source.0 else { return source.0 }
+        return "\(source.0) · \(model.0)"
+    }
+
     // Status item: bolt run keeps the button's existing medium font; the value run is
     // semibold like the mock's 600-weight headline. No explicit ink color — runs without
     // .foregroundColor inherit the status bar's adaptive tint, so they stay readable on
@@ -4303,108 +5447,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private static let statusFont = NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .medium)
     private static let statusFontSemibold = NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .semibold)
 
-    func rebuild(rates: LiveRates? = nil) {
-        menu.removeAllItems()
-        if !menuBuiltOnce {
-            menuBuiltOnce = true
-            traceMark("first menu build")
-        }
-        let rates = rates ?? liveRates(window: windowSpan())
-        let window = rates.window
-
-        // Summary block: ONE view item carrying the tokens-burned line and the period
-        // sparkline. Set as item.view, its mouseDown cycles the period without the
-        // menu's auto-dismiss (the keep-open pattern). Built only on menu open
-        // (menuWillOpen -> rebuild()), so chart computation stays off the launch path;
-        // while the background history decode is still merging, the value shows "…".
-        let block = SummaryBlockView()
-        block.onCycle = { [weak self] in self?.cycleSummarySpan() }
-        block.toolTip = "Tokens burned for the selected range. Click to cycle day/week/month/year."
-        let blockItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
-        blockItem.view = block
-        menu.addItem(blockItem)
-        summaryViewRef = block
-        feedSummaryView()
-
-        // Static hint under the block. Disabled so a stray click neither cycles nor
-        // dismisses the menu. Title matches the attributed string (AppKit syncs it).
-        let hint = NSMenuItem(title: "  click to cycle · day/week/month/year", action: nil, keyEquivalent: "")
-        hint.attributedTitle = styledRun("  click to cycle · day/week/month/year", .secondaryLabelColor)
-        hint.isEnabled = false
-        menu.addItem(hint)
-
-        line(statusRow(window), live: MenuLive.status)
-        if let e = litellm.deepIssue { line(plainRow("⚠︎ \(e)")) }
-        if let w = Config.baseURLWarning { line(plainRow("⚠︎ \(w)")) }
-
-        // Top 5 models for the selected period: one keep-open view item sitting right
-        // above the actions separator (above Open Dashboard… / Refresh Now). Fed in
-        // place by feedSummaryView — menu open, 1s tick, each cycle click — so cycling
-        // between periods with 2 vs 5 models never mutates menu.items while open.
-        let topView = TopModelsView()
-        topView.toolTip = "Most-used models for the selected range."
-        let topItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
-        topItem.view = topView
-        menu.addItem(topItem)
-        topModelsRef = topView
-        feedTopModelsView()
-        menu.addItem(.separator())
-
-        // Open Dashboard… — the built-in local dashboard in the default browser; the
-        // loopback server starts on demand if it has not bound a port yet.
-        let dashItem = NSMenuItem(title: "Open Dashboard…", action: #selector(openDashboard), keyEquivalent: "d")
-        dashItem.target = self
-        dashItem.toolTip = "Open the built-in TokenBurn dashboard in your browser (local only)."
-        menu.addItem(dashItem)
-
-        // Refresh Now: custom view row — clicks run the refresh path without dismissing
-        // the menu (and flash a "refreshing…" state); the item keeps ⌘R for the keyboard.
-        let row = RefreshRowView()
-        row.onRefresh = { [weak self] in self?.refreshNow() }
-        row.configure(normal: attrRow([
-                          styledRun("  Refresh Now", .labelColor),
-                          styledRun("      ⌘R", .secondaryLabelColor),
-                      ]),
-                      refreshing: styledRun("  refreshing…", .secondaryLabelColor))
-        let refreshItem = NSMenuItem(title: "Refresh Now", action: #selector(refreshNow), keyEquivalent: "r")
-        refreshItem.target = self
-        refreshItem.view = row
-        menu.addItem(refreshItem)
-        refreshRowRef = row
-
-        // Controls.
-        let copyItem = NSMenuItem(title: "Copy Summary", action: #selector(copySummary), keyEquivalent: "c")
-        copyItem.target = self
-        copyItem.toolTip = "Copy the one-line snapshot: output tok/s · burn tok/s · $/hr."
-        menu.addItem(copyItem)
-        let exportItem = NSMenuItem(title: "Export CSV…", action: #selector(exportCSV), keyEquivalent: "")
-        exportItem.target = self
-        menu.addItem(exportItem)
-        let openHistoryItem = NSMenuItem(title: "Open History File", action: #selector(openHistoryFile), keyEquivalent: "")
-        openHistoryItem.target = self
-        menu.addItem(openHistoryItem)
-        let prefs = NSMenuItem(title: "Preferences…", action: #selector(editConfig), keyEquivalent: ",")
-        prefs.target = self
-        menu.addItem(prefs)
-        let notifItem = NSMenuItem(title: "Notification Settings…", action: #selector(openNotificationSettings), keyEquivalent: "")
-        notifItem.target = self
-        menu.addItem(notifItem)
-        let spikeAlertsOn = UserDefaults.standard.object(forKey: Config.spikeAlertsKey) == nil
-            || UserDefaults.standard.bool(forKey: Config.spikeAlertsKey)
-        let spikeItem = NSMenuItem(title: "Burn-spike alerts", action: #selector(toggleSpikeAlerts), keyEquivalent: "")
-        spikeItem.target = self
-        spikeItem.state = spikeAlertsOn ? NSControl.StateValue.on : .off
-        menu.addItem(spikeItem)
-        let login = NSMenuItem(title: "Launch at Login", action: #selector(toggleLogin), keyEquivalent: "")
-        login.target = self
-        login.state = SMAppService.mainApp.status == .enabled ? .on : .off
-        menu.addItem(login)
-        let quit = NSMenuItem(title: "Quit TokenBurn", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-        menu.addItem(quit)
-    }
 
     @objc func refreshNow() {
-        refreshRowRef?.flashRefreshing()
+        popoverController.content.flashRefreshing()
         litellm.forcePoll()
         antigravity.scanIfNeeded()
         localAgents.scanIfNeeded()
@@ -4430,37 +5475,65 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    /// Status-item click: when the visible data is stale, kick a forced poll BEFORE the
-    /// menu opens (the action fires on mouseDown; the menu still presents natively), so
-    /// fresh numbers land by the time the user reads the open menu. Staleness mirrors
-    /// refresh()'s recency check — newest log row past Config.graceLag — plus a "no
-    /// successful poll in a few seconds" clause for error backoff / wedged fetches.
-    /// Rapid re-clicks are guarded to one forced poll per 2s; --once runs never see
-    /// clicks (they exit after one cycle), so QA contracts are untouched.
-    @objc func statusClicked() {
+    /// Status-item click: toggles the popover. When opening with stale data, kicks a
+    /// forced poll (plus the local scans) first, so fresh numbers land by the time the
+    /// popover is readable. Staleness mirrors refresh()'s recency check — newest log
+    /// row past Config.graceLag — plus a "no successful poll in a few seconds" clause
+    /// for error backoff / wedged fetches. Rapid re-clicks are guarded to one forced
+    /// poll per 2s; --once runs never see clicks, so QA contracts are untouched.
+    @objc func togglePopover(_ sender: Any?) {
+        if popoverController.isOpen || popoverOpen {
+            closePopover()
+            return
+        }
         let now = Date()
         let lag = windowSpan(now: now).logAge ?? .infinity
         let lastPoll = litellm.lastSuccess.map { now.timeIntervalSince($0) } ?? 999
-        guard lag > Config.graceLag || lastPoll > 3, now.timeIntervalSince(lastClickPoll) > 2 else { return }
-        lastClickPoll = now
-        litellm.forcePoll()
+        if lag > Config.graceLag || lastPoll > 3, now.timeIntervalSince(lastClickPoll) > 2 {
+            lastClickPoll = now
+            litellm.forcePoll()
+            antigravity.scanIfNeeded()
+            localAgents.scanIfNeeded()
+        }
+        openPopover()
+    }
+
+    /// Open the popover, building and feeding the display snapshot first (headless-safe:
+    /// even when there is no status-bar window to anchor to, the content is live).
+    func openPopover(_ rates: LiveRates? = nil) {
+        let current = rates ?? refresh(openingPopover: true)
+        popoverController.content.update(popoverDisplay(current))
+        popoverController.show(from: item.button)
+        if popoverController.isOpen {
+            popoverOpen = true
+        }
+    }
+
+    func closePopover() {
+        popoverController.close()   // state cleanup + monitor teardown live in the controller
     }
 
     /// One-click paste-ready snapshot of the on-screen numbers.
     @objc func copySummary() {
+        popoverController.content.flashCopied()
         let rates = liveRates(window: windowSpan())
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(rates.summary, forType: .string)
     }
 
-    /// Preferences are edited by PrefsEditor (reached from the menu's "Preferences…"
-    /// item, which targets editConfig): staged values, live validation, env-file
-    /// picker, and a Test Connection probe. Nothing applies until Save.
+    /// Preferences are edited by PrefsEditor (reached from the popover's "Prefs…"
+    /// button, which targets editConfig): staged values, live validation, env-file
+    /// picker, and a Test Connection probe. Nothing applies until Save. The editor is
+    /// retained by the AppDelegate while its window is open and non-modal, so it stays
+    /// live after the popover that opened it is dismissed.
     @objc func editConfig() {
+        guard prefsEditor == nil else { return }
         let editor = PrefsEditor()
         editor.onApply = { [weak self] in
             self?.litellm.forcePoll()
         }
+        editor.onClose = { [weak self] in self?.prefsEditor = nil }
+        prefsEditor = editor
         editor.run()
     }
 
@@ -4503,6 +5576,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc func toggleLogin() {
+        var failed: String?
         do {
             if SMAppService.mainApp.status == .enabled {
                 try SMAppService.mainApp.unregister()
@@ -4510,41 +5584,54 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 try SMAppService.mainApp.register()
             }
         } catch {
+            failed = error.localizedDescription
             let a = NSAlert()
             a.messageText = "Could not change Launch at Login"
             a.informativeText = error.localizedDescription
             a.runModal()
         }
+        if failed == nil {
+            popoverController.content.syncToggles(spikeOn: UserDefaults.standard.object(forKey: Config.spikeAlertsKey) == nil
+                || UserDefaults.standard.bool(forKey: Config.spikeAlertsKey),
+                loginOn: SMAppService.mainApp.status == .enabled)
+        }
     }
 
     /// Burn-spike alert toggle (default ON), persisted in UserDefaults as "spikeAlerts".
+    /// Toggles in place — the popover stays open and the check dot flips.
     @objc func toggleSpikeAlerts() {
         let on = UserDefaults.standard.object(forKey: Config.spikeAlertsKey) == nil
             ? true : UserDefaults.standard.bool(forKey: Config.spikeAlertsKey)
         UserDefaults.standard.set(!on, forKey: Config.spikeAlertsKey)
-        rebuild()
+        popoverController.content.syncToggles(spikeOn: !on,
+            loginOn: SMAppService.mainApp.status == .enabled)
     }
 
-    /// Notification click (default action): activate the app, then open the TokenBurn
-    /// menu by synthesizing a click on the status item.
-    func showMenuFromNotification() {
-        item.button?.performClick(nil)
+    /// Notification click (default action): activate the app, then open the popover.
+    func showPopoverFromNotification() {
+        NSApp.activate(ignoringOtherApps: true)
+        openPopover()
     }
 }
 
 // MARK: - Preferences editor (staged; nothing applies until Save)
 
-/// Modal preferences editor behind the menu's "Preferences…" item. Keeps STAGED copies
-/// of every setting: nothing is written to UserDefaults until Save, and Save stays
-/// disabled while the staged base URL fails Config.validateBaseURL. The staged env
-/// file is checked for a LITELLM_API_KEY entry, and "Test Connection" probes the
+/// Non-modal preferences window behind the popover's "Prefs…" button. Keeps STAGED
+/// copies of every setting: nothing is written to UserDefaults until Save, and Save
+/// stays disabled while the staged base URL fails Config.validateBaseURL. The staged
+/// env file is checked for a LITELLM_API_KEY entry, and "Test Connection" probes the
 /// staged base URL with one authenticated GET before anything is saved. Any feedback
 /// that could otherwise echo the key renders only "sk-***" — the key is never
-/// displayed, logged, or stored by this editor.
-final class PrefsEditor: NSObject, NSTextFieldDelegate {
+/// displayed, logged, or stored by this editor. The AppDelegate retains the editor
+/// while the window is open (cleared on windowWillClose), so the dark window stays
+/// live after the popover that opened it is dismissed.
+final class PrefsEditor: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     /// Called on the main thread after a successful Save.
     var onApply: (() -> Void)?
+    /// Called on the main thread when the window closes (Save, Cancel, or ⌘W).
+    var onClose: (() -> Void)?
 
+    private var window: NSWindow!
     private var baseURLField: NSTextField!
     private var envFileField: NSTextField!
     private var statusField: NSTextField!
@@ -4560,45 +5647,86 @@ final class PrefsEditor: NSObject, NSTextFieldDelegate {
     deinit { probeSession.finishTasksAndInvalidate() }
 
     func run() {
-        let a = NSAlert()
-        a.messageText = "TokenBurn Preferences"
-        a.informativeText = "Edits apply only when you click Save. Leave a field empty to use the default."
+        let baseURLLabel = TB.label("LiteLLM Base URL:", size: 12, color: TB.ink)
         baseURLField = NSTextField(string: Config.defaults.string(forKey: "baseURL") ?? "")
         baseURLField.placeholderString = "LiteLLM base URL (default: \(Config.defaultBaseURL))"
-        baseURLField.widthAnchor.constraint(equalToConstant: 360).isActive = true
         baseURLField.delegate = self
+        baseURLField.widthAnchor.constraint(greaterThanOrEqualToConstant: 290).isActive = true
+        baseURLField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let envLabel = TB.label("Env File (API Key):", size: 12, color: TB.ink)
         envFileField = NSTextField(string: Config.defaults.string(forKey: "envFile") ?? "")
         envFileField.placeholderString = "Env file with LITELLM_API_KEY (default: ~/.hermes/.env)"
-        envFileField.widthAnchor.constraint(equalToConstant: 250).isActive = true
         envFileField.delegate = self
+        envFileField.widthAnchor.constraint(greaterThanOrEqualToConstant: 180).isActive = true
+        envFileField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let choose = NSButton(title: "Choose…", target: self, action: #selector(chooseEnvFile))
         choose.bezelStyle = .rounded
-        let envRow = NSStackView(views: [envFileField, choose])
-        envRow.orientation = .horizontal
-        envRow.spacing = 6
-        testButton = NSButton(title: "Test Connection", target: self, action: #selector(testConnection))
-        testButton.bezelStyle = .rounded
-        let revert = NSButton(title: "Revert", target: self, action: #selector(revertStaged))
-        revert.bezelStyle = .rounded
-        let buttonRow = NSStackView(views: [testButton, revert])
-        buttonRow.orientation = .horizontal
-        buttonRow.spacing = 6
         statusField = NSTextField(labelWithString: "")
         statusField.usesSingleLineMode = false
         statusField.lineBreakMode = .byWordWrapping
         statusField.textColor = .secondaryLabelColor
-        statusField.widthAnchor.constraint(equalToConstant: 360).isActive = true
-        let stack = NSStackView(views: [baseURLField, envRow, buttonRow, statusField])
+        statusField.font = TB.sans(11)
+        statusField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        testButton = NSButton(title: "Test Connection", target: self, action: #selector(testConnection))
+        testButton.bezelStyle = .rounded
+        let revert = NSButton(title: "Revert", target: self, action: #selector(revertStaged))
+        revert.bezelStyle = .rounded
+        let cancel = NSButton(title: "Cancel", target: self, action: #selector(cancelStaged))
+        cancel.bezelStyle = .rounded
+        cancel.keyEquivalent = "\u{1b}"
+        saveButton = NSButton(title: "Save", target: self, action: #selector(saveStaged))
+        saveButton.bezelStyle = .rounded
+        saveButton.keyEquivalent = "\r"
+        let buttonSpacer = TB.spacer()
+        let buttonRow = NSStackView(views: [testButton, buttonSpacer, revert, cancel, saveButton])
+        buttonRow.orientation = .horizontal
+        buttonRow.spacing = 6
+
+        func fieldRow(_ label: NSTextField, _ views: [NSView]) -> NSStackView {
+            label.setContentCompressionResistancePriority(.required, for: .horizontal)
+            label.alignment = .right
+            label.widthAnchor.constraint(equalToConstant: 120).isActive = true
+            let row = NSStackView(views: [label] + views)
+            row.orientation = .horizontal
+            row.alignment = .centerY
+            row.spacing = 6
+            return row
+        }
+        let stack = NSStackView(views: [
+            fieldRow(baseURLLabel, [baseURLField]),
+            fieldRow(envLabel, [envFileField, choose]),
+            statusField,
+            buttonRow,
+        ])
         stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 8
-        a.accessoryView = stack
-        a.addButton(withTitle: "Save")
-        a.addButton(withTitle: "Cancel")
-        saveButton = a.buttons[0]
-        a.window.initialFirstResponder = baseURLField
+        stack.alignment = .width
+        stack.spacing = 10
+        stack.translatesAutoresizingMaskIntoConstraints = false
+
+        let content = NSView()
+        content.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 16),
+            stack.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -16),
+            stack.topAnchor.constraint(equalTo: content.topAnchor, constant: 14),
+            stack.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -14),
+        ])
+
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 540, height: 200),
+                          styleMask: [.titled, .closable],
+                          backing: .buffered, defer: false)
+        window.title = "TokenBurn Preferences"
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.contentView = content
+        window.delegate = self
+        let fit = content.fittingSize
+        window.setContentSize(NSSize(width: max(540, ceil(fit.width)),
+                                     height: max(150, ceil(fit.height) + 28)))
+        window.center()
+        window.initialFirstResponder = baseURLField
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
         refreshStatus()
-        if a.runModal() == .alertFirstButtonReturn { apply() }
     }
 
     // MARK: staged state
@@ -4633,6 +5761,11 @@ final class PrefsEditor: NSObject, NSTextFieldDelegate {
         }
         if parts.isEmpty { parts.append("Ready — Save applies the staged values.") }
         statusField.stringValue = parts.joined(separator: " ")
+        postStatusChanged()
+    }
+
+    private func postStatusChanged() {
+        NSAccessibility.post(element: statusField!, notification: .valueChanged)
     }
 
     // MARK: field feedback
@@ -4643,6 +5776,7 @@ final class PrefsEditor: NSObject, NSTextFieldDelegate {
         let (url, reason) = Config.validateBaseURL(baseURLField.stringValue)
         saveButton?.isEnabled = (url != nil)
         statusField.stringValue = reason ?? "Ready — Save applies the staged values."
+        postStatusChanged()
     }
 
     func controlTextDidEndEditing(_ obj: Notification) {
@@ -4656,6 +5790,29 @@ final class PrefsEditor: NSObject, NSTextFieldDelegate {
         baseURLField.stringValue = Config.defaults.string(forKey: "baseURL") ?? ""
         envFileField.stringValue = Config.defaults.string(forKey: "envFile") ?? ""
         refreshStatus()
+    }
+
+    /// Cancel: discards the staged values and closes the (non-modal) window.
+    @objc private func cancelStaged() {
+        window.performClose(nil)
+    }
+
+    /// Save: validates once more, applies, and closes the (non-modal) window.
+    @objc private func saveStaged() {
+        let (url, reason) = Config.validateBaseURL(baseURLField.stringValue)
+        guard url != nil else {
+            statusField.stringValue = reason ?? "Fix the base URL before saving."
+            postStatusChanged()
+            return
+        }
+        apply()
+        window.performClose(nil)
+    }
+
+    /// The AppDelegate clears its retained editor when the window goes away.
+    func windowWillClose(_ notification: Notification) {
+        window.delegate = nil
+        onClose?()
     }
 
     @objc private func chooseEnvFile() {
@@ -4730,6 +5887,7 @@ final class PrefsEditor: NSObject, NSTextFieldDelegate {
         } else {
             statusField.stringValue = "Test failed: HTTP \(code)"
         }
+        postStatusChanged()
     }
 
     // MARK: apply
@@ -4739,6 +5897,7 @@ final class PrefsEditor: NSObject, NSTextFieldDelegate {
         let (url, reason) = Config.validateBaseURL(baseURLField.stringValue)
         guard let canonical = url else {
             statusField.stringValue = reason ?? "Fix the base URL before saving."
+            postStatusChanged()
             return
         }
         Config.defaults.set(canonical, forKey: "baseURL")

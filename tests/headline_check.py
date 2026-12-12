@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise the real AppKit headline and menu without polling the proxy."""
+"""Exercise the real AppKit headline and popover without polling the proxy."""
 
 from pathlib import Path
 import subprocess
@@ -43,7 +43,6 @@ func row(_ id: String, end: Date = clock.addingTimeInterval(-5), duration: Doubl
 func withApp(history: String = "empty.json", _ verify: (AppDelegate) -> Void) {
     let app = AppDelegate(history: HistoryStore(fileURL: testDir.appendingPathComponent(history)))
     app.item.isVisible = false
-    app.menu.autoenablesItems = false
     defer { NSStatusBar.system.removeStatusItem(app.item) }
     verify(app)
 }
@@ -53,59 +52,46 @@ func tick(_ app: AppDelegate, at now: Date = clock, uptime: Double = 10) -> AppD
     app.refresh(window: app.windowSpan(now: now), uptime: uptime)
 }
 
-func menuRow(_ app: AppDelegate, _ tag: String) -> NSMenuItem {
-    // Live rows are matched by their MenuLive tag, never by position.
-    guard let item = app.menu.items.first(where: { $0.representedObject as? String == tag }) else {
-        fputs("FAIL: missing menu row \(tag)\n", stderr)
-        exit(1)
-    }
-    return item
+func fail(_ message: String) -> Never {
+    fputs("FAIL: \(message)\n", stderr)
+    exit(1)
 }
 
-/// The summary block's custom view — the one menu item whose view draws the
-/// tokens-burned summary line and the period sparkline (clicks never dismiss the menu).
-func summaryView(_ app: AppDelegate) -> SummaryBlockView {
-    guard let item = app.menu.items.first(where: { $0.view is SummaryBlockView }),
-          let view = item.view as? SummaryBlockView else {
-        fputs("FAIL: summary block view missing\n", stderr)
-        exit(1)
-    }
-    return view
+/// Open the popover and hand back its content view controller. Headless-safe: the
+/// content is built and fed even without a status-bar window to anchor the popover to.
+func openPopover(_ app: AppDelegate, _ rates: AppDelegate.LiveRates) -> PopoverViewController {
+    app.openPopover(rates)
+    guard let content = app.popoverContent else { fail("popover content missing") }
+    return content
 }
 
-/// The Refresh Now row's custom view (clicks never dismiss the menu; ⌘R stays live).
-func refreshRow(_ app: AppDelegate) -> RefreshRowView {
-    guard let item = app.menu.items.first(where: { $0.view is RefreshRowView }),
-          let view = item.view as? RefreshRowView else {
-        fputs("FAIL: refresh row view missing\n", stderr)
-        exit(1)
-    }
-    return view
+func statusStrip(_ app: AppDelegate) -> StatusStripView {
+    guard let content = app.popoverContent else { fail("popover content missing") }
+    return content.statusStrip
 }
 
-/// The Top Models block's custom view — the one menu item whose view draws the period's
-/// most-used models (a keep-open row; content is fed in place, never via menu.items).
-func topModelsView(_ app: AppDelegate) -> TopModelsView {
-    guard let item = app.menu.items.first(where: { $0.view is TopModelsView }),
-          let view = item.view as? TopModelsView else {
-        fputs("FAIL: top models view missing\n", stderr)
-        exit(1)
-    }
-    return view
+func summaryCard(_ app: AppDelegate) -> SummaryCardView {
+    guard let content = app.popoverContent else { fail("popover content missing") }
+    return content.summaryCard
 }
 
-/// Top-level items plus every submenu item, depth-first (the network-symbol sweep must
-/// see inside any future submenu).
-func allMenuItems(_ items: [NSMenuItem]) -> [NSMenuItem] {
-    items.flatMap { [$0] + ($0.submenu.map { allMenuItems($0.items) } ?? []) }
+func modelsCard(_ app: AppDelegate) -> ModelsCardView {
+    guard let content = app.popoverContent else { fail("popover content missing") }
+    return content.modelsCard
 }
 
-func itemIdentityPath(_ items: [NSMenuItem]) -> [ObjectIdentifier] {
-    items.flatMap { i in [ObjectIdentifier(i)] + (i.submenu.map { itemIdentityPath($0.items) } ?? []) }
+func openAppsStrip(_ app: AppDelegate) -> OpenAppsView {
+    guard let content = app.popoverContent else { fail("popover content missing") }
+    return content.openApps
+}
+
+func periodBar(_ app: AppDelegate) -> SegmentedPeriodBar {
+    guard let content = app.popoverContent else { fail("popover content missing") }
+    return content.periodBar
 }
 
 /// (text, foregroundColor) runs of an attributed string — empty when nil/blank. Used to
-/// pin the menu styling contract (mock parity) without touching pinned text content.
+/// pin the pill styling contract (mock parity) without touching pinned text content.
 func fgRuns(_ s: NSAttributedString?) -> [(String, NSColor)] {
     var out: [(String, NSColor)] = []
     guard let s, s.length > 0 else { return out }
@@ -130,83 +116,57 @@ withApp { app in
     check(app.item.button?.title.contains("$") != true, "no-spend pill hides the cost segment")
     check((app.item.button?.accessibilityValue() as? String)?.contains("per hour") != true,
           "no-spend accessibility omits the cost phrase")
-    app.rebuild(rates: rates)
-    // Summary block: ONE view item (summary line + sparkline); the rest is the compact
-    // status/controls menu. Styling contract (docs/hero.svg): muted label run,
-    // systemOrange value run, muted status row, amber bolt on the status item.
-    let summary = summaryView(app)
-    let runs = fgRuns(summary.summaryAttr)
-    check(runs.contains { (text, color) in color == NSColor.secondaryLabelColor && text.hasPrefix("Tokens burned · 1 Week: ") },
-          "summary label run is muted with the period")
-    check(runs.contains { (text, color) in color == NSColor.systemOrange && text.hasSuffix(" tok") },
-          "summary value run is systemOrange")
-    check(summary.summaryAttr.string.hasSuffix(": 0 tok"), "empty history reads 0 tok")
-    check(summary.barsAttr.string == "  ", "empty history renders no bars, only the indent")
-    check((menuRow(app, "status.proxy").attributedTitle?.attribute(.foregroundColor, at: 0, effectiveRange: nil)
-        as? NSColor) == NSColor.secondaryLabelColor, "status row is muted")
+    // Popover: brand + live rate pill header, summary card, models card, status strip,
+    // and wired controls. The pill above is untouched by the v2.0 redesign.
     check(fgRuns(app.item.button?.attributedTitle)
         .contains { (text, color) in color == NSColor.systemOrange && text.hasPrefix("\u{26A1}\u{FE0E}") },
           "status bolt run is systemOrange")
     check(app.item.button?.attributedTitle.string == app.item.button?.title,
           "status title and attributed title agree")
     check(app.item.button?.layer != nil, "status pill layer exists")
-    // Cache accounting invariants, now pinned at the data surface (the All rate row is gone).
+    // Cache accounting invariants, pinned at the data surface.
     near(rates.totals.all.tokens / rates.window.span, 33_000, "cache stays in All totals")
     near(rates.totals.all.fresh / rates.window.span, 217, "cache must not inflate burn")
     near(rates.five.completion / 300, 43.4, "five-minute average from the same anchor")
     check(rates.totals.groups["fixture"] != nil, "per-source totals survive the condensing")
-    // One menu, no submenu: summary block + hint + status (+ warnings) + top models + separator + 10 controls.
-    check(app.menu.items.allSatisfy { $0.submenu == nil }, "one menu, no submenu")
-    check(app.menu.items.count == 15, "one compact menu (summary block, hint, status, top models, separator, 10 controls)")
-    check(app.menu.items.contains { $0.title.contains("click to cycle · day/week/month/year") }, "cycle hint row present")
-    for name in ["Open Dashboard…", "Refresh Now", "Copy Summary", "Export CSV…", "Open History File", "Preferences…",
-                 "Notification Settings…", "Burn-spike alerts", "Launch at Login", "Quit TokenBurn"] {
-        check(app.menu.items.contains { $0.title == name }, "control \(name) present")
+    let content = openPopover(app, rates)
+    check(content.brandLabel.stringValue == "TokenBurn", "popover brand label")
+    let bar = periodBar(app)
+    check(bar.buttons.count == 4, "four period segments")
+    check(bar.buttons.map { $0.title } == ["1D", "1W", "1M", "1Y"], "period segments 1D/1W/1M/1Y")
+    check(bar.buttons.allSatisfy { $0.onPress != nil }, "period segments wired")
+    let summary = summaryCard(app)
+    check(summary.micro.stringValue == "TOKENS BURNED · 1 WEEK", "micro label carries the period")
+    check(summary.hero.stringValue == "0 tok", "empty history reads 0 tok")
+    check(summary.hero.textColor == TB.amber, "hero value is amber")
+    check(summary.chart.chartModel.proxy.isEmpty && summary.chart.chartModel.local.isEmpty,
+          "empty history renders no chart bars")
+    check(modelsCard(app).rows.isEmpty && modelsCard(app).isHidden, "empty period renders no model rows")
+    let status = statusStrip(app)
+    check(status.label.stringValue.hasSuffix("LiteLLM · polled 0s ago"), "status text carries the poll age")
+    check(!status.label.stringValue.contains("litellm-aiswe"), "hostname stays out of the status text")
+    check(status.toolTip?.contains(Config.baseURL) == true, "full base URL lives in the status tooltip")
+    // Controls: primary bar + secondary utility grid, all wired with real button roles.
+    for (b, ax) in [(content.dashboardButton!, "Open Dashboard…"), (content.refreshButton!, "Refresh Now"),
+                    (content.copyButton!, "Copy Summary"), (content.exportButton!, "Export CSV…"),
+                    (content.historyButton!, "Open History File"), (content.prefsButton!, "Preferences…"),
+                    (content.notifButton!, "Notification Settings…"), (content.spikeToggle!, "Burn-spike alerts"),
+                    (content.loginToggle!, "Launch at Login"), (content.quitButton!, "Quit TokenBurn")] {
+        check(b.onPress != nil, "control \(ax) wired")
+        check(b.accessibilityLabel() == ax, "control \(ax) has the right accessibility label")
+        check(b.accessibilityRole() == .button, "control \(ax) is a VoiceOver button")
     }
-    // Restored v1.4 rows keep their old neighbors, in order, as always-enabled actions.
-    let controlIdx = { (name: String) in app.menu.items.firstIndex { $0.title == name }! }
-    check(controlIdx("Export CSV…") < controlIdx("Open History File")
-            && controlIdx("Open History File") < controlIdx("Preferences…"),
-          "Open History File sits between Export CSV and Preferences")
-    check(controlIdx("Preferences…") < controlIdx("Notification Settings…")
-            && controlIdx("Notification Settings…") < controlIdx("Burn-spike alerts"),
-          "Notification Settings sits after Preferences")
-    for name in ["Open History File", "Notification Settings…"] {
-        let restored = app.menu.items.first { $0.title == name }!
-        check(restored.isEnabled && restored.action != nil && restored.target != nil,
-              "\(name) is an always-enabled action item")
-    }
-    // Built-in dashboard action: always enabled, ⌘D, sitting immediately after the
-    // separator and immediately before Refresh Now.
-    let dash = app.menu.items.first { $0.title == "Open Dashboard…" }!
-    check(dash.isEnabled && dash.action != nil && dash.target != nil,
-          "Open Dashboard… is an always-enabled action item")
-    let dashIdx = app.menu.items.firstIndex { $0.title == "Open Dashboard…" }!
-    check(app.menu.items[dashIdx - 1].isSeparatorItem && app.menu.items[dashIdx + 1].title == "Refresh Now",
-          "Open Dashboard… sits right after the separator and right before Refresh Now")
-    // The Top Models block is one keep-open view item sitting immediately above that
-    // separator — hence above Open Dashboard… and Refresh Now. With no model usage in
-    // the period it hides and collapses to zero height (no empty menu row).
-    check(app.menu.items[dashIdx - 2].view is TopModelsView,
-          "top models view sits right above the actions separator (above Open Dashboard… / Refresh Now)")
-    let top = topModelsView(app)
-    check(top.rowAttrs.isEmpty && top.headerAttr.length == 0, "empty period renders no top-models rows")
-    check(top.isHidden && top.frame.height == 0, "empty top-models view collapses to zero height")
-    check(app.menu.items.last?.title == "Quit TokenBurn", "quit stays last")
-    check(app.menu.items.first { $0.title == "Refresh Now" }?.keyEquivalent == "r", "⌘R equivalent retained")
-    check(app.menu.items.first { $0.title == "Open Dashboard…" }?.keyEquivalent == "d", "⌘D equivalent for Open Dashboard…")
-    check(app.menu.items.first { $0.title == "Copy Summary" }?.keyEquivalent == "c", "⌘C equivalent retained")
-    check(app.menu.items.first { $0.title == "Preferences…" }?.keyEquivalent == ",", "⌘, equivalent retained")
-    check(refreshRow(app).onRefresh != nil, "refresh row wired to the refresh path")
-    refreshRow(app).flashRefreshing()
-    check(refreshRow(app).refreshing, "refresh row acknowledges with a refreshing state")
-    check(app.menu.items.filter { $0.title == "Details" }.isEmpty, "Details submenu removed")
+    check(content.dashboardButton.title == "Open Dashboard…" && content.dashboardButton.keyHint == "⌘D",
+          "primary Open Dashboard pill")
+    check(content.refreshButton.title == "Refresh" && content.refreshButton.keyHint == "⌘R", "primary Refresh pill")
+    check(content.copyButton.title == "Copy" && content.copyButton.keyHint == "⌘C", "primary Copy pill")
+    check(content.spikeToggle.isChecked, "burn-spike alerts default ON")
+    // Flashes acknowledge in place, without closing the popover.
+    content.flashRefreshing()
+    check(content.refreshButton.title == "Refreshing…", "refresh flashes in place")
+    content.flashCopied()
+    check(content.copyButton.title == "Copied!", "copy flashes in place")
     check(rates.summary.contains("217 tok/s out · 217 tok/s burn"), "copy uses the raw window")
-    for item in allMenuItems(app.menu.items) {
-        let title = item.title.lowercased()
-        check(!["network activity", "grok", "download", "upload", "mb/s", "kb/s", "b/s down"]
-            .contains { title.contains($0) }, "network row \(title)")
-    }
 }
 withApp { app in
     app.litellm.replay([row("input", output: 0, prompt: 1_980_000)], at: clock)
@@ -314,8 +274,8 @@ withApp { app in
     check(rates.window.end == end && rates.window.span == 120, "lag stretches from exact completion")
     check(app.item.button?.title.hasSuffix("~100 tok/s") == true, "delayed rate marker")
     check(app.item.button?.toolTip?.contains("120s window · newest log 75s ago") == true, "actual log age tooltip")
-    app.rebuild(rates: rates)
-    check(menuRow(app, "status.proxy").title.hasSuffix("polled 0s ago"), "poll age is not log age")
+    _ = openPopover(app, rates)
+    check(statusStrip(app).label.stringValue.hasSuffix("LiteLLM · polled 0s ago"), "poll age is not log age")
     check(rates.summary.hasPrefix("TokenBurn: 100 tok/s out"), "copy shares stretched window")
     for (age, span) in [(0.0, 60.0), (15, 60), (15.5, 60.5), (254.5, 299.5), (255, 300), (599.5, 300)] {
         let window = app.windowSpan(now: end.addingTimeInterval(age))
@@ -324,12 +284,11 @@ withApp { app in
     }
     let stale = end.addingTimeInterval(600)
     app.litellm.replay([], at: stale)
-    app.menuOpen = true
-    let status = menuRow(app, "status.proxy")
+    app.popoverOpen = true
     let waiting = tick(app, at: stale, uptime: 11)
     check(app.item.button?.title == "waiting" && app.headlineEMA == 0, "stale window clears headline")
     check(!waiting.window.hasRecentLogs && waiting.summary.contains("waiting"), "no stale summary rate")
-    check(status.title.hasSuffix("polled 0s ago"), "HTTP works with an expired log window")
+    check(statusStrip(app).label.stringValue.hasSuffix("polled 0s ago"), "HTTP works with an expired log window")
 }
 print("PASS: equal first/end preserves 12k output; delayed window 120s/100 tok/s; stale waits")
 
@@ -401,14 +360,13 @@ withApp { app in
     let waking = tick(app)
     check(waking.window.warmingUp && app.item.button?.title == "waking", "wake label with a pre-wake poll")
     check(app.headlineEMA == 0, "wake clears pre-sleep output")
-    app.rebuild(rates: waking)
-    app.menuOpen = true
-    let status = menuRow(app, "status.proxy")
+    _ = openPopover(app, waking)
+    app.popoverOpen = true
     let reconnected = clock.addingTimeInterval(31)
     app.litellm.replay([], at: reconnected)
     tick(app, at: reconnected, uptime: 41)
     check(app.item.button?.title == "waiting", "end of grace must not revive pre-wake rates")
-    check(status.title.hasSuffix("polled 0s ago"), "open status transitions from waking")
+    check(statusStrip(app).label.stringValue.hasSuffix("polled 0s ago"), "open status transitions from waking")
     let end = reconnected.addingTimeInterval(2)
     app.litellm.replay([row("new", end: end, duration: 2, output: 6_000)], at: end)
     let live = tick(app, at: end, uptime: 43)
@@ -445,29 +403,29 @@ withApp { app in
     let a = "identical source prefix A", b = "identical source prefix B"
     app.litellm.replay([row("a", output: 600, spend: 0.1, source: a, model: "alpha"),
                         row("b", output: 60, spend: 0.01, source: b, model: "beta")], at: clock)
-    app.rebuild(rates: tick(app))
-    app.menuOpen = true
-    let summary = summaryView(app)
-    let before = summary.summaryAttr.string
-    let layout = itemIdentityPath(app.menu.items)
+    let rates = tick(app)
+    let content = openPopover(app, rates)
+    app.popoverOpen = true
+    let before = summaryCard(app).hero.stringValue
+    let layout = content.structureIDs()
     app.litellm.replay([row("b-more", output: 1_200, spend: 0.2, source: b, model: "beta")], at: clock)
-    let rates = tick(app, uptime: 11)
-    check(itemIdentityPath(app.menu.items) == layout, "open menu structure must not change on rank flip")
-    check(summary.summaryAttr.string == before, "live-window churn never rewrites the summary block")
-    check(rates.totals.groups[b]!.fresh > rates.totals.groups[a]!.fresh, "per-source totals flip with the new data")
+    let rates2 = tick(app, uptime: 11)
+    check(app.popoverContent!.structureIDs() == layout, "open popover structure must not change on rank flip")
+    check(summaryCard(app).hero.stringValue == before, "live-window churn never rewrites the summary block")
+    check(rates2.totals.groups[b]!.fresh > rates2.totals.groups[a]!.fresh, "per-source totals flip with the new data")
     let later = clock.addingTimeInterval(90)
     app.litellm.replay([row("c", end: later, duration: 1, output: 60, source: "third")], at: later)
     let churned = tick(app, at: later, uptime: 101)
     check(churned.totals.groups.keys.contains("third") && churned.totals.groups2.keys.contains("fixture"),
           "new sources/models aggregate in place")
-    check(itemIdentityPath(app.menu.items) == layout, "open menu structure must not change on source churn")
+    check(app.popoverContent!.structureIDs() == layout, "open popover structure must not change on source churn")
     let stale = later.addingTimeInterval(600)
     app.litellm.replay([], at: stale)
     let expired = tick(app, at: stale, uptime: 701)
     check(!expired.window.hasRecentLogs && expired.totals.all.fresh == 0, "expired window zeroes live totals")
-    check(itemIdentityPath(app.menu.items) == layout, "open menu structure must not change on expiry")
+    check(app.popoverContent!.structureIDs() == layout, "open popover structure must not change on expiry")
 }
-print("PASS: open menu structure stays frozen across reorder, churn and expiry")
+print("PASS: open popover structure stays frozen across reorder, churn and expiry")
 
 let day = HistoryStore.dayKey.string(from: Date())
 let legacyURL = testDir.appendingPathComponent("legacy.json")
@@ -479,38 +437,31 @@ withApp(history: "legacy.json") { app in
     check(app.history.days[day]?.grokTokens == 1_980_000, "legacy field still decodes")
     near(app.history.totalTokens, 850, "history total excludes estimates")
     check(app.history.chart(.all).summary.contains("850 tok"), "chart excludes estimates")
-    app.rebuild(rates: tick(app))
-    app.menuOpen = true
-    let summary = summaryView(app)
-    check(summary.onCycle != nil, "summary block wired to the cycle handler")
-    check(summary.summaryAttr.string.hasPrefix("Tokens burned · 1 Week: "), "summary shows the persisted period")
-    check(summary.summaryAttr.string.contains("850 tok"), "summary excludes estimates")
-    check(!summary.summaryAttr.string.contains("1.98B"), "grok estimate stays out of the summary")
-    check(fgRuns(summary.summaryAttr).contains { (text, color) in
-        color == NSColor.systemOrange && text.contains("850 tok")
-    }, "summary value run is systemOrange")
-    check(fgRuns(summary.barsAttr).contains { (text, color) in
-        color == NSColor.systemOrange && text == "█"
-    }, "sparkline keeps the amber peak")
-    // Compact detail line under the sparkline: period spend + requests (no attributed
-    // app exists in this legacy file, so the "top:" segment is absent).
-    check(summary.detailAttr.string.contains("$1.25 burned") && summary.detailAttr.string.contains("2 reqs"),
-          "detail line shows period spend and requests")
-    check(!summary.detailAttr.string.contains("top:"), "detail line omits the top app when none is attributed")
-    check(app.menu.items.count == 15, "history data lives inside the summary view (menu stays compact)")
-    // In-place stability on an open menu: live per-source attribution (credit) never
-    // touches the day aggregate, so the summary must stay put; structure stays frozen.
-    // (The aggregate only moves via the server daily-refresh path; the in-place redraw
-    // of the view itself is pinned by the cycle block below.)
-    let before = summary.summaryAttr.string
-    let layout = itemIdentityPath(app.menu.items)
-    app.history.credit(Req(start: Date(), end: Date().addingTimeInterval(1), genStart: Date(),
-                           prompt: 0, completion: 4_150, cached: 0, spend: 0.1,
-                           source: "fixture", model: "m"), 4_150, 0.1)
-    tick(app, uptime: 11)
-    check(itemIdentityPath(app.menu.items) == layout, "open menu structure must not change on history credit")
-    check(summary.summaryAttr.string == before && summary.summaryAttr.string.contains("850 tok"),
-          "per-source credit never inflates the summary aggregate")
+    do {
+        let content = openPopover(app, tick(app))
+        app.popoverOpen = true
+        let summary: SummaryCardView = content.summaryCard
+        check(summary.hero.stringValue == "850 tok", "summary hero excludes estimates")
+        check(!summary.hero.stringValue.contains("1.98B"), "grok estimate stays out of the summary")
+        // Right-aligned compact metrics: period spend + requests (no attributed app
+        // exists in this legacy file, so the "top:" detail segment is absent).
+        let metricText = summary.metricLabels.filter { !$0.isHidden }.map { $0.stringValue }.joined(separator: " | ")
+        check(metricText.contains("$1.25 burned") && metricText.contains("2 reqs"),
+              "metrics show period spend and requests")
+        check(!summary.detailLabel.stringValue.contains("top:"), "detail row omits the top app when none is attributed")
+        // In-place stability on an open popover: live per-source attribution (credit)
+        // never touches the day aggregate, so the hero must stay put; structure stays
+        // frozen (the aggregate only moves via the server daily-refresh path).
+        let before = summary.hero.stringValue
+        let layout = content.structureIDs()
+        app.history.credit(Req(start: Date(), end: Date().addingTimeInterval(1), genStart: Date(),
+                               prompt: 0, completion: 4_150, cached: 0, spend: 0.1,
+                               source: "fixture", model: "m"), 4_150, 0.1)
+        tick(app, uptime: 11)
+        check(content.structureIDs() == layout, "open popover structure must not change on history credit")
+        check(summary.hero.stringValue == before && summary.hero.stringValue.contains("850 tok"),
+              "per-source credit never inflates the summary aggregate")
+    }
     let csv = app.history.csvDocument()
     check(csv.components(separatedBy: "\r\n").dropFirst(2).prefix(2) ==
             ["date,tokens,completion,spend,requests", "\(day),850.0,100.0,1.250000,2"], "CSV reports only measured usage")
@@ -519,21 +470,34 @@ withApp(history: "legacy.json") { app in
 }
 print("PASS: legacy estimates stay on disk but do not appear in history totals, summary or CSV")
 
-// Cycle contract: the summary block cycles 1 Day → 1 Week → 1 Month → 1 Year → back on
-// its click handler and persists each choice on the shared "historyRange" key.
+// Cycle contract: the popover's segmented period bar selects the period on click and
+// persists each choice on the shared "historyRange" key; the popover stays open and the
+// programmatic cycle still advances day → week → month → year → back.
 UserDefaults.standard.set("1 Day", forKey: "historyRange")
 withApp { app in
     check(app.summarySpan == .day, "stored 1 Day seeds the summary period")
-    app.rebuild(rates: tick(app))
-    let summary = summaryView(app)
+    let rates = tick(app)
+    let content = openPopover(app, rates)
+    app.popoverOpen = true
+    // The programmatic cycle advances day → week → month → year → back to day.
     for raw in ["1 Week", "1 Month", "1 Year", "1 Day"] {
         app.cycleSummarySpan()
         check(UserDefaults.standard.string(forKey: "historyRange") == raw, "cycle persists \(raw)")
-        check(summary.summaryAttr.string.hasPrefix("Tokens burned · \(raw): "), "summary shows \(raw) after the cycle")
+        check(content.summaryCard.micro.stringValue == "TOKENS BURNED · \(raw.uppercased())",
+              "summary follows \(raw) after the cycle")
+    }
+    // Segment clicks select the period, persist it, and keep the popover open.
+    for (i, raw) in [(0, "1 Day"), (1, "1 Week"), (2, "1 Month"), (3, "1 Year")] {
+        content.periodBar.buttons[i].onPress?()
+        check(UserDefaults.standard.string(forKey: "historyRange") == raw, "segment click persists \(raw)")
+        check(app.summarySpan == HistoryStore.Span(rawValue: raw)!, "summarySpan follows \(raw)")
+        check(app.popoverOpen, "period click keeps the popover open")
+        check(content.summaryCard.micro.stringValue == "TOKENS BURNED · \(raw.uppercased())",
+              "summary follows \(raw) after the click")
     }
     UserDefaults.standard.set("1 Week", forKey: "historyRange")
 }
-print("PASS: summary cycle contract — day → week → month → year → back, persisted on historyRange")
+print("PASS: popover period contract — segments select and persist, cycle still works")
 
 // Top Models block: the period's most-used models in the menu, right above the actions
 // separator. The helper on HistoryStore is the single shared calculation with the
@@ -567,25 +531,28 @@ do {
         check(dashModels.count == 7, "dashboard rollup keeps every model (uncapped shared helper)")
         check((dashModels.first?["name"] as? String) == "anthropic/claude-opus-4-1",
               "dashboard ranks models by the same shared helper")
-        app.rebuild(rates: tick(app))
-        app.menuOpen = true
-        let view = topModelsView(app)
-        check(view.headerAttr.string == "  Top models", "muted top-models header")
-        check(view.rowAttrs.count == 5, "menu block renders five compact model rows")
-        check(view.rowAttrs[0].string == "  claude-opus-4-1        5.0k tok · $3.00",
-              "first model row formats name · tokens · spend")
-        check(view.rowAttrs[2].string == "  claude-sonnet-tie-hi   3.0k tok · $9.00",
+        let content = openPopover(app, tick(app))
+        app.popoverOpen = true
+        let view: ModelsCardView = content.modelsCard
+        check(!view.isHidden, "models card visible with data")
+        check(view.headerLabel.stringValue == "TOP MODELS", "muted top-models header")
+        check(view.columnLabel.stringValue == "TOKENS · SPEND", "tokens · spend column header")
+        check(view.rows.count == 5, "popover card renders five compact model rows")
+        check(view.rows[0].nameLabel.stringValue == "claude-opus-4-1", "first model row shows the short name")
+        check(view.rows[0].tokenLabel.stringValue == "5.0k", "first model row shows tokens")
+        check(view.rows[0].spendLabel.stringValue == "$3.00", "first model row shows spend")
+        check(view.rows[2].nameLabel.stringValue == "claude-sonnet-tie-hi" && view.rows[2].spendLabel.stringValue == "$9.00",
               "tie row keeps the spend segment")
-        check(!view.rowAttrs.contains { $0.string.contains("gpt-4o-mini") || $0.string.contains("o3") },
-              "menu block drops models past the cap")
-        check(view.headerAttr.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor
-            == NSColor.secondaryLabelColor, "top-models header is muted")
-        // The block is a menu item whose view sits right above the separator, so open
-        // menus can cycle periods with 2 vs 5 models without touching menu.items.
-        let layout = itemIdentityPath(app.menu.items)
+        check(zip(view.rows, view.rows.dropFirst()).allSatisfy { $0.fillFraction >= $1.fillFraction },
+              "model fill bars stay proportional (tokens-descending)")
+        check(view.rows[0].fillFraction == 1.0, "top model's fill spans the row")
+        check(!view.rows.contains { $0.nameLabel.stringValue.contains("gpt-4o-mini") || $0.nameLabel.stringValue.contains("o3") },
+              "popover card drops models past the cap")
+        // In-place updates: cycling periods re-feeds the same card and row views.
+        let layout = content.structureIDs()
         app.cycleSummarySpan()
-        check(itemIdentityPath(app.menu.items) == layout, "cycling periods never mutates the open menu structure")
-        check(topModelsView(app) === view, "the top-models view is updated in place across cycles")
+        check(content.structureIDs() == layout, "cycling periods never mutates the open popover structure")
+        check(content.modelsCard === view, "the models card is updated in place across cycles")
     }
 }
 print("PASS: top-models helper caps at five, ties on spend; menu block renders compact rows")
@@ -1181,6 +1148,95 @@ do {
     server.stop()
 }
 print("PASS: dashboard server HTTP smoke — routes, CSV headers, 404, FIN-after-request")
+
+// v2.0: the popover's CoreGraphics chart consumes the same bucket arrays HistoryStore.Chart
+// produces — a real proxy/local split, never the legacy grokTokens estimate.
+do {
+    let day = HistoryStore.dayKey.string(from: Date())
+    let url = testDir.appendingPathComponent("popchart.json")
+    let record = "{\"tokens\":1200000,\"localTokens\":300000,\"spend\":1.5,\"requests\":6,\"grokTokens\":99000000}"
+    try Data("{\"\(day)\":\(record)}".utf8).write(to: url)
+    withApp(history: "popchart.json") { app in
+        let rates = tick(app)
+        let content = openPopover(app, rates)
+        let chart = app.history.chart(app.summarySpan)
+        let model = content.summaryCard.chart.chartModel
+        check(model.proxy == chart.proxyBuckets, "spark chart proxies match HistoryStore.Chart")
+        check(model.local == chart.localBuckets, "spark chart locals match HistoryStore.Chart")
+        check(model.peakIdx == chart.peakIdx, "spark chart peak index matches HistoryStore.Chart")
+        check(model.proxy.reduce(0, +) + model.local.reduce(0, +) == 1_500_000,
+              "buckets hold proxy+local only — the legacy estimate is excluded")
+        check(!chart.bars.isEmpty, "the 1s/--once bars string is still produced")
+        content.summaryCard.chart.display()   // CoreGraphics draw must not trap
+    }
+}
+print("PASS: popover spark chart receives real proxy/local buckets and excludes the legacy estimate")
+
+// v2.0: the models card collapses to zero height with zero dead space when a period has
+// no models, and regrows when the period changes back — the popover reflows in place.
+do {
+    let day = HistoryStore.dayKey.string(from: HistoryStore.dayKey.date(from: HistoryStore.dayKey.string(from: Date()))!.addingTimeInterval(-40 * 86400))
+    let url = testDir.appendingPathComponent("oldmodels.json")
+    let record = "{\"tokens\":90000,\"spend\":0.4,\"models\":[[\"anthropic/claude-opus-4-1\",0.4,50000],[\"openai/gpt-5\",0.0,40000]]}"
+    try Data("{\"\(day)\":\(record)}".utf8).write(to: url)
+    withApp(history: "oldmodels.json") { app in
+        let rates = tick(app)
+        let content = openPopover(app, rates)
+        app.setSummarySpan(.year)
+        check(modelsCard(app).rows.count == 2, "1 Year shows the old-day models")
+        check(!modelsCard(app).isHidden, "models card visible with data")
+        let tall = content.preferredContentSize.height
+        app.setSummarySpan(.week)
+        check(modelsCard(app).rows.isEmpty && modelsCard(app).isHidden, "1 Week has no models — card hides")
+        let short = content.preferredContentSize.height
+        check(short < tall, "popover shrinks with the card hidden (no dead space)")
+        app.setSummarySpan(.year)
+        check(modelsCard(app).rows.count == 2, "1 Year regrows the rows")
+        check(content.preferredContentSize.height == tall, "popover regrows to the exact same height")
+    }
+}
+print("PASS: models card collapses and regrows with zero dead space")
+
+// v2.0: the open-apps strip renders open/streaming apps and any live source,
+// streaming-first, with colored dots and full details in the tooltip.
+withApp { app in
+    app.litellm.replay([row("s1", output: 12_000, source: "Factory Droid", model: "m"),
+                        row("s2", output: 6_000, source: "terminal", model: "m")], at: clock)
+    let rates = tick(app)
+    let content = openPopover(app, rates)
+    let chips = content.openApps.chips
+    check(chips.count >= 2, "streaming sources render as chips (\(chips.count))")
+    let droid = chips.first { $0.nameText == "Factory" }
+    let term = chips.first { $0.nameText == "terminal" }
+    check(droid?.readoutText == "200/s", "streaming chips show a per-second rate")
+    check(term?.readoutText == "100/s", "the second live source shows its own rate")
+    check(droid?.dotColor == TB.emerald, "streaming chips carry the green dot")
+    check(chips.allSatisfy { $0.toolTip != nil && $0.toolTip!.contains("tracking:") },
+          "chips carry full details in the tooltip")
+    check(openAppsStrip(app).chips.count == chips.count, "strip accessor matches the view")
+}
+print("PASS: open-apps strip renders open/streaming apps with live readouts")
+
+// v2.0: burn-spike alerts also trigger on the hourly-cost floor, and the notification
+// carries the culprit (top source · model) while omitting a zero $/hr segment.
+do {
+    check(Config.spikeHourlyDollars == 5.0, "hourly floor is $5.00/hr")
+    check(SpikeRules.isSpike(burn: 420, fiveBurn: 100, perHour: 8.4, fivePerHour: 1.0), "rate spike still triggers")
+    check(SpikeRules.isSpike(burn: 150, fiveBurn: 149, perHour: 0.4, fivePerHour: 6.0),
+          "sustained 5-min $/hr triggers below the tok/s floor")
+    check(SpikeRules.isSpike(burn: 150, fiveBurn: 149, perHour: 5.0, fivePerHour: 4.0),
+          "live $/hr at the floor triggers")
+    check(!SpikeRules.isSpike(burn: 150, fiveBurn: 149, perHour: 4.99, fivePerHour: 4.99),
+          "below both floors stays quiet")
+    check(SpikeRules.isSpike(burn: 300, fiveBurn: 80, perHour: 0, fivePerHour: 0),
+          "rate spike above the 3x multiplier still triggers at zero spend")
+    check(SpikeRules.bodyText(burn: 420, perHour: 8.4, culprit: "Factory Droid · claude-opus-5-5")
+            == "Factory Droid · claude-opus-5-5 — 420 tok/s uncached · ~$8.40/hr", "culprit formats cleanly")
+    check(SpikeRules.bodyText(burn: 120, perHour: 0, culprit: nil) == "120 tok/s uncached", "zero $/hr omitted")
+    check(SpikeRules.bodyText(burn: 90, perHour: 6.0, culprit: nil) == "90 tok/s uncached · ~$6.00/hr", "money segment appended")
+    check(SpikeRules.bodyText(burn: 90, perHour: -0.1, culprit: "  ") == "90 tok/s uncached", "blank culprit dropped, negative $/hr omitted")
+}
+print("PASS: spike alerts fire on the $/hr floor; culprit formatting and zero-cost omission verified")
 '''
 
 
