@@ -1,0 +1,30 @@
+{
+  "buildCommand": null,
+  "outputDirectory": null,
+  "functions": {
+    "api/gate.js": {
+      "maxDuration": 10
+    }
+  },
+  "headers": [
+    {
+      "source": "/(.*)",
+      "headers": [
+        { "key": "X-Content-Type-Options", "value": "nosniff" },
+        { "key": "X-Frame-Options", "value": "DENY" },
+        { "key": "Referrer-Policy", "value": "same-origin" }
+      ]
+    }
+  ],
+  "rewrites": [
+    { "source": "/app", "destination": "/api/gate" },
+    { "source": "/app/(.*)", "destination": "/api/gate" },
+    { "source": "/admin", "destination": "/api/gate" },
+    { "source": "/admin/(.*)", "destination": "/api/gate" },
+    { "source": "/docs", "destination": "/api/gate" },
+    { "source": "/docs/(.*)", "destination": "/api/gate" },
+    { "source": "/openapi.json", "destination": "/api/gate" },
+    { "source": "/api", "destination": "/api/gate" },
+    { "source": "/api/(.*)", "destination": "/api/gate" }
+  ]
+}
