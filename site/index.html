@@ -86,7 +86,7 @@
 
         <div class="pill-strip" aria-label="The status pill at three burn rates">
           <p class="strip-label"><span class="live-dot" aria-hidden="true"></span>the pill, at three burn rates</p>
-          <span class="bar-pill t-calm"><span class="bolt" aria-hidden="true">⚡︎</span>168 tok/s · $0.42/hr</span>
+          <span class="bar-pill t-calm"><span class="bolt" aria-hidden="true">⚡︎</span>~209 tok/s · $0.14/hr</span>
           <span class="bar-pill t-warm"><span class="bolt" aria-hidden="true">⚡︎</span>480 tok/s · $2.15/hr</span>
           <span class="bar-pill t-hot"><span class="bolt" aria-hidden="true">⚡︎</span>1.2k tok/s · $6.80/hr</span>
         </div>
@@ -155,11 +155,11 @@
               <div id="tbMenuBody">
                 <div class="pop-head">
                   <span class="pop-brand"><span class="bolt" aria-hidden="true">⚡︎</span>TokenBurn</span>
-                  <span class="pop-live" id="tbPopLive"><span class="bolt" aria-hidden="true">⚡︎</span><span id="tbPopRate">168 tok/s · $0.42/hr</span></span>
+                  <span class="pop-live" id="tbPopLive"><span class="bolt" aria-hidden="true">⚡︎</span><span id="tbPopRate">~209 tok/s · $0.14/hr</span></span>
                 </div>
                 <div class="pop-seg" id="tbSeg" role="tablist" aria-label="Period">
-                  <button type="button" data-idx="0">1D</button>
-                  <button type="button" data-idx="1" class="on">1W</button>
+                  <button type="button" data-idx="0" class="on">1D</button>
+                  <button type="button" data-idx="1">1W</button>
                   <button type="button" data-idx="2">1M</button>
                   <button type="button" data-idx="3">1Y</button>
                 </div>
@@ -186,9 +186,10 @@
                 <div class="pop-open">
                   <div class="micro-lbl">OPEN &amp; LIVE</div>
                   <div class="chips" id="tbChips">
-                    <span class="chip"><span class="cdot g"></span>Factory<span class="cr">28k/s</span></span>
-                    <span class="chip"><span class="cdot a"></span>Antigravity<span class="cr">595.3M</span></span>
-                    <span class="chip"><span class="cdot a"></span>Grok Bot<span class="cr">cloud</span></span>
+                    <span class="chip"><span class="cdot g"></span>Antigravity<span class="cr">27k/s</span></span>
+                    <span class="chip"><span class="cdot g"></span>Raina Hermes Bot · OpenAI<span class="cr">8.2k/s</span></span>
+                    <span class="chip"><span class="cdot g"></span>Messaging Compliance-Minerva · python-httpx<span class="cr">1.0/s</span></span>
+                    <span class="chip"><span class="cdot a"></span>Factory<span class="cr">1.5M</span></span>
                     <span class="chip"><span class="cdot a"></span>Vilya</span>
                   </div>
                 </div>
@@ -408,18 +409,18 @@
     // Demo data: deterministic per-period numbers, one entry per cycle step.
     var PERIODS = [
       {
-        label: "1 DAY", total: "2.61B tok", burned: 1.22, reqs: "16.9k", local: "637M local",
-        range: "Dec 12", peak: "Peak: Dec 12 · 2.61B · top: Factory Droid",
-        list: 2577, top: "Factory Droid",
-        bars: [[0.55,0.22],[0.38,0.18],[0.62,0.15],[0.45,0.20],[0.71,0.25],[0.52,0.16],[0.66,0.21]],
+        label: "1 DAY", total: "225.3M tok", burned: 0.07, reqs: "923", local: "153.4M local",
+        range: "Dec 13 → Dec 13", peak: "Peak: Dec 13 · 225.3M tok · top: Antigravity",
+        list: 154, top: "Antigravity",
+        bars: [[0.22,0.68]],
         models: [
-          ["GLM-5.3-Flash", "274.7M", "$0.11", 100],
-          ["gemini-4-neon", "214.3M", "local", 78],
-          ["gemini-4-hydrogen", "153.3M", "local", 56],
-          ["claude-sonnet-5-5-low", "127.6M", "local", 46],
-          ["GLM-5.3", "78.1M", "$0.06", 28]
+          ["gemini-4-hydrogen-tiered-high", "65.4M", "local", 100],
+          ["GLM-5.3", "56.9M", "$0.04", 87],
+          ["gemini-4-hydrogen", "40.0M", "local", 61],
+          ["gemini-4-carbon", "27.7M", "local", 42],
+          ["gemini-4-neon", "16.1M", "local", 25]
         ],
-        apps: [["Factory Droid", 42], ["Antigravity", 24], ["Raina Hermes", 18], ["Factory Direct", 9], ["Other", 7]]
+        apps: [["Antigravity", 46], ["Raina Hermes", 22], ["Minerva", 15], ["Factory Droid", 11], ["Other", 6]]
       },
       {
         label: "1 WEEK", total: "18.76B tok", burned: 12.49, reqs: "167.7k", local: "1.97B local",
@@ -436,7 +437,7 @@
         apps: [["Factory Droid", 40], ["Raina Hermes", 14], ["Antigravity", 10], ["personal", 5], ["Other", 31]]
       },
       {
-        label: "1 MONTH", total: "58.46B tok", burned: 64.44, reqs: "554.5k", local: "1.99B local",
+        label: "1 MONTH", total: "58.45B tok", burned: 64.44, reqs: "554.5k", local: "1.98B local",
         range: "Nov 13 → Dec 12", peak: "Peak: Dec 2 · 4.59B tok · top: Factory Droid",
         list: 39399, top: "Factory Droid",
         bars: [[0.35,0],[0.42,0],[0.20,0],[0.32,0],[0.41,0],[0.20,0],[0.22,0],[0.38,0],[0.55,0],[0.71,0],[0.62,0],[0.88,0],[0.25,0],[0.64,0.14]],
@@ -444,7 +445,7 @@
           ["GLM-5.3", "7.64B", "$9.53", 100],
           ["GLM-5.3-Flash", "5.96B", "$3.57", 78],
           ["gemini-4-neon", "936.2M", "local", 12],
-          ["gemini-4-hydrogen", "630.2M", "local", 8],
+          ["gemini-4-hydrogen", "622.7M", "local", 8],
           ["GLM-5.3-Flash-low", "571.8M", "$0.35", 7]
         ],
         apps: [["Factory Droid", 28], ["Minerva", 18], ["Raina Hermes", 15], ["Antigravity", 3], ["Other", 36]]
@@ -464,15 +465,15 @@
         apps: [["Factory Droid", 24], ["Minerva", 16], ["Raina Hermes", 13], ["Antigravity", 3], ["Other", 44]]
       }
     ];
-    var idx = 1; // open on 1 Week
+    var idx = 0; // open on 1 Day
 
     // Burn tiers: calm (<$1/hr), warm ($1–$5/hr), hot ($5+/hr), like the real pill.
     var TIERS = [
-      { cls: "t-calm", toks: [128, 300], rate: [0.0021, 0.0028] },
+      { cls: "t-calm", toks: [128, 300], rate: [0.0006, 0.0008] },
       { cls: "t-warm", toks: [390, 640], rate: [0.0040, 0.0047] },
       { cls: "t-hot", toks: [1000, 1500], rate: [0.0050, 0.0058] }
     ];
-    var tier = 0, tok = 168, rate = 0.0025; // seeded to match the static copy
+    var tier = 0, tok = 209, rate = 0.00067; // seeded to match the static copy
 
     function rand(a, b) { return a + Math.random() * (b - a); }
     function fmtToks(n) {
