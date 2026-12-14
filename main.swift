@@ -5488,6 +5488,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         item.button?.target = self
         item.button?.action = #selector(togglePopover(_:))
         traceMark("status item + menu ready; firing first poll")
+        dashboard.modeHandler = { [weak self] mode in
+            DispatchQueue.main.async { self?.setUIMode(mode) }
+        }
         island.sync()
         poll()
         antigravity.scanIfNeeded()
@@ -6229,6 +6232,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// picker, and a Test Connection probe. Nothing applies until Save. The editor is
     /// retained by the AppDelegate while its window is open and non-modal, so it stays
     /// live after the popover that opened it is dismissed.
+    func setUIMode(_ mode: String) {
+        let on = (mode == "island")
+        Config.defaults.set(on, forKey: Config.notchKey)
+        island.sync()
+        popoverController.content.islandButton?.layer?.borderColor = (on ? TB.accentBorder : TB.line).cgColor
+    }
+
     @objc func toggleNotchIsland() {
         let on = !Config.defaults.bool(forKey: Config.notchKey)
         Config.defaults.set(on, forKey: Config.notchKey)
@@ -6726,6 +6736,7 @@ final class DashboardServer {
 
     private let statsProvider: StatsProvider
     private let csvProvider: CSVProvider
+    var modeHandler: ((String) -> Void)?
     private let queue = DispatchQueue(label: "tokenburn.dashboard", qos: .userInitiated)
     private var listenFD: Int32 = -1
     private var acceptSource: DispatchSourceRead?
@@ -6877,6 +6888,12 @@ final class DashboardServer {
                                headOnly: headOnly)
                 }
             }
+        case let path where path.hasPrefix("/api/mode"):
+            let mode = path.contains("set=island") ? "island" : path.contains("set=pill") ? "pill" : ""
+            if !mode.isEmpty { modeHandler?(mode) }
+            conn.send(Data("{\"ok\":true,\"mode\":\"\(mode)\"}\n".utf8),
+                      contentType: "application/json; charset=utf-8",
+                      status: "200 OK", cacheControl: "no-store", headOnly: headOnly)
         default:
             conn.send(Data("Not Found\n".utf8), contentType: "text/plain; charset=utf-8",
                       status: "404 Not Found", cacheControl: nil, headOnly: headOnly)
@@ -7262,7 +7279,7 @@ final class DashboardServer {
       border: 1px solid var(--line); background: var(--panel); border-radius: 999px;
       padding: 5px 13px; font-size: 12.5px; font-weight: 600;
     }
-    #exportbtn:hover { background: var(--panel2); }
+    #islandbtn:hover, #pillbtn:hover, #exportbtn:hover { background: var(--panel2); }
     .dotwrap { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; font-family: var(--mono); }
     .dot, .cdot { width: 7px; height: 7px; border-radius: 50%; background: #3f3f46; flex: none; }
     .dot { background: var(--emerald); animation: pulse 2.4s infinite; }
@@ -7367,7 +7384,7 @@ final class DashboardServer {
         <h1>TokenBurn</h1>
       </div>
       <div id="pill" class="pill t-low">connecting…</div>
-      <a id="exportbtn" href="/api/export.csv" download>Export CSV</a>
+      <button id="islandbtn" type="button" style="cursor:pointer">Dynamic Island</button><button id="pillbtn" type="button" style="cursor:pointer">Menu Bar Pill</button><a id="exportbtn" href="/api/export.csv" download>Export CSV</a>
       <div class="dotwrap"><span class="dot"></span><span id="refreshinfo">Live · 3s</span></div>
     </header>
     <nav class="periods" id="periods">
@@ -7983,7 +8000,7 @@ final class NotchIslandView: NSView {
         let idx = actionRects().firstIndex(where: { $0.contains(pt) }) ?? -1
         if idx != hoveredAction {
             hoveredAction = idx
-            let tips = ["Open Dashboard (⌘D)", "Toggle Popover", "Hide Dynamic Island"]
+            let tips = ["Desktop Mode (Dashboard)", "Quick Popover", "Return to Menu Bar Pill"]
             toolTip = (0..<tips.count).contains(idx) ? tips[idx] : nil
             needsDisplay = true
         }
@@ -8078,7 +8095,7 @@ final class NotchIslandView: NSView {
         div.lineWidth = 1; div.stroke()
 
         // Right: 3 icon-only quick actions (Dashboard, Popover, Dock/Hide)
-        let icons = ["rectangle.grid.1x2", "chevron.down.circle", "menubar.arrow.up.rectangle"]
+        let icons = ["macwindow", "chevron.down.circle", "menubar.arrow.up.rectangle"]
         for (i, box) in rects.enumerated() {
             if hoveredAction == i {
                 (isLight ? NSColor.black.withAlphaComponent(0.08) : NSColor.white.withAlphaComponent(0.12)).setFill()
@@ -8125,16 +8142,16 @@ final class NotchIslandController {
     private func show() {
         guard panel == nil, let g = geometry() else { if panel != nil { layout() }; return }
         let p = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        p.isOpaque = false; p.backgroundColor = .clear; p.hasShadow = g.notchW == 0
-        p.level = .statusBar
-        p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
-        p.isMovable = false; p.hidesOnDeactivate = false
+        p.isOpaque = false; p.backgroundColor = .clear; p.hasShadow = true
+        p.level = .floating
+        p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+        p.isMovableByWindowBackground = true; p.hidesOnDeactivate = false
         let container = NSVisualEffectView()
         container.material = .hudWindow
         container.blendingMode = .behindWindow
         container.state = .active
         container.wantsLayer = true
-        container.layer?.cornerRadius = g.notchW > 0 ? 18 : 19
+        container.layer?.cornerRadius = 19
         container.layer?.masksToBounds = true
         view.autoresizingMask = [.width, .height]
         container.addSubview(view)
@@ -8182,7 +8199,7 @@ final class NotchIslandController {
         view.frame = NSRect(origin: .zero, size: NotchIslandView.size(expanded: expanded, notchWidth: g.notchW, topInset: g.inset))
         let size = NotchIslandView.size(expanded: expanded, notchWidth: g.notchW, topInset: g.inset)
         let f = g.screen.frame
-        let y = g.notchW > 0 ? f.maxY - size.height : g.screen.visibleFrame.maxY - size.height - 6
+        let y = g.screen.visibleFrame.maxY - size.height - 10
         let frame = NSRect(x: f.midX - size.width / 2, y: y, width: size.width, height: size.height)
         if animated {
             NSAnimationContext.runAnimationGroup { ctx in
