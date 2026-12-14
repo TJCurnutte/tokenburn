@@ -47,9 +47,19 @@ if [ -f "$ZIP" ] && [ -f "$SHA" ]; then
   trap 'rm -rf "$TMPD"' EXIT
   unzip -q "$ZIP" -d "$TMPD"
   codesign --verify --deep --strict "$TMPD/TokenBurn.app" || die "codesign --verify failed after standard unzip"
+  BIN="$TMPD/TokenBurn.app/Contents/MacOS/TokenBurn"
+  ARCHS=$(lipo -archs "$BIN")
+  echo "$ARCHS" | grep -q "arm64" || die "Missing arm64 slice in $BIN ($ARCHS)"
+  echo "$ARCHS" | grep -q "x86_64" || die "Missing x86_64 slice in $BIN ($ARCHS)"
+  otool -l "$BIN" | grep -q "minos 13.0" || die "Binary deployment target is not minos 13.0"
+  if otool -L "$BIN" | grep -v ':$' | awk '{print $1}' | grep -vqE '^(/System/Library/|/usr/lib/)'; then
+    die "Non-system dylib dependency detected in $BIN"
+  fi
+  [ -f "$TMPD/TokenBurn.app/Contents/Resources/AppIcon.icns" ] || die "Missing Contents/Resources/AppIcon.icns in $ZIP"
+  [ -f "$TMPD/TokenBurn.app/Contents/Resources/icons/antigravity.png" ] || die "Missing Contents/Resources/icons/ in $ZIP"
   ZIP_VER=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$TMPD/TokenBurn.app/Contents/Info.plist")
   [ "$ZIP_VER" = "$EXPECTED_VER" ] || die "Unzipped bundle version ($ZIP_VER) != $EXPECTED_VER"
-  pass "Standard unzip + codesign --verify --deep --strict passed (v$ZIP_VER)"
+  pass "Standard unzip + Universal ($ARCHS) + minos 13.0 + system-only dylibs + AppIcon/icons + codesign passed (v$ZIP_VER)"
 fi
 
 if [ "${1:-}" = "--live" ]; then

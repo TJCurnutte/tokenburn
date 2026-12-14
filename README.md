@@ -10,7 +10,7 @@
 
 [![macOS](https://img.shields.io/badge/macOS-13%2B-black?logo=apple&logoColor=white)](https://tokenburn.neural-forge.io)
 [![Swift](https://img.shields.io/badge/Swift-5-orange?logo=swift&logoColor=white)](/main.swift)
-[![Version](https://img.shields.io/badge/version-2.4-blue)](https://tokenburn.neural-forge.io)
+[![Version](https://img.shields.io/badge/version-2.5-blue)](https://tokenburn.neural-forge.io)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](/LICENSE)
 [![Download](https://img.shields.io/badge/download-zip-success)](https://tokenburn.neural-forge.io/downloads/TokenBurn.zip)
 [![Stars](https://img.shields.io/github/stars/TJCurnutte/tokenburn?style=social)](https://github.com/TJCurnutte/tokenburn/stargazers)
@@ -88,7 +88,7 @@ One glance and you know: is this session a drip, a stream, or a firehose?
 | `--once` | Runs a read-only diagnostic pass against your configured proxy + local history, prints a summary, and exits |
 | `--export-csv /path/out.csv` | Exports full daily history (RFC-4180 UTF-8 CSV with per-model columns) and exits |
 | `LITELLM_BASE_URL` | Fallback proxy URL (read from your configured `.env` file or process environment when `Prefs…` Base URL is blank) |
-| `LITELLM_API_KEY` | Bearer key read at runtime from your `.env` file (default `~/.hermes/.env`) or process environment |
+| `LITELLM_API_KEY` | Bearer key read at runtime from your `.env` file (auto-discovered from `~/.config/tokenburn/.env`, `~/.litellm/.env`, `~/.env`, or `~/.hermes/.env`) or process environment |
 | `TOKENBURN_THEME` | Overrides the active theme (`ember`, `litellm`, or `litellm-light`) for the current process |
 | `TOKENBURN_RENDER` | Offscreen QA hook: writes a deterministic popover fixture (`.png`) or themed dashboard page (`.html`) to the given path and exits (`TOKENBURN_RENDER_BUDGET=1` includes a sample `/key/info` budget bar) |
 | `TOKENBURN_TRACE=1` | Prints launch and first-poll timing milestones to stdout |

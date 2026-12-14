@@ -2,6 +2,17 @@
 
 All notable changes to TokenBurn are documented in this file.
 
+## [2.5] — 2026-12-14
+
+### Added
+- **Universal macOS 13.0+ Binary (`arm64` + `x86_64`) & `AppIcon.icns`:** Built natively for both Apple Silicon and Intel Macs running macOS 13.0+, with a liquid-glass Finder/Applications icon.
+- **Desktop Floating Dynamic Island + Pulsing App Badges:** Draggable, magnetic snap-to-grid Island with theme-matched gradient glow, pulsing circular app logos, and clean Pill ↔ Island ↔ Expanded Native App (`WKWebView`) switching.
+- **Zero-Config `.env` Auto-Discovery:** Automatically checks `~/.config/tokenburn/.env`, `~/.litellm/.env`, `~/.config/litellm/.env`, `~/.env`, and `~/.hermes/.env` on first launch.
+
+### Fixed
+- **Output `tok/s` & Cache-Aware Direct API Pricing:** Standardized all `tok/s` readouts to output (`completion`) tokens/sec, restored spend-floored cache-aware `(input, cacheRead, output)` pricing, and scoped `ProxyScope.mine` by `user_id` across all machines.
+- **Menu Bar Pill Focus:** Opening the Menu Bar Pill or switching to Dynamic Island now cleanly closes any background Dashboard window.
+
 ## [2.4] — 2026-12-14
 
 ### Added

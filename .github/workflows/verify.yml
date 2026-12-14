@@ -14,7 +14,7 @@ jobs:
 
       - name: Compile TokenBurn (Swift 5, macOS 13+)
         run: |
-          MACOSX_DEPLOYMENT_TARGET=13.0 swiftc -O -swift-version 5 -o /tmp/TokenBurn main.swift
+          swiftc -O -swift-version 5 -target arm64-apple-macos13.0 -o /tmp/TokenBurn main.swift
 
       - name: Smoke-test offscreen popover & dashboard renders
         run: |

@@ -85,12 +85,19 @@ do_build() {
   # Compile to a temp file, then swap it in; a failed compile leaves the
   # previous (possibly running) binary untouched. Deployment target pinned to the
   # plist's LSMinimumSystemVersion so system-API availability matches the bundle.
-  if ! BUILD_OUT=$(MACOSX_DEPLOYMENT_TARGET=13.0 swiftc -O -swift-version 5 -o "$TMPOUT" "$SRC" 2>&1); then
+  if ! BUILD_OUT=$(
+    {
+      swiftc -O -swift-version 5 -target arm64-apple-macos13.0 -o "$TMPOUT.arm64" "$SRC" &&
+      swiftc -O -swift-version 5 -target x86_64-apple-macos13.0 -o "$TMPOUT.x86_64" "$SRC" &&
+      lipo -create -output "$TMPOUT" "$TMPOUT.arm64" "$TMPOUT.x86_64"
+    } 2>&1
+  ); then
     echo "ERROR: swiftc failed. First error lines:" >&2
-    printf '%s\n' "$BUILD_OUT" | head -n 5 >&2
-    rm -f "$TMPOUT"
+    printf '%s\n' "$BUILD_OUT" | head -n 8 >&2
+    rm -f "$TMPOUT" "$TMPOUT.arm64" "$TMPOUT.x86_64"
     exit 1
   fi
+  rm -f "$TMPOUT.arm64" "$TMPOUT.x86_64"
   mv -f "$TMPOUT" "$BIN"
 
   cat > "$APP/Contents/Info.plist" <<'EOF'
@@ -102,8 +109,9 @@ do_build() {
   <key>CFBundleIdentifier</key><string>local.tokenburn</string>
   <key>CFBundleExecutable</key><string>TokenBurn</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>2.4</string>
-  <key>CFBundleVersion</key><string>19</string>
+  <key>CFBundleShortVersionString</key><string>2.5</string>
+  <key>CFBundleVersion</key><string>20</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>LSUIElement</key><true/>
   <key>NSAppTransportSecurity</key>
@@ -112,7 +120,10 @@ do_build() {
 </plist>
 EOF
 
-  if [ -d "icons" ]; then rm -rf "$APP/Contents/Resources/icons" && mkdir -p "$APP/Contents/Resources" && cp -R icons "$APP/Contents/Resources/icons"; fi
+  if [ -d "icons" ]; then
+    rm -rf "$APP/Contents/Resources/icons" && mkdir -p "$APP/Contents/Resources" && cp -R icons "$APP/Contents/Resources/icons"
+    [ -f "icons/AppIcon.icns" ] && cp "icons/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
+  fi
   SIGN_ID="${TOKENBURN_SIGN_IDENTITY:--}"
   codesign --force --sign "$SIGN_ID" "$APP"
   stop_running
@@ -163,9 +174,11 @@ do_release() {
   echo "Release artifacts:"
   echo "  $ZIP (+ .sha256)"
   echo "  site/index.html, site/sitemap.xml, site/index.md, site/llms.txt, README.md stamped v$VERSION ($TODAY)"
-  # do_build already stopped the running instance; bring the fresh build back up.
-  open "$APP"
-  wait_for_launch
+  # do_build already stopped the running instance; bring the fresh build back up unless --package-only.
+  if [ "${1:-}" != "--package-only" ]; then
+    open "$APP"
+    wait_for_launch
+  fi
 }
 
 do_status() {
@@ -205,6 +218,9 @@ case "${1:-}" in
     ;;
   --release)
     do_release
+    ;;
+  --package-only)
+    do_release --package-only
     ;;
   --launch-only)
     [ -f "$BIN" ] || die "$BIN not found; run ./build.sh first to build."

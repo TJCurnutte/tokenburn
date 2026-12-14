@@ -748,18 +748,18 @@ do {
     let glmFlashEst = DashboardServer.estimateDirectPrice(model: "GLM-5.3-Flash", tokens: 1_000_000, actualSpend: 0)
     check(opusEst > sonnetEst && sonnetEst > glmFlashEst && glmFlashEst > 0, "cache-aware tier ordering opus > sonnet > glm-flash > 0")
     check(opusEst < 10.0 && glmFlashEst < 0.20, "cache-aware rates stay well below uncached retail")
-    near(DashboardServer.estimateDirectPrice(model: "gemini-4-hydrogen-tiered-high", tokens: 1_000_000, actualSpend: 0), 2.0, "gemini-4-hydrogen retail $/1M (estimate)")
-    near(DashboardServer.estimateDirectPrice(model: "gemini-4-hydrogen", tokens: 1_000_000, actualSpend: 0), 2.0, "gemini-4-hydrogen bare name retail $/1M (estimate)")
-    near(DashboardServer.estimateDirectPrice(model: "gemini-4-neon", tokens: 1_000_000, actualSpend: 0), 1.5, "gemini-4-neon retail $/1M (estimate)")
-    near(DashboardServer.estimateDirectPrice(model: "glm-4.6", tokens: 1_000_000, actualSpend: 0), 2.5, "glm retail $/1M (estimate)")
-    near(DashboardServer.estimateDirectPrice(model: "x-ai/grok-4", tokens: 1_000_000, actualSpend: 0), 3.0, "grok retail $/1M (estimate)")
-    near(DashboardServer.estimateDirectPrice(model: "gpt-4.1-mini", tokens: 1_000_000, actualSpend: 0), 4.0, "gpt-4.1 retail $/1M (estimate)")
-    near(DashboardServer.estimateDirectPrice(model: "o4-mini", tokens: 1_000_000, actualSpend: 0), 8.0, "o4 retail $/1M (estimate)")
-    near(DashboardServer.estimateDirectPrice(model: "qwen/qwen3-max", tokens: 1_000_000, actualSpend: 0), 1.0, "qwen retail $/1M (estimate)")
-    near(DashboardServer.estimateDirectPrice(model: "deepseek-chat", tokens: 1_000_000, actualSpend: 0), 0.80, "deepseek retail $/1M")
-    near(DashboardServer.estimateDirectPrice(model: "totally-custom-model", tokens: 1_000_000, actualSpend: 0), 3.0, "blended fallback $/1M")
+    near(DashboardServer.estimateDirectPrice(model: "gemini-4-hydrogen-tiered-high", tokens: 1_000_000, actualSpend: 0), 0.63, "gemini-4-hydrogen retail $/1M (cache-aware)")
+    near(DashboardServer.estimateDirectPrice(model: "gemini-4-hydrogen", tokens: 1_000_000, actualSpend: 0), 0.63, "gemini-4-hydrogen bare name retail $/1M (cache-aware)")
+    near(DashboardServer.estimateDirectPrice(model: "gemini-4-neon", tokens: 1_000_000, actualSpend: 0), 0.1512, "gemini-4-neon retail $/1M (cache-aware)")
+    near(DashboardServer.estimateDirectPrice(model: "glm-4.6", tokens: 1_000_000, actualSpend: 0), 0.2924, "glm retail $/1M (cache-aware)")
+    near(DashboardServer.estimateDirectPrice(model: "x-ai/grok-4", tokens: 1_000_000, actualSpend: 0), 1.08875, "grok retail $/1M (cache-aware)")
+    near(DashboardServer.estimateDirectPrice(model: "gpt-4.1-mini", tokens: 1_000_000, actualSpend: 0), 1.08875, "gpt-4.1 retail $/1M (cache-aware)")
+    near(DashboardServer.estimateDirectPrice(model: "o4-mini", tokens: 1_000_000, actualSpend: 0), 0.60285, "o4 retail $/1M (cache-aware)")
+    near(DashboardServer.estimateDirectPrice(model: "qwen/qwen3-max", tokens: 1_000_000, actualSpend: 0), 0.1816, "qwen retail $/1M (cache-aware)")
+    near(DashboardServer.estimateDirectPrice(model: "deepseek-chat", tokens: 1_000_000, actualSpend: 0), 0.15, "deepseek retail $/1M (cache-aware)")
+    near(DashboardServer.estimateDirectPrice(model: "totally-custom-model", tokens: 1_000_000, actualSpend: 0), 0.504, "blended fallback $/1M (cache-aware)")
     near(DashboardServer.estimateDirectPrice(model: "gpt-4o-mini", tokens: 1_000, actualSpend: 2.0), 2.0, "actual spend floors the estimate")
-    near(DashboardServer.estimateDirectPrice(model: "gpt-4o-mini", tokens: 1_000, actualSpend: -0.5), 0.3 * 0.001, "non-positive spend never inflates the estimate")
+    near(DashboardServer.estimateDirectPrice(model: "gpt-4o-mini", tokens: 1_000, actualSpend: -0.5), 0.083675 * 0.001, "non-positive spend never inflates the estimate")
 }
 print("PASS: dashboard direct-provider estimator — deterministic rates, spend-floored")
 
@@ -791,9 +791,9 @@ do {
         }
         near(week["tokens"] as? Double ?? -1, 2_400_000, "1 Week tokens exclude estimates")
         near(week["spend"] as? Double ?? -1, 6.0, "1 Week actual spend")
-        near(week["directListPrice"] as? Double ?? -1, 16.0, "direct list price from retail rates")
-        near(week["savings"] as? Double ?? -1, 10.0, "savings = direct - attributed")
-        near(week["savingsPct"] as? Double ?? -1, 62.5, "savings percentage")
+        near(week["directListPrice"] as? Double ?? -1, 9.73375, "direct list price from cache-aware rates")
+        near(week["savings"] as? Double ?? -1, 3.73375, "savings = direct - attributed")
+        near(week["savingsPct"] as? Double ?? -1, 3.73375 / 9.73375 * 100, "savings percentage")
         near(week["coveragePct"] as? Double ?? -1, 100.0, "attribution coverage (fully attributed day)")
         guard let apps = week["apps"] as? [[String: Any]], apps.count == 2,
               let cursor = apps.first(where: { ($0["name"] as? String) == "Cursor" }) else {
@@ -808,8 +808,8 @@ do {
             fputs("FAIL: dashboard stats missing the per-model breakdown\n", stderr)
             exit(1)
         }
-        near(sonnet["directEstimate"] as? Double ?? -1, 12.0, "per-model direct estimate")
-        near(sonnet["savings"] as? Double ?? -1, 7.0, "per-model savings")
+        near(sonnet["directEstimate"] as? Double ?? -1, 8.5575, "per-model direct estimate")
+        near(sonnet["savings"] as? Double ?? -1, 3.5575, "per-model savings")
         guard let daily = week["daily"] as? [[String: Any]], daily.count == 7 else {
             fputs("FAIL: dashboard stats daily series incomplete\n", stderr)
             exit(1)
@@ -1339,7 +1339,7 @@ def main():
         test = Path(directory) / "main.swift"
         binary = Path(directory) / "headline-check"
         test.write_text(declarations + "\n" + FIXTURE)
-        subprocess.run(["swiftc", "-swift-version", "5", "-o", str(binary), str(test)], check=True, timeout=60)
+        subprocess.run(["swiftc", "-swift-version", "5", "-target", "arm64-apple-macos13.0", "-o", str(binary), str(test)], check=True, timeout=60)
         subprocess.run([str(binary), directory, "--once"], check=True, timeout=15)
 
 

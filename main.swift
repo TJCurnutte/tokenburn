@@ -137,8 +137,18 @@ enum Config {
     /// File holding LITELLM_API_KEY=... (the key is read at runtime, never stored by this app).
     static var envFile: String {
         let s = defaults.string(forKey: "envFile") ?? ""
-        return s.isEmpty ? NSHomeDirectory() + "/.hermes/.env"
-                         : (s as NSString).expandingTildeInPath
+        if !s.isEmpty { return (s as NSString).expandingTildeInPath }
+        let home = NSHomeDirectory()
+        let candidates = [
+            home + "/.config/tokenburn/.env",
+            home + "/.litellm/.env",
+            home + "/.config/litellm/.env",
+            home + "/.env",
+            home + "/.hermes/.env"
+        ]
+        if let withKey = candidates.first(where: { envFileHasAPIKey($0) }) { return withKey }
+        if let existing = candidates.first(where: { FileManager.default.fileExists(atPath: $0) }) { return existing }
+        return home + "/.env"
     }
 
     /// True when the env file at `path` contains a usable (non-empty) `keyName` entry.
@@ -680,7 +690,9 @@ final class LiteLLMSource {
 
     private func authKey() -> String? {
         if let key = Config.apiKey() { return key }
-        lastError = "No LITELLM_API_KEY in \(Config.envFile)"
+        lastError = FileManager.default.fileExists(atPath: Config.envFile)
+            ? "No LITELLM_API_KEY in \(Config.envFile)"
+            : "Set proxy URL & LITELLM_API_KEY in Prefs… (⌘,)"
         return nil
     }
 
@@ -4854,7 +4866,7 @@ final class PopoverViewController: NSViewController {
     }
 
     func update(_ display: PopoverDisplay) {
-        loadViewIfNeeded()
+        _ = self.view
         setRateText(display.rateText)
         ratePill.toolTip = display.rateTooltip
         periodBar.setSelected(display.period)
@@ -6217,6 +6229,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Open the popover, building and feeding the display snapshot first (headless-safe:
     /// even when there is no status-bar window to anchor to, the content is live).
     func openPopover(_ rates: LiveRates? = nil) {
+        dashboardWindow.close()
         let current = rates ?? refresh(openingPopover: true)
         popoverController.content.update(popoverDisplay(current))
         popoverController.show(from: item.button)
@@ -6247,6 +6260,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NSWorkspace.shared.open(url)
             return
         }
+        dashboardWindow.close()
         let on = (mode == "island")
         Config.defaults.set(on, forKey: Config.notchKey)
         island.sync()
@@ -6396,7 +6410,7 @@ final class PrefsEditor: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         baseURLField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let envLabel = TB.label("Env File (API Key):", size: 12, color: .labelColor)
         envFileField = NSTextField(string: Config.defaults.string(forKey: "envFile") ?? "")
-        envFileField.placeholderString = "Env file with LITELLM_API_KEY (default: ~/.hermes/.env)"
+        envFileField.placeholderString = "Env file with LITELLM_API_KEY (e.g. ~/.env or ~/.litellm/.env)"
         envFileField.delegate = self
         envFileField.widthAnchor.constraint(greaterThanOrEqualToConstant: 180).isActive = true
         envFileField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -7157,7 +7171,7 @@ final class DashboardServer {
         let outShare = max(0.01, min(0.50, outputRatio))
         let inShare = 1.0 - outShare
         let blended = inShare * ((1.0 - cacheHit) * inR + cacheHit * cacheR) + outShare * outR
-        return tokens / 1_000_000.0 * blended
+        return max(max(0, actualSpend), tokens / 1_000_000.0 * blended)
     }
 
     static func page(for theme: TBTheme) -> String {
@@ -8183,10 +8197,13 @@ final class NotchIslandView: NSView {
 
         if expanded || isHovered {
             NSGraphicsContext.saveGraphicsState()
-            let strokePath = NSBezierPath(roundedRect: r.insetBy(dx: 0.5, dy: 0.5), xRadius: corner, yRadius: corner)
-            let cgPath = strokePath.cgPath.copy(strokingWithWidth: 2.6, lineCap: .round, lineJoin: .round, miterLimit: 4)
-            NSBezierPath(cgPath: cgPath).addClip()
-            NSGradient(colors: glowColors)?.draw(in: r.insetBy(dx: -2, dy: -2), angle: 0)
+            if let cg = NSGraphicsContext.current?.cgContext {
+                let basePath = CGPath(roundedRect: r.insetBy(dx: 0.5, dy: 0.5), cornerWidth: corner, cornerHeight: corner, transform: nil)
+                let stroked = basePath.copy(strokingWithWidth: 2.6, lineCap: .round, lineJoin: .round, miterLimit: 4)
+                cg.addPath(stroked)
+                cg.clip()
+                NSGradient(colors: glowColors)?.draw(in: r.insetBy(dx: -2, dy: -2), angle: 0)
+            }
             NSGraphicsContext.restoreGraphicsState()
         } else {
             (isLight ? NSColor.black.withAlphaComponent(0.14) : NSColor.white.withAlphaComponent(0.18)).setStroke()
@@ -8371,7 +8388,7 @@ final class NotchIslandController: NSObject, NSWindowDelegate {
     }
 
     private func show() {
-        guard panel == nil, let g = geometry() else { if panel != nil { layout() }; return }
+        guard panel == nil, geometry() != nil else { if panel != nil { layout() }; return }
         let p = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         p.isOpaque = false; p.backgroundColor = .clear; p.hasShadow = true
         p.level = .floating
