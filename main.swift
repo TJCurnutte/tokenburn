@@ -11,6 +11,8 @@ enum Config {
     static let historyRangeKey = "historyRange"
     /// Persisted burn-spike alert toggle.
     static let spikeAlertsKey = "spikeAlerts"
+    /// Persisted popover theme (TBTheme raw value; default ember).
+    static let themeKey = "theme"
     static let defaultBaseURL = "http://litellm-aiswe.query.prod.telnyx.io:4000"
     /// Non-nil when an explicit `baseURL` override is malformed (no http/https scheme or
     /// no host): the override is ignored and this text is shown in the menu until fixed.
@@ -3314,29 +3316,63 @@ final class SpikeNotifier: NSObject, UNUserNotificationCenterDelegate {
 
 // MARK: - Popover UI (dark obsidian redesign, v2.0)
 
-/// Design tokens for the popover, mirroring the dashboard's dark obsidian theme
-/// (#09090b/#111114/#17171c surfaces, #ffb340 amber, #34d399 emerald, #fb7185 rose).
+/// Popover color themes. `ember` is the original dark-obsidian + amber look;
+/// `litellm` follows LiteLLM's brand (LiteLLM Blue #0117BE on white/dark navy) and
+/// its admin UI's table-first data layout. Persisted under Config.themeKey.
+enum TBTheme: String, CaseIterable {
+    case ember, litellm
+    var displayName: String { self == .ember ? "Ember (default)" : "LiteLLM" }
+    static var stored: TBTheme {
+        if let env = ProcessInfo.processInfo.environment["TOKENBURN_THEME"], let t = TBTheme(rawValue: env) { return t }
+        return TBTheme(rawValue: UserDefaults.standard.string(forKey: Config.themeKey) ?? "") ?? .ember
+    }
+}
+
+/// Design tokens for the popover. Ember mirrors the dashboard's dark obsidian theme
+/// (#09090b/#111114/#17171c surfaces, #ffb340 amber, #34d399 emerald, #fb7185 rose);
+/// LiteLLM swaps the surfaces to deep navy and the brand accent to LiteLLM Blue.
+/// Views read tokens at build time, so a theme change rebuilds the popover content.
+/// `amber`/`rose` stay semantic (warning/error) in every theme; brand uses go
+/// through the `accent*` tokens.
 private enum TB {
-    static let panel = NSColor(srgbRed: 0x11/255.0, green: 0x11/255.0, blue: 0x14/255.0, alpha: 1)
-    static let card = NSColor(srgbRed: 0x17/255.0, green: 0x17/255.0, blue: 0x1c/255.0, alpha: 1)
-    static let line = NSColor.white.withAlphaComponent(0.08)
-    static let ink = NSColor(srgbRed: 0xf4/255.0, green: 0xf4/255.0, blue: 0xf5/255.0, alpha: 1)
-    static let muted = NSColor(srgbRed: 0x8f/255.0, green: 0x8f/255.0, blue: 0x98/255.0, alpha: 1)
+    static var theme: TBTheme = TBTheme.stored
+    static var isLiteLLM: Bool { theme == .litellm }
+    private static func hex(_ v: UInt32, _ a: CGFloat = 1) -> NSColor {
+        NSColor(srgbRed: CGFloat((v >> 16) & 0xff) / 255, green: CGFloat((v >> 8) & 0xff) / 255,
+                blue: CGFloat(v & 0xff) / 255, alpha: a)
+    }
+    static var panel: NSColor { isLiteLLM ? hex(0x0b0e1c) : hex(0x111114) }
+    static var card: NSColor { isLiteLLM ? hex(0x121733) : hex(0x17171c) }
+    static var line: NSColor { isLiteLLM ? hex(0x8a9bff, 0.14) : NSColor.white.withAlphaComponent(0.08) }
+    static var ink: NSColor { isLiteLLM ? hex(0xf5f7ff) : hex(0xf4f4f5) }
+    static var muted: NSColor { isLiteLLM ? hex(0x8f97b8) : hex(0x8f8f98) }
+    // Semantic colors, identical in every theme.
     static let amber = NSColor(srgbRed: 1.0, green: 0xb3/255.0, blue: 0x40/255.0, alpha: 1)
-    static let amberInk = NSColor(srgbRed: 0x24/255.0, green: 0x17/255.0, blue: 0x03/255.0, alpha: 1)
-    static let amberHover = NSColor(srgbRed: 1.0, green: 0xc2/255.0, blue: 0x62/255.0, alpha: 1)
-    static let amberPress = NSColor(srgbRed: 0xe6/255.0, green: 0x9c/255.0, blue: 0x2c/255.0, alpha: 1)
     static let emerald = NSColor(srgbRed: 0x34/255.0, green: 0xd3/255.0, blue: 0x99/255.0, alpha: 1)
     static let rose = NSColor(srgbRed: 0xfb/255.0, green: 0x71/255.0, blue: 0x85/255.0, alpha: 1)
-    static let overlay = NSColor(srgbRed: 0x11/255.0, green: 0x11/255.0, blue: 0x14/255.0, alpha: 0.86)
-    static let idleDot = NSColor.white.withAlphaComponent(0.25)
-    static let hoverFill = NSColor.white.withAlphaComponent(0.07)
-    static let pressedFill = NSColor.white.withAlphaComponent(0.12)
+    // Brand accent: filled controls (accent/accentInk/hover/press) and accent-colored
+    // text/marks on dark surfaces (accentText, brighter so it clears contrast).
+    static var accent: NSColor { isLiteLLM ? hex(0x0117be) : amber }
+    static var accentInk: NSColor { isLiteLLM ? hex(0xffffff) : hex(0x241703) }
+    static var accentHover: NSColor { isLiteLLM ? hex(0x1a32e0) : hex(0xffc262) }
+    static var accentPress: NSColor { isLiteLLM ? hex(0x0010a0) : hex(0xe69c2c) }
+    static var accentText: NSColor { isLiteLLM ? hex(0x7d8cff) : amber }
+    /// Second chart series (local / direct traffic).
+    static var localSeries: NSColor { isLiteLLM ? hex(0x38bdf8) : emerald }
+    static var overlay: NSColor { isLiteLLM ? hex(0x0b0e1c, 0.92) : hex(0x111114, 0.86) }
+    static var idleDot: NSColor { NSColor.white.withAlphaComponent(0.25) }
+    static var hoverFill: NSColor { isLiteLLM ? hex(0x7d8cff, 0.12) : NSColor.white.withAlphaComponent(0.07) }
+    static var pressedFill: NSColor { isLiteLLM ? hex(0x7d8cff, 0.20) : NSColor.white.withAlphaComponent(0.12) }
     static func mono(_ size: CGFloat, _ weight: NSFont.Weight = .regular) -> NSFont {
         NSFont.monospacedDigitSystemFont(ofSize: size, weight: weight)
     }
     static func sans(_ size: CGFloat, _ weight: NSFont.Weight = .regular) -> NSFont {
         NSFont.systemFont(ofSize: size, weight: weight)
+    }
+    /// "TOKENS BURNED · 1 WEEK" -> "Tokens burned · 1 week" (LiteLLM card-title style).
+    static func sentenceCase(_ s: String) -> String {
+        let lower = s.lowercased()
+        return lower.prefix(1).uppercased() + lower.dropFirst()
     }
     static func micro(_ text: String) -> NSTextField {
         let l = NSTextField(labelWithString: text)
@@ -3388,9 +3424,33 @@ final class BoltView: NSView {
         p.line(to: pt(18, 10.5))
         p.line(to: pt(12.4, 10.5))
         p.close()
-        TB.amber.setFill()
+        TB.accentText.setFill()
         p.fill()
     }
+}
+
+/// "🚅 LiteLLM" pill shown next to the brand in the LiteLLM theme: LiteLLM Blue fill,
+/// white wordmark text (brand rule: white on blue). Text only, never the logo asset.
+final class LiteLLMBadgeView: NSView {
+    init() {
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        wantsLayer = true
+        layer?.cornerRadius = 5
+        layer?.backgroundColor = TB.accent.cgColor
+        let l = TB.label("LiteLLM", size: 10.5, color: .white, weight: .bold)
+        addSubview(l)
+        NSLayoutConstraint.activate([
+            l.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
+            l.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
+            l.centerYAnchor.constraint(equalTo: centerYAnchor),
+            heightAnchor.constraint(equalToConstant: 17),
+        ])
+        setAccessibilityElement(true)
+        setAccessibilityLabel("Built for LiteLLM")
+        toolTip = "Built for the LiteLLM proxy"
+    }
+    required init?(coder: NSCoder) { fatalError("unsupported") }
 }
 
 /// A custom clickable pill used for every interactive element in the popover: rounded
@@ -3446,7 +3506,7 @@ final class PillButton: NSView {
         translatesAutoresizingMaskIntoConstraints = false
         check.translatesAutoresizingMaskIntoConstraints = false
         check.font = TB.sans(10.5, .bold)
-        check.textColor = TB.amber
+        check.textColor = TB.accentText
         label.translatesAutoresizingMaskIntoConstraints = false
         label.font = TB.sans(12)
         label.textColor = ink
@@ -3606,7 +3666,7 @@ final class SegmentedPeriodBar: NSView {
         for (i, b) in buttons.enumerated() {
             let active = order[i] == selected
             if active {
-                b.setColors(fill: TB.amber, hoverFill: TB.amberHover, pressedFill: TB.amberPress, ink: TB.amberInk)
+                b.setColors(fill: TB.accent, hoverFill: TB.accentHover, pressedFill: TB.accentPress, ink: TB.accentInk)
             } else {
                 b.setColors(fill: .clear, hoverFill: TB.hoverFill, pressedFill: TB.pressedFill, ink: TB.muted)
             }
@@ -3699,12 +3759,12 @@ final class SparkChartView: NSView {
             let hProxy = hTotal - hLocal
             let isPeak = i == chartModel.peakIdx
             if hProxy > 0 {
-                TB.amber.withAlphaComponent(isPeak ? 1.0 : 0.85).setFill()
+                TB.accentText.withAlphaComponent(isPeak ? 1.0 : 0.85).setFill()
                 NSBezierPath(roundedRect: NSRect(x: x, y: 1, width: barW, height: hProxy),
                              xRadius: 2, yRadius: 2).fill()
             }
             if hLocal > 0 {
-                TB.emerald.withAlphaComponent(isPeak ? 1.0 : 0.90).setFill()
+                TB.localSeries.withAlphaComponent(isPeak ? 1.0 : 0.90).setFill()
                 NSBezierPath(roundedRect: NSRect(x: x, y: 1 + hProxy, width: barW, height: hLocal),
                              xRadius: 2, yRadius: 2).fill()
             }
@@ -3725,8 +3785,8 @@ final class SummaryCardView: CardView {
 
     init() {
         super.init(edge: 10, spacing: 8)
-        micro = TB.micro("")
-        hero = TB.label("", size: 22, color: TB.amber, weight: .bold, mono: true)
+        micro = TB.isLiteLLM ? TB.label("", size: 12, color: TB.ink, weight: .semibold) : TB.micro("")
+        hero = TB.label("", size: 22, color: TB.isLiteLLM ? TB.ink : TB.amber, weight: .bold, mono: true)
         hero.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         rangeLabel = TB.label("", size: 10.5, color: TB.muted, mono: true)
         detailLabel = TB.label("", size: 10.5, color: TB.muted, mono: true)
@@ -3764,7 +3824,7 @@ final class SummaryCardView: CardView {
 
     func update(microText: String, heroText: String, metrics: [(String, NSColor?)],
                 chart: HistoryStore.Chart, rangeText: String, detailText: String) {
-        micro.stringValue = microText
+        micro.stringValue = TB.isLiteLLM ? TB.sentenceCase(microText) : microText
         hero.stringValue = heroText
         for (i, l) in metricLabels.enumerated() {
             if i < metrics.count, !metrics[i].0.isEmpty {
@@ -3794,6 +3854,7 @@ final class AppChipView: NSView {
     private let dot = NSView()
     private let name = NSTextField(labelWithString: "")
     private let readout = NSTextField(labelWithString: "")
+    private lazy var widthPin: NSLayoutConstraint = widthAnchor.constraint(equalToConstant: 60)
 
     init() {
         super.init(frame: .zero)
@@ -3855,13 +3916,15 @@ final class AppChipView: NSView {
         }
         readout.stringValue = readoutText
         readout.isHidden = readoutText.isEmpty
-        dotColor = streaming ? TB.emerald : (running || todayTokens > 0 ? TB.amber : TB.idleDot)
+        dotColor = streaming ? TB.emerald : (running || todayTokens > 0 ? TB.accentText : TB.idleDot)
         dot.layer?.backgroundColor = dotColor.cgColor
         var tip = nameText
         if todayTokens > 0 { tip += " · \(bigFmt(todayTokens)) tok today" }
         if todaySpend > 0 { tip += " · \(money(todaySpend))" }
         tip += " · tracking: \(mode)"
         toolTip = tip
+        widthPin.constant = desiredWidth
+        widthPin.isActive = true
     }
 
     var desiredWidth: CGFloat {
@@ -3886,7 +3949,8 @@ final class OpenAppsView: NSView {
     init() {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
-        header = TB.micro("OPEN & LIVE")
+        header = TB.isLiteLLM ? TB.label("Open & live", size: 12, color: TB.ink, weight: .semibold)
+                              : TB.micro("OPEN & LIVE")
         rowsStack.orientation = .vertical
         rowsStack.alignment = .leading
         rowsStack.spacing = Self.gap
@@ -3976,15 +4040,24 @@ final class ModelBarRowView: NSView {
     private(set) var fillFraction: Double = 0
     private(set) var isLocal = false
     private let fill = NSView()
+    private let divider = NSView()
 
     init() {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         heightAnchor.constraint(equalToConstant: 22).isActive = true
         fill.wantsLayer = true
-        fill.layer?.backgroundColor = TB.amber.withAlphaComponent(0.10).cgColor
+        fill.layer?.backgroundColor = TB.accentText.withAlphaComponent(TB.isLiteLLM ? 0.16 : 0.10).cgColor
         fill.layer?.cornerRadius = 4
         addSubview(fill)
+        if TB.isLiteLLM {
+            // LiteLLM table style: hairline row divider + a thin usage bar under the name.
+            fill.layer?.backgroundColor = TB.accentText.withAlphaComponent(0.6).cgColor
+            fill.layer?.cornerRadius = 1
+            divider.wantsLayer = true
+            divider.layer?.backgroundColor = TB.line.cgColor
+            addSubview(divider)
+        }
         nameLabel = TB.label("", size: 12, color: TB.ink)
         nameLabel.usesSingleLineMode = true
         nameLabel.maximumNumberOfLines = 1
@@ -4026,6 +4099,12 @@ final class ModelBarRowView: NSView {
 
     override func layout() {
         super.layout()
+        if TB.isLiteLLM {
+            let track = max(0, bounds.width - 20 - 140)   // name column only (tokens 58 + spend 62 + gaps)
+            fill.frame = NSRect(x: 10, y: 2, width: max(2, track * CGFloat(fillFraction)), height: 2)
+            divider.frame = NSRect(x: 0, y: bounds.height - 1, width: bounds.width, height: 1)
+            return
+        }
         fill.frame = NSRect(x: 0, y: 0, width: max(0, bounds.width * CGFloat(fillFraction)), height: bounds.height)
     }
 }
@@ -4042,6 +4121,30 @@ final class ModelsCardView: CardView {
         headerLabel = TB.micro("TOP MODELS")
         columnLabel = TB.micro("TOKENS · SPEND")
         columnLabel.alignment = .right
+        if TB.isLiteLLM {
+            // Table header with columns aligned to ModelBarRowView (58pt tokens, 62pt spend).
+            headerLabel.stringValue = "MODEL"
+            columnLabel.isHidden = true
+            let tok = TB.micro("TOKENS"); tok.alignment = .right
+            let spend = TB.micro("SPEND"); spend.alignment = .right
+            let title = TB.label("Top models", size: 12, color: TB.ink, weight: .semibold)
+            let titleRow = NSStackView(views: [title, TB.spacer()])
+            titleRow.orientation = .horizontal
+            stack.addArrangedSubview(titleRow)
+            let cols = NSStackView(views: [headerLabel, TB.spacer(), tok, spend])
+            cols.orientation = .horizontal
+            cols.alignment = .centerY
+            cols.spacing = 10
+            cols.edgeInsets = NSEdgeInsets(top: 0, left: 10, bottom: 0, right: 10)
+            NSLayoutConstraint.activate([
+                tok.widthAnchor.constraint(equalToConstant: 58),
+                spend.widthAnchor.constraint(equalToConstant: 62),
+            ])
+            stack.addArrangedSubview(cols)
+            cols.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+            stack.spacing = 4
+            return
+        }
         let headerRow = NSStackView(views: [headerLabel, TB.spacer(), columnLabel])
         headerRow.orientation = .horizontal
         headerRow.alignment = .centerY
@@ -4301,10 +4404,10 @@ final class PopoverViewController: NSViewController {
             pill.append(NSAttributedString(string: s, attributes: [.font: valueFont, .foregroundColor: color]))
         }
         if text.hasPrefix(bolt) {
-            run(bolt, TB.amber)
+            run(bolt, TB.accentText)
             run(String(text.dropFirst(bolt.count)), TB.ink)
         } else if text.hasPrefix(dot) {
-            run(dot, TB.amber)
+            run(dot, TB.accentText)
             run(String(text.dropFirst(dot.count)), TB.ink)
         } else if text.hasPrefix(warn) {
             run(warn, TB.rose)
@@ -4369,6 +4472,9 @@ final class PopoverViewController: NSViewController {
         periodBar = SegmentedPeriodBar()
         periodBar.onSelect = { [weak self] span in self?.onPeriod?(span) }
         let header = NSStackView(views: [bolt, brandLabel, TB.spacer(), ratePill])
+        if TB.isLiteLLM {
+            header.insertArrangedSubview(LiteLLMBadgeView(), at: 2)
+        }
         header.orientation = .horizontal
         header.alignment = .centerY
         header.spacing = 7
@@ -4396,10 +4502,10 @@ final class PopoverViewController: NSViewController {
 
     private func buildFooter() {
         dashboardButton = PillButton(title: "Open Dashboard…",
-                                     fill: TB.amber, ink: TB.amberInk,
-                                     hoverFill: TB.amberHover, pressedFill: TB.amberPress,
+                                     fill: TB.accent, ink: TB.accentInk,
+                                     hoverFill: TB.accentHover, pressedFill: TB.accentPress,
                                      corner: 8, height: 30, keyHint: "⌘D",
-                                     hintColor: TB.amberInk.withAlphaComponent(0.70),
+                                     hintColor: TB.accentInk.withAlphaComponent(0.70),
                                      axLabel: "Open Dashboard…")
         dashboardButton.onPress = { [weak self] in self?.onDashboard?() }
         refreshButton = PillButton(title: "Refresh", fill: TB.card, ink: TB.ink,
@@ -4477,9 +4583,21 @@ final class PopoverController: NSObject, NSPopoverDelegate {
         p.appearance = NSAppearance(named: .darkAqua)
         return p
     }()
-    let content = PopoverViewController()
+    private(set) var content = PopoverViewController()
     weak var app: AppDelegate?
     var isOpen: Bool { popover.isShown }
+
+    /// Theme switch: views read TB tokens at build time, so swap in a freshly built
+    /// content controller (actions and size callback re-wired).
+    func rebuildContent() {
+        let wasOpen = popover.isShown
+        content = PopoverViewController()
+        popover.contentViewController = content
+        wireActions()
+        content.onSizeChange = { [weak self] size in self?.popover.contentSize = size }
+        if !wasOpen { return }
+        popover.contentSize = content.preferredContentSize
+    }
 
     private var clickMonitor: Any?
     private var keyMonitor: Any?
@@ -4978,7 +5096,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             metrics.append(("\(bigFmt(chart.rangeReqs)) reqs", nil))
         }
         if rangeLocal > 0 {
-            metrics.append(("\(bigFmt(rangeLocal)) local", TB.emerald))
+            metrics.append(("\(bigFmt(rangeLocal)) local", TB.localSeries))
         }
         return PopoverDisplay(
             rateText: ratePillText(rates),
@@ -5303,7 +5421,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             lastStatusTitle = full
             item.button?.title = full
             var glyphAttrs: [NSAttributedString.Key: Any] = [.font: Self.statusFont]
-            if glyph == bolt { glyphAttrs[.foregroundColor] = NSColor.systemOrange }
+            if glyph == bolt { glyphAttrs[.foregroundColor] = TB.isLiteLLM ? NSColor.systemBlue : NSColor.systemOrange }
             let costTier: NSColor? = perHour >= 5.0 ? .systemRed : (perHour >= 1.0 ? .systemOrange : nil)
             let pill = NSMutableAttributedString()
             if !glyph.isEmpty {
@@ -5530,7 +5648,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard prefsEditor == nil else { return }
         let editor = PrefsEditor()
         editor.onApply = { [weak self] in
-            self?.litellm.forcePoll()
+            guard let self else { return }
+            let newTheme = TBTheme.stored
+            if newTheme != TB.theme {
+                TB.theme = newTheme
+                self.popoverController.rebuildContent()
+                self.popoverController.content.update(self.popoverDisplay(self.liveRates(window: self.windowSpan())))
+            }
+            self.litellm.forcePoll()
         }
         editor.onClose = { [weak self] in self?.prefsEditor = nil }
         prefsEditor = editor
@@ -5635,6 +5760,7 @@ final class PrefsEditor: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     private var baseURLField: NSTextField!
     private var envFileField: NSTextField!
     private var statusField: NSTextField!
+    private var themePopup: NSPopUpButton!
     private var saveButton: NSButton!
     private var testButton: NSButton!
     private var probing = false
@@ -5661,6 +5787,11 @@ final class PrefsEditor: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         envFileField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let choose = NSButton(title: "Choose…", target: self, action: #selector(chooseEnvFile))
         choose.bezelStyle = .rounded
+        let themeLabel = TB.label("Theme:", size: 12, color: TB.ink)
+        themePopup = NSPopUpButton(frame: .zero, pullsDown: false)
+        themePopup.addItems(withTitles: TBTheme.allCases.map { $0.displayName })
+        themePopup.selectItem(at: TBTheme.allCases.firstIndex(of: TBTheme.stored) ?? 0)
+        themePopup.setAccessibilityLabel("Popover theme")
         statusField = NSTextField(labelWithString: "")
         statusField.usesSingleLineMode = false
         statusField.lineBreakMode = .byWordWrapping
@@ -5695,6 +5826,7 @@ final class PrefsEditor: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         let stack = NSStackView(views: [
             fieldRow(baseURLLabel, [baseURLField]),
             fieldRow(envLabel, [envFileField, choose]),
+            fieldRow(themeLabel, [themePopup, TB.spacer()]),
             statusField,
             buttonRow,
         ])
@@ -5789,6 +5921,7 @@ final class PrefsEditor: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     @objc private func revertStaged() {
         baseURLField.stringValue = Config.defaults.string(forKey: "baseURL") ?? ""
         envFileField.stringValue = Config.defaults.string(forKey: "envFile") ?? ""
+        themePopup.selectItem(at: TBTheme.allCases.firstIndex(of: TBTheme.stored) ?? 0)
         refreshStatus()
     }
 
@@ -5902,6 +6035,10 @@ final class PrefsEditor: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         }
         Config.defaults.set(canonical, forKey: "baseURL")
         Config.defaults.set(envFileField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines), forKey: "envFile")
+        let themeIdx = themePopup.indexOfSelectedItem
+        if TBTheme.allCases.indices.contains(themeIdx) {
+            Config.defaults.set(TBTheme.allCases[themeIdx].rawValue, forKey: Config.themeKey)
+        }
         Config.invalidateKeyCache()   // new file → re-read immediately
         onApply?()
     }
@@ -6064,7 +6201,8 @@ final class DashboardServer {
             .first.map(String.init) ?? raw
         switch path {
         case "/", "/index.html":
-            conn.send(Data(Self.dashboardHTML.utf8), contentType: "text/html; charset=utf-8",
+            let page = TBTheme.stored == .litellm ? Self.dashboardHTMLLiteLLM : Self.dashboardHTML
+            conn.send(Data(page.utf8), contentType: "text/html; charset=utf-8",
                       status: "200 OK", cacheControl: nil, headOnly: headOnly)
         case "/api/stats":
             statsProvider { [weak self, weak conn] json in
@@ -6305,6 +6443,27 @@ final class DashboardServer {
         let estimated = tokens / 1_000_000.0 * ratePerM
         return actualSpend > 0 ? max(estimated, actualSpend) : estimated
     }
+
+    /// LiteLLM-theme variant of the dashboard page: same markup and JS, with the amber
+    /// brand accent remapped to LiteLLM Blue on deep navy, the local series to sky, and
+    /// a "🚅 LiteLLM" badge beside the title. Derived once from dashboardHTML so the two
+    /// pages can never drift apart structurally.
+    static let dashboardHTMLLiteLLM: String = {
+        let override = """
+        :root { --bg:#070a17; --panel:#0e1330; --panel2:#151b40; --line:rgba(138,155,255,0.14);
+          --ink:#f5f7ff; --muted:#8f97b8; --amber:#7d8cff; --amber-dim:#0117be; --emerald:#34d399; }
+        nav.periods button.on { background:#0117be; border-color:#0117be; color:#ffffff; }
+        .badge.open { background: rgba(125,140,255,.14); }
+        .llm { font: 600 11px -apple-system, BlinkMacSystemFont, sans-serif; color:#fff; background:#0117be;
+          border-radius:6px; padding:3px 8px; margin-left:8px; }
+        </style>
+        """
+        return dashboardHTML
+            .replacingOccurrences(of: "</style>", with: override)
+            .replacingOccurrences(of: "<h1>TokenBurn</h1>", with: "<h1>TokenBurn</h1><span class=\"llm\">🚅 LiteLLM</span>")
+            .replacingOccurrences(of: "#ffb340", with: "#7d8cff")
+            .replacingOccurrences(of: "#34d399", with: "#38bdf8")
+    }()
 
     /// Self-contained dashboard page: dark-amber obsidian theme, inline CSS and JS,
     /// zero CDN — it polls /api/stats every 3s and renders everything client-side.
@@ -6962,6 +7121,81 @@ if let csvIdx = CommandLine.arguments.firstIndex(of: "--export-csv") {
         exit(1)
     }
     exit(0)
+}
+
+// MARK: - Offscreen popover render (TOKENBURN_RENDER=/path.png)
+
+/// Design-QA hook: renders the popover with a fixed fixture (no network, no history,
+/// no status item) to a PNG and exits. TOKENBURN_THEME=ember|litellm picks the theme.
+/// Used by the design self-improvement loop to compare themes pixel-for-pixel.
+private func renderPopoverFixture(to path: String) -> Bool {
+    var chart = HistoryStore.Chart()
+    chart.proxyBuckets = [0.35e9, 1.10e9, 0.62e9, 3.90e9, 1.70e9, 1.25e9, 1.10e9]
+    chart.localBuckets = [0, 0.04e9, 0, 0, 0.03e9, 0.48e9, 0.35e9]
+    chart.peakIdx = 3
+    chart.rangeTok = 18.76e9
+    let models: [HistoryStore.ModelTotal] = [
+        .init(name: "gemini-4-neon", tokens: 936.2e6, spend: 0),
+        .init(name: "GLM-5.3", tokens: 814.0e6, spend: 0.47),
+        .init(name: "gemini-4-hydrogen", tokens: 631.9e6, spend: 0),
+        .init(name: "GLM-5.3-Flash", tokens: 367.9e6, spend: 0.16),
+        .init(name: "claude-sonnet-5-5-low", tokens: 138.6e6, spend: 0),
+    ]
+    let apps: [[String: Any]] = [
+        ["name": "Factory", "streaming": true, "running": true, "tokPerSec": 28_000.0, "todayTokens": 1.2e9, "trackingMode": "local"],
+        ["name": "Antigravity", "running": true, "todayTokens": 595.3e6, "trackingMode": "local"],
+        ["name": "Grok Bot", "running": true, "trackingMode": "cloud-only"],
+        ["name": "Vilya", "running": true, "trackingMode": "proxy"],
+    ]
+    let display = PopoverDisplay(
+        rateText: "\u{26A1}\u{FE0E} 38 tok/s · $0.0022/hr",
+        period: .week,
+        microText: "TOKENS BURNED · 1 WEEK",
+        heroText: "18.76B tok",
+        metrics: [("$12.49 burned", nil), ("167.7k reqs", nil), ("1.97B local", TB.localSeries)],
+        chart: chart,
+        rangeText: "Dec 6 → Dec 12",
+        detailText: "Peak: Dec 9 · 4.51B tok · top: Factory Droid",
+        models: models,
+        openApps: apps,
+        statusText: "LiteLLM · polled 0s ago",
+        statusState: .healthy,
+        spikeAlertsOn: true,
+        launchAtLogin: true)
+    let vc = PopoverViewController()
+    vc.update(display)
+    vc.view.wantsLayer = true
+    vc.view.layer?.cornerRadius = 10
+    vc.view.layer?.masksToBounds = true
+    let size = vc.preferredContentSize
+    let pad: CGFloat = 24
+    let backdrop = NSView(frame: NSRect(x: 0, y: 0, width: size.width + 2 * pad, height: size.height + 2 * pad))
+    backdrop.wantsLayer = true
+    backdrop.layer?.backgroundColor = NSColor(srgbRed: 0.04, green: 0.04, blue: 0.05, alpha: 1).cgColor
+    vc.view.frame = NSRect(x: pad, y: pad, width: size.width, height: size.height)
+    backdrop.addSubview(vc.view)
+    let win = NSWindow(contentRect: backdrop.frame, styleMask: .borderless, backing: .buffered, defer: false)
+    win.contentView = backdrop
+    backdrop.layoutSubtreeIfNeeded()
+    backdrop.display()
+    guard let rep = backdrop.bitmapImageRepForCachingDisplay(in: backdrop.bounds) else { return false }
+    backdrop.cacheDisplay(in: backdrop.bounds, to: rep)
+    guard let png = rep.representation(using: .png, properties: [:]) else { return false }
+    return (try? png.write(to: URL(fileURLWithPath: path))) != nil
+}
+
+if let renderPath = ProcessInfo.processInfo.environment["TOKENBURN_RENDER"] {
+    _ = NSApplication.shared
+    NSApp.setActivationPolicy(.prohibited)
+    if renderPath.hasSuffix(".html") {   // dashboard page for the current theme (static, no data)
+        let page = TB.isLiteLLM ? DashboardServer.dashboardHTMLLiteLLM : DashboardServer.dashboardHTML
+        let ok = (try? page.write(toFile: renderPath, atomically: true, encoding: .utf8)) != nil
+        print(ok ? "wrote \(TB.theme.rawValue) dashboard -> \(renderPath)" : "write failed")
+        exit(ok ? 0 : 1)
+    }
+    let ok = renderPopoverFixture(to: renderPath)
+    print(ok ? "rendered \(TB.theme.rawValue) popover -> \(renderPath)" : "render failed")
+    exit(ok ? 0 : 1)
 }
 
 traceMark("process start")
