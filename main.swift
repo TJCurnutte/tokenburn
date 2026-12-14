@@ -7340,7 +7340,13 @@ final class DashboardServer {
       section.card { padding: 12px; }
       .search { width: 100%; max-width: 160px; }
     }
-        </style>
+          .kpi, .chart-card, .panel { border-radius: 14px; box-shadow: 0 0 0 1px rgba(133, 148, 255, 0.08), 0 8px 24px rgba(0, 0, 0, 0.14); transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.22s ease; }
+      .kpi:hover { transform: translateY(-2px); box-shadow: 0 0 0 3px rgba(133, 148, 255, 0.12), 0 12px 28px rgba(0, 0, 0, 0.18); }
+      .kpi-v { font-variant-numeric: tabular-nums; letter-spacing: -0.03em; }
+      .dot.live { box-shadow: 0 0 0 3px rgba(52, 211, 153, 0.24), 0 0 10px rgba(52, 211, 153, 0.65); }
+      tbody tr:hover { background: rgba(133, 148, 255, 0.05); }
+      .bar-track, .bar-fill { border-radius: 999px; }
+    </style>
     </head>
     <body>
     <header>
@@ -7621,7 +7627,7 @@ final class DashboardServer {
           if (b[pk].tokens > 0) {
             var pkX = cx(pk).toFixed(1);
             var pkY = Math.max(padT + 12, padT + ih - (b[pk].tokens / maxTok * ih) - 6).toFixed(1);
-            s.push('<text x="' + pkX + '" y="' + pkY + '" fill="#8594ff" font-size="10" font-weight="600" text-anchor="middle">Peak · ' + fmt(b[pk].tokens) + '</text>');
+            s.push('<text x="' + pkX + '" y="' + pkY + '" fill="#8594ff" font-size="10" font-weight="600" text-anchor="middle">Peak · ' + fmtTok(b[pk].tokens) + '</text>');
           }
         }
         var step = Math.max(1, Math.ceil(n / 7));
