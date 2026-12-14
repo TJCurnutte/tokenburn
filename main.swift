@@ -7274,10 +7274,12 @@ final class DashboardServer {
     .pill.t-mid { color: #ff9f2e; }
     .pill.t-hot { color: var(--rose); }
     .pill.t-off { color: #c0563f; }
-    #exportbtn {
-      margin-left: auto; text-decoration: none; color: var(--ink);
+    #islandbtn { margin-left: auto; }
+    #islandbtn, #pillbtn, #exportbtn {
+      text-decoration: none; color: var(--ink); font-family: inherit;
       border: 1px solid var(--line); background: var(--panel); border-radius: 999px;
-      padding: 5px 13px; font-size: 12.5px; font-weight: 600;
+      padding: 5px 13px; font-size: 12.5px; font-weight: 600; cursor: pointer;
+      transition: background 0.16s ease, border-color 0.16s ease, transform 0.16s ease;
     }
     #islandbtn:hover, #pillbtn:hover, #exportbtn:hover { background: var(--panel2); }
     .dotwrap { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; font-family: var(--mono); }
@@ -7358,7 +7360,7 @@ final class DashboardServer {
       body { padding: 14px 12px 26px; }
       header { gap: 8px; }
       .pill { white-space: normal; word-break: break-word; max-width: 100%; font-size: 11.5px; padding: 4px 10px; }
-      #exportbtn { margin-left: 0; font-size: 12px; padding: 4px 10px; }
+      #islandbtn, #pillbtn, #exportbtn { margin-left: 0; font-size: 12px; padding: 4px 10px; }
       nav.periods { gap: 5px; }
       nav.periods button { padding: 4px 9px; font-size: 12px; }
       .chip { max-width: 100%; flex-wrap: wrap; }
@@ -7495,7 +7497,6 @@ final class DashboardServer {
                                          if (a.name) srcApp[a.name] = a; });
         renderPill(live);
         renderOpenApps(openApps);
-        document.querySelector(".wrap").style.opacity = "1";
         renderKpis(rng);
         renderChart(rng.daily || []);
         renderApps(rng);
@@ -7776,6 +7777,9 @@ final class DashboardServer {
         if (sort.key === key) { sort.desc = !sort.desc; } else { sort.key = key; sort.desc = true; }
         render();
       });
+      var ib = $('islandbtn'), pb = $('pillbtn');
+      if (ib) ib.onclick = function () { fetch('/api/mode?set=island'); };
+      if (pb) pb.onclick = function () { fetch('/api/mode?set=pill'); };
       $('appsearch').addEventListener('input', function () { if (data) renderApps(range()); });
       $('modelsearch').addEventListener('input', function () { if (data) renderModels(range()); });
       function poll() {
