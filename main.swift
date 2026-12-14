@@ -8224,15 +8224,22 @@ final class NotchIslandView: NSView {
 
 /// Owns the borderless, non-activating panel that hosts the island. Off unless the
 /// `notchIsland` default is set; hover expands, click opens the local dashboard.
-final class NotchIslandController {
+final class NotchIslandController: NSObject, NSWindowDelegate {
     private var panel: NSPanel?
     private let view = NotchIslandView()
     private var expanded = false
     private weak var app: AppDelegate?
     private var timer: Timer?
+    private var snapTimer: Timer?
+    private var isProgrammaticMove = false
     private var historySamples: [Double] = []
+    private static let posXKey = "islandPosX"
+    private static let posTopYKey = "islandPosTopY"
 
-    init(app: AppDelegate) { self.app = app }
+    init(app: AppDelegate) {
+        self.app = app
+        super.init()
+    }
 
     var enabled: Bool { Config.defaults.bool(forKey: Config.notchKey) }
 
@@ -8255,7 +8262,7 @@ final class NotchIslandController {
         p.isOpaque = false; p.backgroundColor = .clear; p.hasShadow = true
         p.level = .floating
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
-        p.isMovableByWindowBackground = true; p.hidesOnDeactivate = false
+        p.isMovableByWindowBackground = true; p.hidesOnDeactivate = false; p.delegate = self
 
 
         view.onClick = { [weak self] in self?.app?.openDashboard() }
@@ -8311,22 +8318,84 @@ final class NotchIslandController {
         layout(animated: true)
     }
 
+    func windowDidMove(_ notification: Notification) {
+        guard !isProgrammaticMove else { return }
+        snapTimer?.invalidate()
+        snapTimer = Timer.scheduledTimer(withTimeInterval: 0.12, repeats: false) { [weak self] _ in
+            self?.snapToGrid()
+        }
+    }
+
+    private func snapToGrid() {
+        guard let p = panel, let screen = p.screen ?? NSScreen.main else { return }
+        let vf = screen.visibleFrame
+        let pad = NotchIslandView.glowPad
+        let f = p.frame
+        let threshold: CGFloat = 48
+        let grid: CGFloat = 24
+
+        // Horizontal magnetic anchors: Left, Center, Right, or 24pt grid
+        let leftX = vf.minX + 10 - pad
+        let centerX = vf.midX - f.width / 2
+        let rightX = vf.maxX - f.width - 10 + pad
+        var targetX: CGFloat
+        if abs(f.minX - centerX) <= threshold { targetX = centerX }
+        else if abs(f.minX - leftX) <= threshold { targetX = leftX }
+        else if abs(f.minX - rightX) <= threshold { targetX = rightX }
+        else { targetX = (round((f.minX - vf.minX) / grid) * grid) + vf.minX }
+        targetX = max(leftX, min(rightX, targetX))
+
+        // Vertical magnetic anchors: Top, Middle, Bottom, or 24pt grid
+        let topYAnchor = vf.maxY - 10 + pad
+        let midYAnchor = vf.midY + f.height / 2
+        let botYAnchor = vf.minY + f.height + 10 - pad
+        let curTopY = f.maxY
+        var targetTopY: CGFloat
+        if abs(curTopY - topYAnchor) <= threshold { targetTopY = topYAnchor }
+        else if abs(curTopY - midYAnchor) <= threshold { targetTopY = midYAnchor }
+        else if abs(curTopY - botYAnchor) <= threshold { targetTopY = botYAnchor }
+        else { targetTopY = (round((curTopY - vf.minY) / grid) * grid) + vf.minY }
+        targetTopY = max(botYAnchor, min(topYAnchor, targetTopY))
+
+        Config.defaults.set(Double(targetX), forKey: Self.posXKey)
+        Config.defaults.set(Double(targetTopY), forKey: Self.posTopYKey)
+        let target = NSRect(x: targetX, y: targetTopY - f.height, width: f.width, height: f.height)
+        isProgrammaticMove = true
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = 0.18
+            ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 1, 0.36, 1)
+            p.animator().setFrame(target, display: true)
+        }, completionHandler: { [weak self] in
+            self?.isProgrammaticMove = false
+        })
+    }
+
     private func layout(animated: Bool = true) {
         guard let p = panel, let g = geometry() else { return }
         view.topInset = g.inset; view.notchWidth = g.notchW; view.expanded = expanded
-        view.frame = NSRect(origin: .zero, size: NotchIslandView.size(expanded: expanded, notchWidth: g.notchW, topInset: g.inset, appCount: view.state.apps.count))
         let size = NotchIslandView.size(expanded: expanded, notchWidth: g.notchW, topInset: g.inset, appCount: view.state.apps.count)
-        let f = g.screen.frame
-        let y = g.screen.visibleFrame.maxY - size.height - 10
-        let frame = NSRect(x: f.midX - size.width / 2, y: y, width: size.width, height: size.height)
+        view.frame = NSRect(origin: .zero, size: size)
+        let vf = g.screen.visibleFrame
+        let pad = NotchIslandView.glowPad
+        let defaultX = vf.midX - size.width / 2
+        let defaultTopY = vf.maxY - 10 + pad
+        let savedX = Config.defaults.object(forKey: Self.posXKey) != nil ? CGFloat(Config.defaults.double(forKey: Self.posXKey)) : defaultX
+        let savedTopY = Config.defaults.object(forKey: Self.posTopYKey) != nil ? CGFloat(Config.defaults.double(forKey: Self.posTopYKey)) : defaultTopY
+        let clampedX = max(vf.minX + 10 - pad, min(vf.maxX - size.width - 10 + pad, savedX))
+        let clampedTopY = max(vf.minY + size.height + 10 - pad, min(vf.maxY - 10 + pad, savedTopY))
+        let frame = NSRect(x: clampedX, y: clampedTopY - size.height, width: size.width, height: size.height)
+        isProgrammaticMove = true
         if animated {
-            NSAnimationContext.runAnimationGroup { ctx in
+            NSAnimationContext.runAnimationGroup({ ctx in
                 ctx.duration = 0.22
                 ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 1, 0.36, 1)
                 p.animator().setFrame(frame, display: true)
-            }
+            }, completionHandler: { [weak self] in
+                self?.isProgrammaticMove = false
+            })
         } else {
             p.setFrame(frame, display: true)
+            isProgrammaticMove = false
         }
     }
 
