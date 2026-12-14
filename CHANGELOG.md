@@ -2,6 +2,13 @@
 
 All notable changes to TokenBurn are documented in this file.
 
+## [2.4] — 2026-12-14
+
+### Added
+- **Opt-in Vilya-style Dynamic Island (`Prefs… → Dynamic Island`):** single-row frosted capsule hugging the MacBook notch (or floating top-center on external displays) with glowing status orb, live `tok/s · $/hr`, 12-bar mini-sparkline, vertical divider, and 3 quick-action icons with hover tooltips (`Open Dashboard`, `Toggle Popover`, `Hide Island`).
+- **Enhanced Card Glow (`Prefs… → Style`):** subtle double-ring halo on popover cards (toggleable off for classic flat borders).
+- **Dashboard Clarity & Polish:** `evilcharts`-style smooth cubic-bezier Spend curve with area gradient and glowing node halos, `Avg $X.XX/d · ~$XX/mo` pace reference line, `Peak` spike annotation, and `tabular-nums` KPI cards.
+
 ## [2.3] — 2026-12-14
 
 ### Changed
