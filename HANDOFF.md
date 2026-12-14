@@ -1,6 +1,6 @@
 # HANDOFF — TokenBurn `v2.2-cohort-fixes` (2026-12-14, antigravity)
 
-**State:** Committed & verified on branch `v2.2-cohort-fixes` (NOT yet merged to `main`, NOT yet built into `~/Applications`, NOT yet deployed to Vercel, and `local.tokenburn` `UserDefaults` untouched — awaiting Travis's `ask_question` approval).
+**State:** SHIPPED as v2.2 (2026-12-14): merged to `main`, `./build.sh --release` (app running v2.2), tagged `v2.2` + published GitHub Release, deployed Vercel prod (`tokenburn.neural-forge.io`), and verified via `./scripts/release-verify.sh --live`.
 
 ## What changed in v2.2 (resolving all cohort P1/P2/P3 findings + first-party LiteLLM features)
 - **Legal & Brand:** Added `MIT` `LICENSE`, `CHANGELOG.md`, `for LiteLLM` outlined compatibility pill (dropped `🚅` co-brand lockup), and explicit independence + BerriAI trademark disclaimer across `README.md`, `site/index.html`, `site/index.md`, and `site/llms.txt`.
