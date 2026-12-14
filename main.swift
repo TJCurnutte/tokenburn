@@ -5308,7 +5308,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var pendingSince = 0.0
     /// Last formatted status-item title; refresh() rewrites the button only when it
     /// changes, so an unchanged second cannot churn the pill every tick.
-    private var lastStatusTitle: String?
+    var lastStatusTitle: String?
     var wokeAt: Date?
     /// Last time a status-item click kicked a forced poll (2s re-click guard).
     var lastClickPoll = Date.distantPast
@@ -7495,6 +7495,7 @@ final class DashboardServer {
                                          if (a.name) srcApp[a.name] = a; });
         renderPill(live);
         renderOpenApps(openApps);
+        document.querySelector(".wrap").style.opacity = "1";
         renderKpis(rng);
         renderChart(rng.daily || []);
         renderApps(rng);
@@ -7944,11 +7945,17 @@ extension AppDelegate {
 
 /// Snapshot the island renders. Built from the same PopoverDisplay the popover uses.
 struct IslandState: Equatable {
+    struct AppRow: Equatable {
+        var name: String
+        var streaming: Bool
+        var detail: String
+    }
     var speed = "⚡︎ 0 tok/s"
     var cost = ""
     var todaySpend = ""
     var app: String? = nil
-    var model: String? = nil
+    var otherAppsCount = 0
+    var apps: [AppRow] = []
     var streaming = false
     var sparkline: [Double] = []
 }
@@ -7963,6 +7970,8 @@ final class NotchIslandView: NSView {
     var onClick: (() -> Void)?
     var onPopover: (() -> Void)?
     var onHide: (() -> Void)?
+    var onToggleDrawer: (() -> Void)?
+    var onDrawerAction: ((String) -> Void)?
     var onHover: ((Bool) -> Void)?
 
     private var hoveredAction: Int = -1
@@ -7985,7 +7994,7 @@ final class NotchIslandView: NSView {
 
     private func actionRects() -> [NSRect] {
         let r = bounds
-        let cy = r.height / 2
+        let cy: CGFloat = 19
         let sz: CGFloat = 22
         let rightPad: CGFloat = 10
         return [
@@ -8006,19 +8015,41 @@ final class NotchIslandView: NSView {
         }
     }
 
+    private func drawerActionRects() -> [(id: String, rect: NSRect)] {
+        guard expanded else { return [] }
+        let y = bounds.height - 34
+        let labels = [("glow", "Glow"), ("alerts", "Alerts"), ("theme", "Theme"), ("copy", "Copy"), ("desktop", "Desktop"), ("pill", "Pill")]
+        var out: [(String, NSRect)] = []
+        var x: CGFloat = 14
+        let gap: CGFloat = 6
+        let w = (bounds.width - 28 - gap * CGFloat(labels.count - 1)) / CGFloat(labels.count)
+        for (id, _) in labels {
+            out.append((id, NSRect(x: x, y: y, width: w, height: 22)))
+            x += w + gap
+        }
+        return out
+    }
+
     override func mouseDown(with event: NSEvent) {
         let pt = convert(event.locationInWindow, from: nil)
         let rects = actionRects()
-        if rects[0].contains(pt) { onClick?(); return }
-        if rects[1].contains(pt) { onPopover?(); return }
-        if rects[2].contains(pt) { onHide?(); return }
-        onClick?()
+        if pt.y <= 38 {
+            if rects[0].contains(pt) { onClick?(); return }
+            if rects[1].contains(pt) { onPopover?(); return }
+            if rects[2].contains(pt) { onHide?(); return }
+            onToggleDrawer?()
+            return
+        }
+        for (id, r) in drawerActionRects() where r.contains(pt) {
+            onDrawerAction?(id)
+            return
+        }
+        onToggleDrawer?()
     }
 
-    static func size(expanded: Bool, notchWidth: CGFloat, topInset: CGFloat) -> NSSize {
-        let h = max(topInset, 36)
-        if notchWidth > 0 { return NSSize(width: max(500, notchWidth + 300), height: h) }
-        return NSSize(width: 450, height: 38)
+    static func size(expanded: Bool, notchWidth: CGFloat, topInset: CGFloat, appCount: Int = 4) -> NSSize {
+        let h = expanded ? CGFloat(44 + min(max(appCount, 1), 6) * 24 + 54) : 38
+        return NSSize(width: 460, height: h)
     }
 
     private func attr(_ s: String, _ size: CGFloat, _ color: NSColor, _ w: NSFont.Weight = .medium) -> NSAttributedString {
@@ -8028,21 +8059,39 @@ final class NotchIslandView: NSView {
     override func draw(_ dirty: NSRect) {
         let r = bounds
         let hasNotch = notchWidth > 0
-        let corner: CGFloat = hasNotch ? 18 : r.height / 2
-        let path = NSBezierPath(roundedRect: r.insetBy(dx: 0.5, dy: 0.5), xRadius: corner, yRadius: corner)
+        let corner: CGFloat = expanded ? 18 : r.height / 2
+        let path = NSBezierPath(roundedRect: r.insetBy(dx: 1, dy: 1), xRadius: corner, yRadius: corner)
         let isLight = TB.isLight
-        (isLight ? NSColor.white.withAlphaComponent(0.72) : NSColor(srgbRed: 0.06, green: 0.07, blue: 0.10, alpha: 0.82)).setFill()
+        (isLight ? NSColor.white.withAlphaComponent(0.82) : NSColor(srgbRed: 0.06, green: 0.07, blue: 0.10, alpha: 0.88)).setFill()
         path.fill()
-        // Crisp outer border + Vilya-style top specular highlight.
-        (isLight ? NSColor.black.withAlphaComponent(0.12) : NSColor.white.withAlphaComponent(0.16)).setStroke()
-        path.lineWidth = 1; path.stroke()
+        if expanded {
+            // Subtle prismatic/rainbow outline when drawer is dropped
+            NSGraphicsContext.saveGraphicsState()
+            let strokePath = NSBezierPath(roundedRect: r.insetBy(dx: 1.2, dy: 1.2), xRadius: corner, yRadius: corner)
+            strokePath.lineWidth = 2.0
+            let cgPath = strokePath.cgPath.copy(strokingWithWidth: 2.0, lineCap: .round, lineJoin: .round, miterLimit: 4)
+            NSBezierPath(cgPath: cgPath).addClip()
+            let grad = NSGradient(colors: [
+                NSColor(srgbRed: 0.22, green: 0.74, blue: 0.97, alpha: 0.85),
+                NSColor(srgbRed: 0.51, green: 0.55, blue: 0.97, alpha: 0.85),
+                NSColor(srgbRed: 0.75, green: 0.52, blue: 0.99, alpha: 0.85),
+                NSColor(srgbRed: 0.96, green: 0.45, blue: 0.71, alpha: 0.85),
+                NSColor(srgbRed: 0.98, green: 0.75, blue: 0.14, alpha: 0.85),
+                NSColor(srgbRed: 0.20, green: 0.83, blue: 0.60, alpha: 0.85),
+            ])
+            grad?.draw(in: r, angle: 0)
+            NSGraphicsContext.restoreGraphicsState()
+        } else {
+            (isLight ? NSColor.black.withAlphaComponent(0.12) : NSColor.white.withAlphaComponent(0.16)).setStroke()
+            path.lineWidth = 1; path.stroke()
+        }
         let spec = NSBezierPath()
         spec.move(to: NSPoint(x: corner, y: 1.5))
         spec.line(to: NSPoint(x: r.width - corner, y: 1.5))
         (isLight ? NSColor.white.withAlphaComponent(0.9) : NSColor.white.withAlphaComponent(0.22)).setStroke()
         spec.lineWidth = 1; spec.stroke()
 
-        let cy = r.height / 2
+        let cy: CGFloat = 19
         let ink = isLight ? NSColor(srgbRed: 0.06, green: 0.09, blue: 0.16, alpha: 1) : NSColor(srgbRed: 0.96, green: 0.96, blue: 0.95, alpha: 1)
         let muted = isLight ? NSColor(srgbRed: 0.39, green: 0.45, blue: 0.55, alpha: 1) : NSColor(srgbRed: 0.61, green: 0.61, blue: 0.65, alpha: 1)
 
@@ -8075,7 +8124,10 @@ final class NotchIslandView: NSView {
             curX += CGFloat(min(bars.count, 12)) * (bw + gap) + 6
         }
 
-        let peekStr = [state.app, state.model].compactMap { $0 }.joined(separator: " · ")
+        let peekStr: String = {
+            guard let a = state.app else { return "" }
+            return state.otherAppsCount > 0 ? "\(a) +\(state.otherAppsCount)" : a
+        }()
         let rects = actionRects()
         let divX = rects[0].minX - 10
         if !peekStr.isEmpty {
@@ -8108,6 +8160,38 @@ final class NotchIslandView: NSView {
                 tinted.draw(in: NSRect(x: box.midX - sz.width / 2, y: box.midY - sz.height / 2, width: sz.width, height: sz.height),
                             from: .zero, operation: .sourceOver, fraction: hoveredAction == i ? 1.0 : 0.78)
             }
+        }
+        guard expanded else { return }
+        // Hairline divider under top bar
+        let hdiv = NSBezierPath(); hdiv.move(to: NSPoint(x: 14, y: 39)); hdiv.line(to: NSPoint(x: r.width - 14, y: 39))
+        (isLight ? NSColor.black.withAlphaComponent(0.08) : NSColor.white.withAlphaComponent(0.10)).setStroke()
+        hdiv.lineWidth = 1; hdiv.stroke()
+
+        // Active apps list
+        var ry: CGFloat = 46
+        for row in state.apps.prefix(6) {
+            let dotC = row.streaming ? TB.emerald : TB.accentText
+            dotC.setFill(); NSBezierPath(ovalIn: NSRect(x: 16, y: ry + 6, width: 6, height: 6)).fill()
+            let nm = attr(row.name, 11, ink, .medium)
+            nm.draw(at: NSPoint(x: 28, y: ry + 2))
+            let dt = attr(row.detail, 10.5, muted, .regular)
+            dt.draw(at: NSPoint(x: r.width - 16 - dt.size().width, y: ry + 2))
+            ry += 24
+        }
+
+        // Quick settings & mode pills at bottom of drawer
+        let labels = [("glow", TB.enhanced ? "Glow ✓" : "Glow"),
+                      ("alerts", (Config.defaults.object(forKey: Config.spikeAlertsKey) == nil || Config.defaults.bool(forKey: Config.spikeAlertsKey)) ? "Alerts ✓" : "Alerts"),
+                      ("theme", TB.theme == .litellmLight ? "Light" : TB.theme == .litellm ? "Dark" : "Ember"),
+                      ("copy", "Copy"), ("desktop", "Desktop"), ("pill", "Pill")]
+        for (idx, item) in drawerActionRects().enumerated() {
+            let box = item.rect
+            (isLight ? NSColor.black.withAlphaComponent(0.05) : NSColor.white.withAlphaComponent(0.08)).setFill()
+            NSBezierPath(roundedRect: box, xRadius: 7, yRadius: 7).fill()
+            (isLight ? NSColor.black.withAlphaComponent(0.10) : NSColor.white.withAlphaComponent(0.12)).setStroke()
+            NSBezierPath(roundedRect: box, xRadius: 7, yRadius: 7).stroke()
+            let t = attr(labels[idx].1, 10, ink, .medium)
+            t.draw(at: NSPoint(x: box.midX - t.size().width / 2, y: box.midY - t.size().height / 2))
         }
     }
 }
@@ -8168,7 +8252,9 @@ final class NotchIslandController {
             }
         }
         view.onHide = { [weak self] in Config.defaults.set(false, forKey: Config.notchKey); self?.hide() }
-        view.onHover = { [weak self] on in self?.setExpanded(on) }
+        view.onHover = nil
+        view.onToggleDrawer = { [weak self] in guard let self else { return }; self.setExpanded(!self.expanded) }
+        view.onDrawerAction = { [weak self] id in self?.handleDrawerAction(id) }
         p.contentView = container
         panel = p
         layout(animated: false)
@@ -8187,6 +8273,38 @@ final class NotchIslandController {
         app?.item.isVisible = true
     }
 
+    private func handleDrawerAction(_ id: String) {
+        guard let app else { return }
+        switch id {
+        case "glow":
+            Config.defaults.set(!TB.enhanced, forKey: Config.enhancedKey)
+            app.popoverController.rebuildContent()
+            view.needsDisplay = true
+        case "alerts":
+            let cur = Config.defaults.object(forKey: Config.spikeAlertsKey) == nil || Config.defaults.bool(forKey: Config.spikeAlertsKey)
+            Config.defaults.set(!cur, forKey: Config.spikeAlertsKey)
+            view.needsDisplay = true
+        case "theme":
+            let all = TBTheme.allCases
+            let next = all[( (all.firstIndex(of: TB.theme) ?? 0) + 1 ) % all.count]
+            Config.defaults.set(next.rawValue, forKey: Config.themeKey)
+            TB.theme = next
+            app.lastStatusTitle = ""
+            app.popoverController.rebuildContent()
+            view.needsDisplay = true
+        case "copy":
+            app.copySummary()
+        case "desktop":
+            setExpanded(false)
+            app.openDashboard()
+        case "pill":
+            setExpanded(false)
+            Config.defaults.set(false, forKey: Config.notchKey)
+            hide()
+        default: break
+        }
+    }
+
     private func setExpanded(_ on: Bool) {
         guard expanded != on else { return }
         expanded = on
@@ -8196,8 +8314,8 @@ final class NotchIslandController {
     private func layout(animated: Bool = true) {
         guard let p = panel, let g = geometry() else { return }
         view.topInset = g.inset; view.notchWidth = g.notchW; view.expanded = expanded
-        view.frame = NSRect(origin: .zero, size: NotchIslandView.size(expanded: expanded, notchWidth: g.notchW, topInset: g.inset))
-        let size = NotchIslandView.size(expanded: expanded, notchWidth: g.notchW, topInset: g.inset)
+        view.frame = NSRect(origin: .zero, size: NotchIslandView.size(expanded: expanded, notchWidth: g.notchW, topInset: g.inset, appCount: view.state.apps.count))
+        let size = NotchIslandView.size(expanded: expanded, notchWidth: g.notchW, topInset: g.inset, appCount: view.state.apps.count)
         let f = g.screen.frame
         let y = g.screen.visibleFrame.maxY - size.height - 10
         let frame = NSRect(x: f.midX - size.width / 2, y: y, width: size.width, height: size.height)
@@ -8225,12 +8343,23 @@ final class NotchIslandController {
 
     static func state(from d: PopoverDisplay) -> IslandState {
         let parts = d.rateText.components(separatedBy: " · ")
-        let live = d.openApps.first(where: { ($0["streaming"] as? Bool) == true })
+        let active = d.openApps.filter { ($0["streaming"] as? Bool) == true || ($0["running"] as? Bool) == true }
+        let live = active.first(where: { ($0["streaming"] as? Bool) == true }) ?? active.first
+        let rows: [IslandState.AppRow] = active.prefix(6).map { a in
+            let nm = (a["name"] as? String) ?? "App"
+            let st = (a["streaming"] as? Bool) == true
+            let tps = (a["tokPerSec"] as? Double) ?? 0
+            let tod = (a["todayTokens"] as? Double) ?? 0
+            let mode = (a["trackingMode"] as? String) ?? ""
+            let det = st && tps > 0 ? "\(fmt(tps))/s" : (tod > 0 ? "\(bigFmt(tod)) today" : mode)
+            return IslandState.AppRow(name: nm, streaming: st, detail: det)
+        }
         return IslandState(speed: parts.first ?? d.rateText,
                            cost: parts.count > 1 ? parts[1] : "",
-                           app: (live?["name"] as? String) ?? (d.openApps.first?["name"] as? String),
-                           model: d.models.first?.name,
-                           streaming: live != nil)
+                           app: live?["name"] as? String,
+                           otherAppsCount: max(0, active.count - 1),
+                           apps: rows,
+                           streaming: active.contains(where: { ($0["streaming"] as? Bool) == true }))
     }
 }
 
@@ -8346,7 +8475,7 @@ if let renderPath = ProcessInfo.processInfo.environment["TOKENBURN_RENDER"] {
         v.notchWidth = CGFloat(Double(ProcessInfo.processInfo.environment["TOKENBURN_NOTCH_W"] ?? "0") ?? 0)
         v.topInset = v.notchWidth > 0 ? 32 : 0
         v.expanded = big
-        v.state = IslandState(speed: "\u{26A1}\u{FE0E} 38 tok/s", cost: "$0.0022/hr", todaySpend: "$1.24 today", app: "Factory", model: "gemini-4-neon", streaming: true, sparkline: [12, 18, 15, 22, 29, 24, 31, 35, 33, 41, 39, 38])
+        v.state = IslandState(speed: "\u{26A1}\u{FE0E} 359 tok/s", cost: "$0.20/hr", app: "Antigravity", otherAppsCount: 3, apps: [.init(name: "Antigravity", streaming: true, detail: "33k/s"), .init(name: "Factory", streaming: true, detail: "863/s"), .init(name: "Hermes", streaming: false, detail: "16.6k/s"), .init(name: "Codex", streaming: false, detail: "local-db")], streaming: true, sparkline: [12, 18, 15, 22, 29, 24, 31, 35, 33, 41, 39, 38])
         let sz = NotchIslandView.size(expanded: big, notchWidth: v.notchWidth, topInset: v.topInset)
         let pad: CGFloat = 20
         let bd = NSView(frame: NSRect(x: 0, y: 0, width: sz.width + 2 * pad, height: sz.height + 2 * pad))
