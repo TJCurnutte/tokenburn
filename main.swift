@@ -8230,15 +8230,7 @@ final class NotchIslandController {
         p.level = .floating
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         p.isMovableByWindowBackground = true; p.hidesOnDeactivate = false
-        let container = NSVisualEffectView()
-        container.material = .hudWindow
-        container.blendingMode = .behindWindow
-        container.state = .active
-        container.wantsLayer = true
-        container.layer?.cornerRadius = 19
-        container.layer?.masksToBounds = true
-        view.autoresizingMask = [.width, .height]
-        container.addSubview(view)
+
 
         view.onClick = { [weak self] in self?.app?.openDashboard() }
         view.onPopover = { [weak self] in
@@ -8255,7 +8247,7 @@ final class NotchIslandController {
         view.onHover = nil
         view.onToggleDrawer = { [weak self] in guard let self else { return }; self.setExpanded(!self.expanded) }
         view.onDrawerAction = { [weak self] id in self?.handleDrawerAction(id) }
-        p.contentView = container
+        p.contentView = view
         panel = p
         layout(animated: false)
         p.orderFrontRegardless()
