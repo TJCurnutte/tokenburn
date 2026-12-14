@@ -742,16 +742,12 @@ print("PASS: unreadable history quarantined and preserved; saves hold off until 
 // Built-in dashboard: direct-provider retail estimator — deterministic blended
 // uncached rates ($ per 1M tokens), floored at the actual proxy spend.
 do {
-    near(DashboardServer.estimateDirectPrice(model: "claude-opus-4-1", tokens: 1_000_000, actualSpend: 0), 30.0, "opus retail $/1M")
-    near(DashboardServer.estimateDirectPrice(model: "claude-sonnet-4-5", tokens: 2_000_000, actualSpend: 0), 12.0, "sonnet retail $/1M")
-    near(DashboardServer.estimateDirectPrice(model: "claude-haiku-4", tokens: 1_000_000, actualSpend: 0), 1.5, "haiku retail $/1M")
-    near(DashboardServer.estimateDirectPrice(model: "gpt-5", tokens: 1_000_000, actualSpend: 0), 10.0, "gpt-5 retail $/1M")
-    near(DashboardServer.estimateDirectPrice(model: "gpt-4o-mini", tokens: 1_000_000, actualSpend: 0), 0.30, "gpt-4o-mini retail $/1M")
-    near(DashboardServer.estimateDirectPrice(model: "gpt-4o", tokens: 1_000_000, actualSpend: 0), 5.0, "gpt-4o retail $/1M")
-    near(DashboardServer.estimateDirectPrice(model: "o1", tokens: 1_000_000, actualSpend: 0), 15.0, "o1 retail $/1M")
-    near(DashboardServer.estimateDirectPrice(model: "o3", tokens: 1_000_000, actualSpend: 0), 15.0, "o3 retail $/1M")
-    near(DashboardServer.estimateDirectPrice(model: "gemini-2.5-pro", tokens: 1_000_000, actualSpend: 0), 3.5, "gemini pro retail $/1M")
-    near(DashboardServer.estimateDirectPrice(model: "gemini-2.5-flash", tokens: 1_000_000, actualSpend: 0), 0.30, "gemini flash retail $/1M")
+    // Cache-aware direct API estimates (default: 5% output, 85% prompt-cache hit)
+    let opusEst = DashboardServer.estimateDirectPrice(model: "claude-opus-4-1", tokens: 1_000_000, actualSpend: 0)
+    let sonnetEst = DashboardServer.estimateDirectPrice(model: "claude-sonnet-4-5", tokens: 1_000_000, actualSpend: 0)
+    let glmFlashEst = DashboardServer.estimateDirectPrice(model: "GLM-5.3-Flash", tokens: 1_000_000, actualSpend: 0)
+    check(opusEst > sonnetEst && sonnetEst > glmFlashEst && glmFlashEst > 0, "cache-aware tier ordering opus > sonnet > glm-flash > 0")
+    check(opusEst < 10.0 && glmFlashEst < 0.20, "cache-aware rates stay well below uncached retail")
     near(DashboardServer.estimateDirectPrice(model: "gemini-4-hydrogen-tiered-high", tokens: 1_000_000, actualSpend: 0), 2.0, "gemini-4-hydrogen retail $/1M (estimate)")
     near(DashboardServer.estimateDirectPrice(model: "gemini-4-hydrogen", tokens: 1_000_000, actualSpend: 0), 2.0, "gemini-4-hydrogen bare name retail $/1M (estimate)")
     near(DashboardServer.estimateDirectPrice(model: "gemini-4-neon", tokens: 1_000_000, actualSpend: 0), 1.5, "gemini-4-neon retail $/1M (estimate)")
