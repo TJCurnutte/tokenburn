@@ -155,7 +155,7 @@ withApp { app in
         check(b.accessibilityLabel() == ax, "control \(ax) has the right accessibility label")
         check(b.accessibilityRole() == .button, "control \(ax) is a VoiceOver button")
     }
-    check(content.dashboardButton.title == "Open Dashboard…" && content.dashboardButton.keyHint == "⌘D",
+    check(content.dashboardButton.title == "Expand Dashboard",
           "primary Open Dashboard pill")
     check(content.refreshButton.symbolName == "arrow.clockwise", "Refresh is an icon on the status line")
     check(content.copyButton.symbolName == "doc.on.doc" && content.prefsButton.symbolName == "gearshape"

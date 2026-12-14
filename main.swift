@@ -5015,14 +5015,12 @@ final class PopoverViewController: NSViewController {
 
     private func buildFooter() {
         let c: CGFloat = TB.isLiteLLM ? 7 : 8
-        dashboardButton = PillButton(title: "Open Dashboard…",
-                                     fill: TB.accent, ink: TB.accentInk,
-                                     hoverFill: TB.accentHover, pressedFill: TB.accentPress,
-                                     corner: c, height: 32, keyHint: "⌘D",
-                                     hintColor: TB.accentInk.withAlphaComponent(0.75),
+        dashboardButton = PillButton(title: "Expand Dashboard",
+                                     fill: TB.card, ink: TB.ink,
+                                     hoverFill: TB.hoverFill, pressedFill: TB.pressedFill,
+                                     corner: c, height: 32, symbol: "arrow.up.left.and.arrow.down.right", iconWidth: 34,
                                      axLabel: "Open Dashboard…")
-        if TB.isLiteLLM { dashboardButton.layer?.borderColor = TB.accentBorder.cgColor }
-        dashboardButton.setContentHuggingPriority(.init(1), for: .horizontal)
+        dashboardButton.toolTip = "Expand Dashboard  ⌘D"
         dashboardButton.onPress = { [weak self] in self?.onDashboard?() }
         copyButton = PillButton(title: "Copy", fill: TB.card, ink: TB.ink,
                                 hoverFill: TB.hoverFill, pressedFill: TB.pressedFill,
@@ -5048,7 +5046,7 @@ final class PopoverViewController: NSViewController {
                                 axLabel: "More actions")
         moreButton.toolTip = "More actions"
         moreButton.onPress = { [weak self] in self?.showMoreMenu() }
-        let bar = NSStackView(views: [dashboardButton, copyButton, islandButton, prefsButton, moreButton])
+        let bar = NSStackView(views: [TB.spacer(), dashboardButton, copyButton, islandButton, prefsButton, moreButton, TB.spacer()])
         bar.orientation = .horizontal
         bar.alignment = .centerY
         bar.distribution = .fill
