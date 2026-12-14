@@ -1,908 +1,865 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="light">
-  <title>TokenBurn — Live LiteLLM &amp; AI harness token burn on macOS</title>
-  <meta name="description" content="TokenBurn shows your LiteLLM and AI harness token usage live in a floating Dynamic Island, menu bar pill, and native macOS dashboard. Free and open source (MIT).">
-  <link rel="canonical" href="https://tokenburn.neural-forge.io/">
-  <link rel="alternate" type="text/markdown" href="https://tokenburn.neural-forge.io/index.md" title="TokenBurn (markdown for agents)">
-  <link rel="llms" href="https://tokenburn.neural-forge.io/llms.txt" title="TokenBurn for language models">
-  <meta property="og:type" content="website">
-  <meta property="og:site_name" content="TokenBurn">
-  <meta property="og:title" content="TokenBurn — Live LiteLLM &amp; AI harness token burn on macOS">
-  <meta property="og:description" content="TokenBurn shows your LiteLLM and AI harness token usage live in a floating Dynamic Island, menu bar pill, and native macOS dashboard. Free and open source (MIT).">
-  <meta property="og:url" content="https://tokenburn.neural-forge.io/">
-  <meta property="og:image" content="https://tokenburn.neural-forge.io/og.png">
-  <meta property="og:image:width" content="1600">
-  <meta property="og:image:height" content="900">
-  <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="TokenBurn — Live LiteLLM &amp; AI harness token burn on macOS">
-  <meta name="twitter:description" content="TokenBurn shows your LiteLLM and AI harness token usage live in a floating Dynamic Island, menu bar pill, and native macOS dashboard. Free and open source (MIT).">
-  <meta name="twitter:image" content="https://tokenburn.neural-forge.io/og.png">
-  <meta name="theme-color" content="#f6f6f6">
-  <link rel="icon" href="logo-mark.png" type="image/png">
-  <link rel="stylesheet" href="style.css">
-  <script>
-    try {
-      var sp = new URLSearchParams(location.search);
-      if (sp.get("thanks") === "1") {
-        document.documentElement.classList.add("show-thanks");
-      }
-      if (sp.get("skipIntro") === "1") {
-        document.documentElement.classList.add("skip-intro");
-      }
-    } catch (e) { /* query string unavailable */ }
-  </script>
-  <script type="application/ld+json">
-  [
-    {"@context":"https://schema.org","@type":"WebSite","name":"TokenBurn","url":"https://tokenburn.neural-forge.io/"},
-    {"@context":"https://schema.org","@type":"SoftwareApplication","name":"TokenBurn","operatingSystem":"macOS 13 or later","applicationCategory":"UtilitiesApplication","softwareVersion":"2.4","dateModified":"2026-12-14","license":"https://opensource.org/licenses/MIT","screenshot":"https://tokenburn.neural-forge.io/app-menu.png","codeRepository":"https://github.com/TJCurnutte/tokenburn","featureList":["Live output tok/s and color-coded $/hr in a floating Dynamic Island or macOS menu bar pill","Pulsing active AI harness badges (Antigravity, Factory, Hermes, Codex, Cursor, Claude)","Interactive 1D/1W/1M/1Y burn charts, virtual-key budgets, and cache-aware Direct API savings","Native macOS dashboard window with Daily Burn chart, applications breakdown, and CSV export","Optional Light, Dark, and Ember themes"],"url":"https://tokenburn.neural-forge.io/","downloadUrl":"https://tokenburn.neural-forge.io/downloads/TokenBurn.zip","description":"TokenBurn shows your LiteLLM and AI harness token usage live in a floating Dynamic Island, menu bar pill, and native macOS dashboard. Free and open source (MIT).","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"author":{"@type":"Person","name":"Travis Curnutte"},"sameAs":["https://github.com/TJCurnutte/tokenburn"]},
-    {"@context":"https://schema.org","@type":"FAQPage","mainEntity":[
-      {"@type":"Question","name":"What is TokenBurn?","acceptedAnswer":{"@type":"Answer","text":"A free, open-source macOS app that shows your LiteLLM and local AI harness token usage live in a floating Dynamic Island, menu bar pill, and native dashboard."}},
-      {"@type":"Question","name":"How do I monitor LiteLLM token usage on macOS?","acceptedAnswer":{"@type":"Answer","text":"Install TokenBurn, point it at your LiteLLM proxy URL, and choose the file holding your LITELLM_API_KEY."}},
-      {"@type":"Question","name":"Does TokenBurn collect my data?","acceptedAnswer":{"@type":"Answer","text":"No. TokenBurn talks only to the LiteLLM proxy you configure, and usage history stays locally on your Mac."}}
-    ]}
-  ]
-  </script>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TokenBurn — Live LiteLLM token usage for Mac</title>
+<meta name="description" content="See live tok/s and $/hr across AI harnesses. Compare LiteLLM proxy spend with a cache-aware Direct API estimate. Free and open source for Mac.">
+<link rel="canonical" href="https://tokenburn.neural-forge.io/">
+<link rel="icon" href="tokenburn-glass.png">
+<link rel="apple-touch-icon" href="tokenburn-glass.png">
+<meta name="theme-color" content="#080809">
+<meta property="og:type" content="website">
+<meta property="og:title" content="TokenBurn — Live LiteLLM token usage for Mac">
+<meta property="og:description" content="See live tok/s and $/hr across AI harnesses. Free and open source for Mac.">
+<meta property="og:image" content="https://tokenburn.neural-forge.io/og.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="TokenBurn — Live LiteLLM token usage for Mac">
+<meta name="twitter:description" content="See live tok/s and $/hr across AI harnesses. Free and open source for Mac.">
+<meta name="twitter:image" content="https://tokenburn.neural-forge.io/og.png">
+<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"SoftwareApplication","name":"TokenBurn","operatingSystem":"macOS 13 or later","applicationCategory":"UtilitiesApplication","softwareVersion":"2.4","dateModified":"2026-12-14","license":"https://opensource.org/licenses/MIT","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"downloadUrl":"https://tokenburn.neural-forge.io/downloads/TokenBurn.zip","codeRepository":"https://github.com/TJCurnutte/tokenburn"}
+</script>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:white;color:#080809;font:16px/1.5 -apple-system,BlinkMacSystemFont,"Helvetica Neue",sans-serif;-webkit-font-smoothing:antialiased}
+a,button{color:inherit;text-decoration:none;cursor:pointer}
+button{border:none;background:none;padding:0;font:inherit}
+:focus-visible{outline:3px solid #597fff;outline-offset:5px}
+img{display:block;max-width:100%}
+.wrap{width:min(90%,1200px);margin:auto}
+header,.brand,.actions,.actions a,nav,.switch,header button{display:flex;align-items:center}
+header{height:84px;justify-content:space-between}
+.brand{gap:9px;font-weight:680;letter-spacing:-.04em;font-size:20px}
+.brand span,code{font:12px ui-monospace,"SF Mono",monospace;letter-spacing:0}
+.brand span,header button,footer{color:#606066}
+header button{gap:6px;font-size:13px}
+header button:hover,footer a:hover{color:#0117be;text-decoration:underline}
+.hero{text-align:center;padding-top:clamp(40px,5vw,84px)}
+h1,h2,p,figure{margin:0}
+h1,h2{line-height:.99;letter-spacing:-.042em;text-wrap:balance}
+h1{font-size:min(17.3vw,224px);font-weight:730;padding-right:.055em}
+.hero p{font-size:clamp(17px,1.65vw,24px);letter-spacing:-.035em;margin:22px auto 27px;max-width:92%}
+.actions,.switch{justify-content:center}
+.actions{gap:26px}
+.actions a{gap:9px;font-size:16px;font-weight:550;letter-spacing:-.025em}
+.actions a:first-child{color:white;background:#0117be;border-radius:50px;padding:14px 24px}
+.actions a:first-child:hover{background:#0a0f32}
+.actions a:last-child:hover{color:#0117be}
+.switch{margin:clamp(48px,5vw,80px) auto 22px;gap:clamp(16px,3vw,48px)}
+.switch button{font-size:14px;color:#626269;letter-spacing:-.02em;padding:10px 0;border-bottom:2px solid transparent;font-weight:550}
+.switch button[aria-pressed=true]{border-color:#0117be;color:#0117be}
+.switch button:hover{color:black}
+.screen{position:relative;isolation:isolate;overflow:hidden;border:clamp(8px,1.3vw,18px) solid black;border-radius:3vw 3vw 0 0;border-bottom:0;background:#030415;aspect-ratio:2.32;box-shadow:0 -1px 0 1px #555,0 -2px 0 2px #cacacc,0 0 0 3px #383838,0 16px 50px #0002;container-type:inline-size}
+.wall{position:absolute;inset:0;width:100%;height:100%;z-index:-1}
+.bar{display:flex;align-items:center;padding:0 1.45%;gap:1.42em;color:white;background:#ffffff13;font-size:1.15cqw;height:2.65cqw;font-weight:500}
+.bar svg{width:1.23em;height:1.23em;fill:currentColor}
+.right{margin-left:auto}
+.pill{position:relative;width:13em;overflow:visible}
+.pill>button{display:block;width:100%}.pill>button::before{content:"";display:block;aspect-ratio:274/44;background:#f5f7fa url(popover.png) 99.8% 1.65%/314.6% auto no-repeat;border-radius:99px}
+.pill [hidden]{display:none}.pill #popover,.window,.island{position:absolute;box-shadow:0 1cqw 3cqw #0006}
+.pill #popover{top:calc(100% + .75cqw);left:50%;transform:translateX(-50%);width:27cqw;max-width:none;border-radius:4.6% / 3.3%}
+#popover img{border-radius:inherit;width:100%}.expand{position:absolute;left:4%;bottom:2%;width:10%;height:7%;border-radius:20%}.expand:hover{background:#0117be16}
+.island,.window{left:50%;transform:translateX(-50%)}
+.island{top:14%;width:min(62%,461px);border-radius:99px}
+.island img{border-radius:inherit;width:100%}
+.island .active,.island .expanded,.island[aria-expanded=true] .compact{display:none}
+.island[aria-expanded=true]{border-radius:4.25% / 8%}
+.island[aria-expanded=true] .expanded{display:block}
+@media(hover:hover){
+ .island[aria-expanded=false]:hover .compact{display:none}
+ .island[aria-expanded=false]:hover .active{display:block}
+}
+
+.window{width:69%;height:90%;top:8%;border:0;padding:0;margin:0;background:white;border-radius:1cqw;overflow:hidden}
+.window:modal{position:fixed;inset:0;margin:auto;transform:none;width:96vw;height:94vh;max-width:96vw;max-height:94vh}
+.window::backdrop{background:#0009}
+.traffic{display:flex;align-items:center;gap:6px;padding-left:10px;height:26px}
+.traffic button{width:12px;height:12px;border-radius:50%;background:#ff6058}
+.traffic button:nth-child(2){background:#ffbd44}.traffic button:last-child{background:#28c840}
+iframe{display:block;border:0;transform-origin:top left;width:100%;height:calc(100% - 26px)}
+
+.showcase{background:#000;color:white;position:relative;padding:clamp(80px,10vw,160px) 0;text-align:center}
+h2{font-size:clamp(46px,7vw,100px);font-weight:630;letter-spacing:-.065em}
+.showcase img{width:min(100%,461px);border-radius:4.25% / 8%;margin:55px auto 0}
+.cost{padding:10vw 0;text-align:center}
+.cost p{margin:22px auto 4vw;font-size:clamp(17px,1.5vw,22px);letter-spacing:-.03em;color:#47474c;text-wrap:balance}
+.cost img{width:min(100%,1158px);margin:auto;border-radius:1.25vw;box-shadow:0 24px 56px -20px #0a0f3255}
+.setup{display:grid;grid-template-columns:2fr 3fr;gap:5%;border-block:1px solid #ddd;padding:70px 0}
+.setup h2{font-size:clamp(45px,5vw,76px);margin-bottom:14px}
+.setup p,footer{font-size:14px;color:#595960}
+ol{margin:0 0 20px;padding-left:23px}li{padding-left:8px;margin-bottom:10px}
+details{margin-top:16px}summary{cursor:pointer;font-weight:550;font-size:14px}
+details code{display:block;overflow-wrap:anywhere;margin-top:10px}
+footer{padding:34px 0 50px}
+nav{gap:12px 25px;flex-wrap:wrap;color:black;font-weight:500}
+footer p{margin-top:20px;font-size:12px}
+#intro{position:fixed;inset:0;z-index:5;background:white;place-items:center;pointer-events:none}
+#intro:not([hidden]){display:grid;animation:fade 420ms 1420ms both}
+#intro img,#intro::after{grid-area:1/1;width:min(55vw,242px);aspect-ratio:1}
+#intro img{animation:pop 420ms cubic-bezier(.22,.85,.32,1.23) both}
+/* White reflections disappear into the white canvas, even on file://. */
+#intro::after{
+ content:"";z-index:1;
+ background:linear-gradient(125deg,transparent 40%,#fff5 46%,#fffe 49%,#fff4 50%,transparent 51%,#fff9 52%,transparent 59%) no-repeat;
+ background-size:240% 100%;
+ animation:glint 960ms 440ms cubic-bezier(.36,.08,.58,.96) both
+}
+@keyframes glint{from{background-position:100% 0}to{background-position:0 0}}
+@keyframes pop{from{transform:scale(.72);opacity:0}to{transform:scale(1);opacity:1}}
+@keyframes fade{from{opacity:1}to{opacity:0}}
+@media(prefers-reduced-motion:reduce){#intro,header button{display:none!important}}
+@media(max-width:720px){
+header{height:68px}.hero{padding-top:54px}.hero p{max-width:325px;text-wrap:balance}
+.actions{gap:18px}.actions a{font-size:14px}.actions a:first-child{padding:13px 17px}
+.switch{gap:0;justify-content:space-evenly}.switch button{font-size:12px;max-width:31%;line-height:1.25;padding:10px 4px}
+.screen{aspect-ratio:1.36;border-radius:16px 16px 0 0}.bar{font-size:2.45cqw;height:5.6cqw;gap:1em}.optional{display:none}
+.island{width:94%;top:15%}.window{width:96%;top:10%;height:88%}
+.pill{width:11em}.pill #popover{width:44cqw;left:23%}.bar:has(.pill:not([hidden])){gap:.65em}
+.setup{display:block;padding:44px 0}.setup ol{margin-top:32px}
+.cost{padding:80px 0}.cost p{margin-bottom:34px}.showcase img{margin-top:30px}
+}
+</style>
 </head>
 <body>
-  <a class="skip" href="#main">Skip to content</a>
+<div id="intro" hidden aria-hidden="true"><img src="tokenburn-glass.png" alt=""></div>
+<script>
+const intro=document.getElementById('intro'), reduced=matchMedia('(prefers-reduced-motion: reduce)');
+function replay(){
+ if(reduced.matches)return;
+ intro.hidden=false;
+ intro.getAnimations({subtree:true}).forEach(a=>a.currentTime=0);
+}
+intro.onanimationend=e=>{if(e.animationName==='fade')intro.hidden=true};
+if(new URLSearchParams(location.search).get('skipIntro')!=='1')replay();
+</script>
+<header class="wrap">
+<div class="brand"><img src="tokenburn-glass.png" width="32" height="32" alt="">TokenBurn <span>v2.4</span></div>
+<button id="replay"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 10a8.5 8.5 0 1 1 1 7M4 3v7h7"/></svg>Replay intro</button>
+</header>
+<main>
+<section class="hero">
+<h1>TokenBurn</h1>
+<p>Live tok/s and $/hr for LiteLLM and AI harnesses.</p>
+<div class="actions">
+<a href="downloads/TokenBurn.zip" download><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"><path d="M12 3v13m-5-5 5 5 5-5M4 16v5h16v-5"/></svg>Download for Mac</a>
+<a href="https://github.com/TJCurnutte/tokenburn">GitHub <svg width="16" height="16" viewBox="0 0 16 16" stroke="currentColor" fill="none" stroke-width="1.6"><path d="M2 14 14 2M3 2h11v11"/></svg></a>
+</div>
+<div class="switch" role="group" aria-label="Mac preview">
+<button aria-pressed="true">Floating Dynamic Island</button>
+<button aria-pressed="false">Menu Bar Pill</button>
+<button aria-pressed="false">Expanded App</button>
+</div>
+<div class="screen wrap">
+<svg class="wall" viewBox="0 0 1200 520" preserveAspectRatio="none" aria-hidden="true">
+<defs>
+<linearGradient id="sky" x2=".9" y2=".4"><stop stop-color="#030512"/><stop offset=".6" stop-color="#192466"/><stop offset="1" stop-color="#536bdc"/></linearGradient>
+<linearGradient id="silk" x1=".3" y1="0" x2=".6" y2=".8"><stop stop-color="#03041a"/><stop offset=".43" stop-color="#1023aa"/><stop offset=".74" stop-color="#3667ff"/><stop offset=".94" stop-color="#9bcaff"/><stop offset="1" stop-color="#f0f8ff"/></linearGradient>
+<linearGradient id="edge" x1=".54" y1=".55" x2=".76" y2=".9"><stop stop-color="#040517"/><stop offset=".58" stop-color="#111d8d"/><stop offset=".91" stop-color="#4d64fc"/><stop offset="1" stop-color="#a9bfff"/></linearGradient>
+<linearGradient id="fold" x1=".38" y1=".1" x2=".66" y2=".65"><stop stop-color="#859bff"/><stop offset=".25" stop-color="#3345e4"/><stop offset=".55" stop-color="#0a1281"/><stop offset="1" stop-color="#02020e"/></linearGradient>
+</defs>
+<path fill="url(#sky)" d="M0 0H1200V520H0Z"/>
+<path fill="url(#silk)" d="M0 0H390C740 0 690 440 1200 70V520H0Z"/>
+<path fill="url(#edge)" d="M0 0C470 120 535 625 1200 90V520H0Z"/>
+<path fill="url(#fold)" d="M0 108C420 150 430 780 1200 142V520H0Z"/>
+<path fill="url(#silk)" d="M0 226C260 210 320 430 510 520H0Z"/>
+</svg>
+<div class="bar">
+<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17.6 12.6c0-2 1.1-3.5 2.7-4.4-1-1.5-2.6-2.3-4.3-2.4-1.8-.2-3.4 1-4.3 1s-2.3-1-3.8-.9C5 6 2.6 8.4 2.6 12.4c0 4.2 3.1 10.5 5.9 10.5 1.3 0 2-1 3.8-1 1.7 0 2.3 1 3.8 1 2 0 4-3.3 4.9-6-2.1-.8-3.4-2.4-3.4-4.3M16.5.7c-2.7.2-5 2.6-4.8 5.1 2.7.2 5-2.6 4.8-5.1"/></svg>
+<b>Finder</b> File <span>Edit</span><span class="optional">View　 Go　 Window　 Help</span>
+<span class="right"></span><span class="pill" hidden><button aria-label="TokenBurn menu bar pill" aria-expanded="false" aria-controls="popover"></button><span id="popover" hidden><img src="popover.png" alt="TokenBurn reports 292 tok/s and $0.09/hr with 113.34B tokens burned in one year"><button aria-label="Expand dashboard" class="expand"></button></span></span>
+<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M1 7Q12 -2 23 7L21 10Q12 3 3 10M5 12Q12 6 19 12L17 15Q12 11 7 15M9 17Q12 14 15 17L12 21"/></svg>
+<svg viewBox="0 0 24 24" aria-hidden="true" stroke="white" stroke-width="2.5" style="fill:none"><circle cx="10" cy="10" r="7"/><path d="M15 15l7 7"/></svg>
+<span>Mon Dec 14　9:41 AM</span>
+</div>
+<button class="island" aria-expanded="false" aria-label="Toggle live harness list">
+<img class="compact" src="island-compact.png" alt="Floating island at approximately 668 tok/s">
+<img class="active" src="island-active.png" alt="Active island at approximately 567 tok/s">
+<img class="expanded" src="island.png" alt="Expanded island with live harness activity">
+</button>
+<dialog class="window" aria-label="TokenBurn demo"><div class="traffic"><button aria-label="Close dashboard"></button><button aria-label="Minimize dashboard"></button><button aria-label="Toggle full size"></button></div><iframe title="Interactive TokenBurn dashboard"></iframe></dialog>
+</div>
+</section>
+<section class="showcase">
+<div class="wrap"><h2>Floats where you work</h2>
+<img src="island.png" alt="Dynamic Island with live token rates by harness"></div>
+</section>
+<section class="wrap cost">
+<h2>True proxy &amp; API cost</h2>
+<p>Compare actual LiteLLM spend with a cache-aware Direct API estimate.</p>
+<a href="dashboard.png" aria-label="Open the full-resolution dashboard"><img src="dashboard.png" width="2316" height="1614" style="height:auto" alt="One week of TokenBurn usage. $13.66 billed by the proxy and $775.71 estimated for Direct API."></a>
+</section>
+<section class="wrap setup">
+<div><h2>Get started</h2><p>Free &amp; open source · MIT · macOS 13+ · Apple silicon</p></div>
+<div><ol>
+<li>Unzip the download, move TokenBurn to Applications and open it.</li>
+<li>Open Preferences (⌘,). Enter your LiteLLM proxy URL and select the file containing <code>LITELLM_API_KEY</code>.</li>
+<li>Click <strong>Test Connection</strong>, then <strong>Save</strong>.</li>
+</ol>
+<p>Version 2.4 is not notarized. If macOS blocks the first launch, review the warning in System Settings → Privacy &amp; Security.</p>
+<details><summary>SHA-256 checksum</summary>
+<code id="sha-line">3f6d19eee22140ca57c525fea5a1972bfa4befbd99ce63e3325ba182babfced4</code>
+</details></div>
+</section>
+</main>
+<footer class="wrap">
+<nav aria-label="Project links">
+<a href="https://traviscurnutte.io" style="display:inline-flex;align-items:center;gap:6px;"><img src="tc-logo.png" alt="" width="16" height="16" style="width:16px;height:16px;border-radius:4px;object-fit:cover;flex-shrink:0;" />Travis Curnutte</a>
+<a href="https://neural-forge.io" style="display:inline-flex;align-items:center;gap:6px;"><img src="nf-logo.png" alt="" width="16" height="16" style="width:16px;height:16px;border-radius:4px;object-fit:cover;flex-shrink:0;" />Neural Forge</a>
+<a href="https://github.com/TJCurnutte/tokenburn/blob/main/LICENSE">MIT License</a>
+<a href="https://donate.stripe.com/4gM4gAf3J6SR1kjdB08k800">Support TokenBurn</a>
+<a href="llms.txt">llms.txt</a>
+</nav>
+<p>TokenBurn is an independent open-source project and is not affiliated with or endorsed by BerriAI, Inc. LiteLLM is a trademark of BerriAI, Inc.</p>
+</footer>
+<script>
+document.getElementById('replay').onclick=replay;
+const buttons=document.querySelectorAll('.switch button');
+const modes=['.island','.pill','.window'].map(selector=>document.querySelector(selector));
+const [island,pill,win]=modes;
+const trigger=pill.querySelector('button'), popover=document.getElementById('popover');
+function showPopover(open){
+ trigger.setAttribute('aria-expanded',String(open));
+ popover.hidden=!open;
+}
+popover.querySelector('.expand').onclick=()=>{showPopover(false);previewMode(2)};
+trigger.onclick=()=>showPopover(popover.hidden);
+document.addEventListener('click',e=>{if(!pill.contains(e.target))showPopover(false)});
+document.addEventListener('keydown',e=>{
+ if(e.key==='Escape'&&!popover.hidden){showPopover(false);trigger.focus()}
+});
+const frame=win.querySelector('iframe');
+function fitDashboard(){
+ if(!win.open)return;
+ const scale=win.matches(':modal')?1:Math.min(1,win.clientWidth/1160);
+ frame.style.width=(win.clientWidth/scale)+'px';
+ frame.style.height=((win.clientHeight-26)/scale)+'px';
+ frame.style.transform='scale('+scale+')';
+}
+new ResizeObserver(fitDashboard).observe(win);
+function previewMode(i){buttons[i].click();buttons[i].focus()}
+function closeDashboard(){if(win.matches(':modal'))toggleDashboard();else previewMode(0)}
+function toggleDashboard(){
+ const large=win.matches(':modal');
+ win.close();
+ if(large)win.show();else win.showModal();
+ fitDashboard();
+}
+win.oncancel=e=>{e.preventDefault();closeDashboard()};
+const lights=win.querySelectorAll('button');
+lights[0].onclick=()=>previewMode(0);
+lights[1].onclick=()=>previewMode(1);
+lights[2].onclick=toggleDashboard;
 
-  <div class="intro-overlay" id="introOverlay" role="presentation" aria-label="TokenBurn intro">
-    <img class="intro-logo" src="logo-3d.png" alt="TokenBurn 3D logo" width="176" height="176">
-    <div class="intro-wordmark">TokenBurn</div>
+island.onclick=()=>island.setAttribute('aria-expanded',String(island.getAttribute('aria-expanded')!=='true'));
+buttons.forEach((button,index)=>button.onclick=()=>{
+ island.setAttribute('aria-expanded','false');
+ buttons.forEach((item,i)=>{
+  item.setAttribute('aria-pressed',String(index===i));
+  if(i!==2)modes[i].hidden=index!==i;
+  else if(index!==2)win.close();
+  else if(!win.open){
+    win.show();fitDashboard();
+    if(!frame.hasAttribute('srcdoc'))frame.srcdoc=document.getElementById('dashboard-source').textContent + '</scr'+'ipt></body></html>';
+  }
+ });
+});
+</script>
+<script type="text/plain" id="dashboard-source"><!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>TokenBurn</title>
+<style>
+:root {
+  --bg:#09090b; --panel:#111114; --panel2:#16161a; --line:rgba(255,255,255,0.08);
+  --ink:#f4f4f5; --muted:#475569; --amber:#0117be; --amber-dim:#b97e2b;
+  --emerald:#0284c7; --rose:#fb7185;
+  --mono:ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; }
+body {
+  background: var(--bg); color: var(--ink);
+  font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
+  max-width: 1260px; margin: 0 auto; padding: 20px 22px 34px;
+}
+header { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
+.brand { display: flex; align-items: center; gap: 9px; }
+.brand h1 { font-size: 18px; font-weight: 700; margin: 0; letter-spacing: .2px; }
+.brand svg { width: 20px; height: 20px; }
+.pill {
+  border: 1px solid var(--line); background: var(--panel); border-radius: 999px;
+  padding: 5px 13px; font-weight: 600; font-size: 12.5px; white-space: nowrap;
+  font-variant-numeric: tabular-nums; font-family: var(--mono);
+}
+.pill.t-low { color: var(--amber); }
+.pill.t-mid { color: #ff9f2e; }
+.pill.t-hot { color: var(--rose); }
+.pill.t-off { color: #c0563f; }
+#islandbtn { margin-left: auto; }
+#islandbtn, #pillbtn, #browserbtn, #exportbtn {
+  text-decoration: none; color: var(--ink); font-family: inherit;
+  border: 1px solid var(--line); background: var(--panel); border-radius: 999px;
+  padding: 5px 13px; font-size: 12.5px; font-weight: 600; cursor: pointer;
+  transition: background 0.16s ease, border-color 0.16s ease, transform 0.16s ease;
+}
+#islandbtn:hover, #pillbtn:hover, #browserbtn:hover, #exportbtn:hover { background: var(--panel2); }
+.dotwrap { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; font-family: var(--mono); }
+.dot, .cdot { width: 7px; height: 7px; border-radius: 50%; background: #3f3f46; flex: none; }
+.dot { background: var(--emerald); animation: pulse 2.4s infinite; }
+@keyframes pulse {
+  0% { box-shadow: 0 0 0 0 rgba(52,211,153,.45); }
+  70% { box-shadow: 0 0 0 6px rgba(52,211,153,0); }
+  100% { box-shadow: 0 0 0 0 rgba(52,211,153,0); }
+}
+nav.periods { display: flex; gap: 6px; margin-bottom: 14px; flex-wrap: wrap; }
+nav.periods button, .modes button, .sorts button, .search {
+  border: 1px solid var(--line); background: transparent; color: var(--muted);
+  border-radius: 999px; cursor: pointer;
+}
+nav.periods button { padding: 5px 13px; font-size: 13px; font-weight: 600; }
+nav.periods button:hover, .modes button:hover, .sorts button:hover { color: var(--ink); }
+nav.periods button.on { background: var(--amber); border-color: var(--amber); color: #241703; }
+#openapps { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }
+.chip {
+  display: inline-flex; align-items: center; gap: 7px;
+  border: 1px solid var(--line); background: var(--panel); border-radius: 999px;
+  padding: 4px 11px; font-size: 12.5px; color: var(--ink); font-variant-numeric: tabular-nums;
+}
+.chip .ctok { color: var(--muted); font-family: var(--mono); font-size: 11.5px; }
+.chip.streaming .cdot { background: var(--emerald); animation: pulse 1.6s infinite; }
+.chip.local .cdot { background: var(--amber); }
+.chip .tag { color: var(--muted); font-size: 10.5px; border: 1px solid var(--line); border-radius: 999px; padding: 0 6px; }
+section.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(168px, 1fr)); gap: 12px; margin-bottom: 14px; }
+.kpi { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 13px 15px; min-width: 0; overflow: hidden; }
+.kpi .label { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .08em; white-space: nowrap; }
+.kpi .value { font-size: clamp(18px, 2.2vw, 26px); font-weight: 700; margin-top: 5px; font-variant-numeric: tabular-nums; font-family: var(--mono); white-space: nowrap; }
+.kpi .note { color: var(--muted); font-size: 11.5px; margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+section.card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; margin-bottom: 14px; min-width: 0; overflow: hidden; }
+.tblwrap { width: 100%; overflow-x: auto; }
+.cardhead { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
+.cardhead h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin: 0; font-weight: 700; }
+.spacer { flex: 1; }
+.modes button, .sorts button { font-size: 11.5px; font-weight: 600; padding: 3px 10px; }
+.modes button.on { background: var(--panel2); color: var(--ink); }
+.search { padding: 4px 10px; background: var(--panel2); color: var(--ink); border-radius: 8px; width: 150px; }
+.search::placeholder { color: var(--muted); }
+.legend { display: flex; gap: 14px; color: var(--muted); font-size: 11.5px; align-items: center; flex-wrap: wrap; }
+.legend .sw { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+th { text-align: left; color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .06em; font-weight: 600; padding: 6px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+th.num, td.num { text-align: right; }
+th.sortable { cursor: pointer; user-select: none; }
+th.sortable:hover { color: var(--ink); }
+td { padding: 7px 6px; border-bottom: 1px solid rgba(255,255,255,0.05); font-size: 12.5px; vertical-align: middle; white-space: nowrap; }
+td.namecell { max-width: 230px; }
+.namewrap { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+tr:last-child td { border-bottom: none; }
+.badge { font-size: 9.5px; font-weight: 700; letter-spacing: .03em; padding: 2px 6px; border-radius: 999px; flex: none; text-transform: uppercase; }
+.badge.live { background: rgba(52,211,153,.15); color: var(--emerald); text-transform: none; }
+.badge.open { background: rgba(255,179,64,.14); color: var(--amber); }
+.badge.local { background: rgba(255,255,255,.07); color: var(--muted); text-transform: none; }
+.sharewrap { display: flex; align-items: center; gap: 8px; }
+.sharewrap .pct { color: var(--muted); font-size: 12px; min-width: 42px; text-align: right; font-family: var(--mono); }
+.bar { position: relative; height: 7px; background: #1c1c21; border-radius: 999px; overflow: hidden; min-width: 44px; flex: 1; }
+.bar i { position: absolute; inset: 0 auto 0 0; background: linear-gradient(90deg, var(--amber-dim), var(--amber)); border-radius: 999px; }
+td.sav-pos { color: var(--emerald); font-weight: 600; font-family: var(--mono); }
+#chart svg { display: block; width: 100%; height: auto; }
+#chart text { font-family: var(--mono); }
+.grid2 { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+@media (min-width: 1020px) { .grid2 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.empty { color: var(--muted); padding: 24px 0; text-align: center; font-size: 13px; }
+#tooltip {
+  position: fixed; display: none; pointer-events: none; z-index: 10;
+  background: #16161a; border: 1px solid var(--line); border-radius: 8px; padding: 8px 11px;
+  font-size: 12px; color: var(--ink); box-shadow: 0 6px 24px rgba(0,0,0,.5); white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+#tooltip b { color: var(--amber); }
+footer { color: var(--muted); font-size: 12px; border-top: 1px solid var(--line); padding-top: 12px; margin-top: 4px; font-family: var(--mono); }
+@media (max-width: 640px) {
+  body { padding: 14px 12px 26px; }
+  header { gap: 8px; }
+  .pill { white-space: normal; word-break: break-word; max-width: 100%; font-size: 11.5px; padding: 4px 10px; }
+  #islandbtn, #pillbtn, #browserbtn, #exportbtn { margin-left: 0; font-size: 12px; padding: 4px 10px; }
+  nav.periods { gap: 5px; }
+  nav.periods button { padding: 4px 9px; font-size: 12px; }
+  .chip { max-width: 100%; flex-wrap: wrap; }
+  section.kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .kpi { padding: 10px 11px; }
+  .kpi .label { white-space: normal; font-size: 10px; }
+  .kpi .value { font-size: 17px; }
+  section.card { padding: 12px; }
+  .search { width: 100%; max-width: 160px; }
+}
+      .kpi, .chart-card, .panel { border-radius: 14px; box-shadow: 0 0 0 1px rgba(133, 148, 255, 0.08), 0 8px 24px rgba(0, 0, 0, 0.14); transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.22s ease; }
+  .kpi:hover { transform: translateY(-2px); box-shadow: 0 0 0 3px rgba(133, 148, 255, 0.12), 0 12px 28px rgba(0, 0, 0, 0.18); }
+  .kpi-v { font-variant-numeric: tabular-nums; letter-spacing: -0.03em; }
+  .dot.live { box-shadow: 0 0 0 3px rgba(52, 211, 153, 0.24), 0 0 10px rgba(52, 211, 153, 0.65); }
+  tbody tr:hover { background: rgba(133, 148, 255, 0.05); }
+  .bar-track, .bar-fill { border-radius: 999px; }
+:root { --bg:#f8fafc; --panel:#ffffff; --panel2:#f1f5f9; --line:rgba(15,23,42,0.12);
+  --ink:#0f172a; --muted:#475569; --amber:#0117be; --amber-dim:#3b52ff; --emerald:#059669; --rose:#dc2626; }
+nav.periods button.on { background:#0117be; border-color:#0117be; color:#ffffff; }
+td { border-bottom: 1px solid rgba(15,23,42,0.06); }
+.badge.live { background: rgba(5,150,105,.12); color: #059669; }
+.badge.open { background: rgba(1,23,190,.10); color: #0117be; }
+.badge.local { background: rgba(15,23,42,.06); color: #475569; }
+.bar { background:#e2e8f0; }
+#tooltip { background:#ffffff; box-shadow: 0 6px 24px rgba(15,23,42,.14); }
+.llm { font: 600 11px -apple-system, BlinkMacSystemFont, sans-serif; color:#0117be;
+  background:rgba(1,23,190,0.08); border:1px solid rgba(1,23,190,0.30);
+  border-radius:6px; padding:2px 8px; margin-left:8px; }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 4.5 13.5H10L9 22l9-11.5h-5.6L13 2z" fill="#0117be"/></svg>
+    <h1>TokenBurn</h1>
   </div>
-
-  <div class="thanks-banner" id="thanks" role="status">
-    <div class="thanks-inner">
-      <span>Thanks for supporting TokenBurn.</span>
-      <button class="thanks-dismiss" id="thanks-dismiss" type="button">Dismiss</button>
+  <div id="pill" class="pill t-low">connecting…</div>
+  <button id="islandbtn" type="button" style="cursor:pointer">Dynamic Island</button><button id="pillbtn" type="button" style="cursor:pointer">Menu Bar Pill</button><button id="browserbtn" type="button" style="cursor:pointer">Browser</button><a id="exportbtn" href="#" download>Export CSV</a>
+  <div class="dotwrap"><span class="dot"></span><span id="refreshinfo">Demo data</span></div>
+</header>
+<nav class="periods" id="periods">
+  <button data-p="1 Day">1 Day</button>
+  <button data-p="1 Week" class="on">1 Week</button>
+  <button data-p="1 Month">1 Month</button>
+  <button data-p="1 Year">1 Year</button>
+  <button data-p="All Time">All Time</button>
+</nav>
+<section id="openapps"></section>
+<section class="kpis" id="kpis"></section>
+<section class="card">
+  <div class="cardhead">
+    <h2>Daily Burn</h2>
+    <div class="modes" id="modes">
+      <button data-m="combined" class="on">Combined</button>
+      <button data-m="tokens">Tokens</button>
+      <button data-m="localproxy">Local vs Proxy</button>
+      <button data-m="spend">Spend</button>
+    </div>
+    <div class="spacer"></div>
+    <div class="legend">
+      <span><span class="sw" style="background:#0117be"></span>Proxy</span>
+      <span><span class="sw" style="background:#0284c7"></span>Local</span>
+      <span><span class="sw" style="background:#fb7185;border-radius:50%"></span>Spend $</span>
     </div>
   </div>
-
-  <header class="topbar">
-    <div class="shell topbar-inner">
-      <a class="brand" href="#">
-        <img src="logo-mark.png" alt="" width="26" height="26">
-        <span>TokenBurn</span>
-        <span class="brand-pill">MIT · Free</span>
-      </a>
-      <nav class="nav-actions" aria-label="Primary">
-        <a class="btn btn-ghost" href="https://github.com/TJCurnutte/tokenburn">GitHub</a>
-        <a class="btn btn-primary" href="downloads/TokenBurn.zip" download>Download</a>
-      </nav>
+  <div id="chart"></div>
+</section>
+<section class="grid2">
+  <section class="card">
+    <div class="cardhead">
+      <h2>Applications</h2>
+      <div class="spacer"></div>
+      <input class="search" id="appsearch" placeholder="Search" type="search" autocomplete="off"/>
     </div>
-  </header>
-
-  <main id="main">
-    <section class="hero shell">
-      <h1>See every token burn.</h1>
-      <p class="hero-sub">Live output tok/s, $/hr, and LiteLLM spend across every AI harness on your Mac.</p>
-      <div class="hero-cta">
-        <a class="btn btn-primary btn-lg" href="downloads/TokenBurn.zip" download>Download for Mac</a>
-        <a class="btn btn-ghost btn-lg" href="https://github.com/TJCurnutte/tokenburn">Star on GitHub</a>
-      </div>
-      <p class="hero-meta">macOS 13+ · Apple Silicon · Open Source (MIT)</p>
-    </section>
-
-    <section class="stage-section shell" aria-label="Interactive Virtual Mac">
-      <figure class="stage-figure">
-        <div class="mac-hardware">
-          <div class="mac-lid">
-            <div class="mac-camera-notch" aria-hidden="true"><span class="mac-camera-lens"></span></div>
-            <div class="mac-screen" id="macScreen" data-theme="light">
-              <!-- macOS Top Menu Bar -->
-              <div class="mac-menubar">
-                <div class="mac-menu-left">
-                  <span class="mac-apple" aria-hidden="true"></span>
-                  <span class="mac-app-name">Antigravity</span>
-                  <span class="mac-menu-item">File</span>
-                  <span class="mac-menu-item">Edit</span>
-                  <span class="mac-menu-item">View</span>
-                  <span class="mac-menu-item">Window</span>
-                </div>
-                <div class="mac-menu-right">
-                  <button class="mac-menu-pill" id="macMenuPill" type="button" hidden aria-label="Toggle TokenBurn popover">
-                    <span class="pill-bolt">⚡</span>
-                    <span id="pillTps">382 tok/s</span>
-                    <span>·</span>
-                    <span class="pill-rate" id="pillRate">$0.08/hr</span>
-                  </button>
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <path d="M5 12.55a11 11 0 0 1 14.08 0"></path>
-                    <path d="M8.53 16.11a6 6 0 0 1 6.95 0"></path>
-                    <line x1="12" y1="20" x2="12.01" y2="20"></line>
-                  </svg>
-                  <span id="macClock">10:42 AM</span>
-                </div>
-              </div>
-
-              <!-- Virtual Mac Desktop -->
-              <div class="mac-desktop" id="macDesktop">
-                <!-- Background AI Harness Windows -->
-                <div class="harness-grid" aria-hidden="true">
-                  <div class="win-mock">
-                    <div class="win-head">
-                      <div class="win-head-left">
-                        <span class="dots"><i></i><i></i><i></i></span>
-                        <span class="win-app-badge">
-                          <img src="icons/antigravity.png" alt="">
-                          <span>Antigravity</span>
-                        </span>
-                      </div>
-                      <span class="win-model-tag">GLM-5.3-Flash</span>
-                    </div>
-                    <div class="win-body">
-                      <div class="code-line"><span class="ln">1</span><span><span class="kw">const</span> stream = <span class="kw">await</span> litellm.responses.create({</span></div>
-                      <div class="code-line"><span class="ln">2</span><span>  model: <span class="str">"glm-5.3-flash"</span>,</span></div>
-                      <div class="code-line"><span class="ln">3</span><span>  user: <span class="str">"travis@neural-forge.io"</span>,</span></div>
-                      <div class="code-line"><span class="ln">4</span><span>  stream: <span class="kw">true</span></span></div>
-                      <div class="code-line"><span class="ln">5</span><span>});</span></div>
-                      <div class="code-line"><span class="ln">6</span><span class="cm">// streaming 382 output tok/s · cache hit 84%</span></div>
-                      <div class="code-line"><span class="ln">7</span><span><span class="kw">for await</span> (<span class="kw">const</span> delta <span class="kw">of</span> stream) emit(delta)<span class="stream-cursor"></span></span></div>
-                    </div>
-                  </div>
-
-                  <div class="win-mock">
-                    <div class="win-head">
-                      <div class="win-head-left">
-                        <span class="dots"><i></i><i></i><i></i></span>
-                        <span class="win-app-badge">
-                          <img src="icons/factory.png" alt="">
-                          <span>Factory · Hermes</span>
-                        </span>
-                      </div>
-                      <span class="win-model-tag">live swarm</span>
-                    </div>
-                    <div class="win-body">
-                      <div class="term-row">
-                        <span class="term-app"><img src="icons/antigravity.png" alt="">Antigravity</span>
-                        <span class="term-stat">214 tok/s · $0.04/hr</span>
-                      </div>
-                      <div class="term-row">
-                        <span class="term-app"><img src="icons/factory.png" alt="">Factory Droid</span>
-                        <span class="term-stat">112 tok/s · $0.03/hr</span>
-                      </div>
-                      <div class="term-row">
-                        <span class="term-app"><img src="icons/hermes.png" alt="">Hermes Gateway</span>
-                        <span class="term-stat">56 tok/s · $0.01/hr</span>
-                      </div>
-                      <div class="term-row">
-                        <span class="term-app"><img src="icons/codex.png" alt="">Codex</span>
-                        <span class="term-stat">idle · 14.2M 1W</span>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                <!-- Mode 1 & 2: Floating Dynamic Island + Drawer -->
-                <div class="island-wrap" id="islandWrap">
-                  <div class="island-glow">
-                    <div class="island-pill" id="islandPill" title="Drag to snap or click to expand">
-                      <div class="island-metrics">
-                        <span class="island-bolt">⚡</span>
-                        <span id="islandTps">382 tok/s</span>
-                        <span>·</span>
-                        <span class="island-rate" id="islandRate">$0.08/hr</span>
-                      </div>
-                      <div class="island-spark" id="islandSpark" aria-hidden="true"></div>
-                      <div class="island-logos" id="islandLogos">
-                        <span class="app-orbit is-pulsing" data-app="antigravity" title="Antigravity active"><img src="icons/antigravity.png" alt="Antigravity"></span>
-                        <span class="app-orbit is-pulsing" data-app="factory" title="Factory active"><img src="icons/factory.png" alt="Factory"></span>
-                        <span class="app-orbit" data-app="hermes" title="Hermes active"><img src="icons/hermes.png" alt="Hermes"></span>
-                      </div>
-                      <div class="island-actions">
-                        <button class="icon-btn" id="islandExpandBtn" type="button" title="Expand native dashboard" aria-label="Expand native dashboard">
-                          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                            <polyline points="15 3 21 3 21 9"></polyline>
-                            <polyline points="9 21 3 21 3 15"></polyline>
-                            <line x1="21" y1="3" x2="14" y2="10"></line>
-                            <line x1="3" y1="21" x2="10" y2="14"></line>
-                          </svg>
-                        </button>
-                        <button class="icon-btn" id="islandDrawerBtn" type="button" title="Toggle island details" aria-label="Toggle island details">
-                          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                            <polyline points="6 9 12 15 18 9"></polyline>
-                          </svg>
-                        </button>
-                        <button class="icon-btn" id="islandToPillBtn" type="button" title="Dock to menu bar pill" aria-label="Dock to menu bar pill">
-                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                            <rect x="3" y="4" width="18" height="16" rx="3"></rect>
-                            <line x1="3" y1="9" x2="21" y2="9"></line>
-                            <rect x="13" y="5.7" width="6" height="1.8" rx="0.9" fill="currentColor"></rect>
-                          </svg>
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div class="island-drawer" id="islandDrawer" hidden>
-                    <div class="drawer-head">
-                      <span>Active Harnesses</span>
-                      <span class="drawer-model">GLM-5.3-Flash</span>
-                    </div>
-                    <div class="drawer-apps">
-                      <div class="drawer-app-row">
-                        <span class="drawer-app-id"><img src="icons/antigravity.png" alt="">Antigravity</span>
-                        <span class="drawer-app-speed" id="drawerApp1">214 tok/s</span>
-                      </div>
-                      <div class="drawer-app-row">
-                        <span class="drawer-app-id"><img src="icons/factory.png" alt="">Factory Droid</span>
-                        <span class="drawer-app-speed" id="drawerApp2">112 tok/s</span>
-                      </div>
-                      <div class="drawer-app-row">
-                        <span class="drawer-app-id"><img src="icons/hermes.png" alt="">Hermes</span>
-                        <span class="drawer-app-speed" id="drawerApp3">56 tok/s</span>
-                      </div>
-                    </div>
-                    <div class="drawer-btns">
-                      <button class="drawer-btn is-active" id="spikeAlertBtn" type="button">Spike Alerts ✓</button>
-                      <button class="drawer-btn" id="drawerPrefsBtn" type="button">Prefs…</button>
-                    </div>
-                  </div>
-                </div>
-
-                <!-- Mode 3: Menu Bar Popover -->
-                <div class="mac-popover" id="macPopover" hidden>
-                  <div class="pop-head">
-                    <span class="pop-brand">
-                      <img src="logo-mark.png" alt="">
-                      <span>TokenBurn</span>
-                    </span>
-                    <div class="seg" id="popPeriodSeg" role="tablist" aria-label="Period">
-                      <button type="button" data-p="1D" aria-selected="true">1D</button>
-                      <button type="button" data-p="1W" aria-selected="false">1W</button>
-                      <button type="button" data-p="1M" aria-selected="false">1M</button>
-                      <button type="button" data-p="1Y" aria-selected="false">1Y</button>
-                    </div>
-                  </div>
-                  <div class="pop-hero">
-                    <span class="pop-total" id="popTotal">4.2M tok</span>
-                    <span class="pop-cost" id="popCost">$1.84</span>
-                  </div>
-                  <div class="pop-bars" id="popBars" aria-hidden="true"></div>
-                  <div class="pop-budget">
-                    <div class="pop-budget-top">
-                      <span>Virtual Key Budget</span>
-                      <span id="popBudgetLabel">$84.10 / $250</span>
-                    </div>
-                    <div class="pop-track"><div class="pop-fill" id="popBudgetFill" style="width: 34%"></div></div>
-                  </div>
-                  <div class="pop-apps" aria-label="Open apps">
-                    <img src="icons/antigravity.png" alt="Antigravity" title="Antigravity">
-                    <img src="icons/factory.png" alt="Factory" title="Factory">
-                    <img src="icons/hermes.png" alt="Hermes" title="Hermes">
-                    <img src="icons/codex.png" alt="Codex" title="Codex">
-                    <img src="icons/cursor.png" alt="Cursor" title="Cursor">
-                    <img src="icons/claude.png" alt="Claude" title="Claude">
-                  </div>
-                  <div class="pop-models" id="popModels"></div>
-                  <div class="pop-footer">
-                    <button class="icon-btn" id="popToIslandBtn" type="button" title="Switch to Dynamic Island" aria-label="Switch to Dynamic Island">
-                      <svg width="16" height="14" viewBox="0 0 24 20" fill="none" stroke="currentColor" stroke-width="2">
-                        <rect x="2" y="5" width="20" height="10" rx="5"></rect>
-                        <circle cx="8" cy="10" r="1.5" fill="currentColor"></circle>
-                        <circle cx="16" cy="10" r="1.5" fill="currentColor"></circle>
-                      </svg>
-                    </button>
-                    <button class="icon-btn" id="popExpandBtn" type="button" title="Expand native dashboard" aria-label="Expand native dashboard">
-                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                        <polyline points="15 3 21 3 21 9"></polyline>
-                        <polyline points="9 21 3 21 3 15"></polyline>
-                        <line x1="21" y1="3" x2="14" y2="10"></line>
-                        <line x1="3" y1="21" x2="10" y2="14"></line>
-                      </svg>
-                    </button>
-                    <button class="icon-btn" id="popCopyBtn" type="button" title="Copy usage summary" aria-label="Copy usage summary">⧉</button>
-                    <button class="icon-btn" id="popRefreshBtn" type="button" title="Refresh" aria-label="Refresh">↻</button>
-                    <button class="icon-btn" id="popPrefsBtn" type="button" title="Preferences" aria-label="Preferences">⚙</button>
-                  </div>
-                </div>
-
-                <!-- Mode 4: Expanded Native Dashboard Window -->
-                <div class="native-app" id="nativeApp" hidden>
-                  <div class="app-toolbar">
-                    <div class="app-toolbar-left">
-                      <span class="dots">
-                        <button class="app-close-dot" id="appCloseBtn" type="button" title="Return to Dynamic Island" aria-label="Close window"></button>
-                        <i></i>
-                        <i></i>
-                      </span>
-                      <span class="app-toolbar-brand">
-                        <img src="logo-mark.png" alt="">
-                        <span>TokenBurn</span>
-                      </span>
-                    </div>
-                    <div class="seg" id="appPeriodSeg" role="tablist" aria-label="Dashboard period">
-                      <button type="button" data-p="1D" aria-selected="true">1D</button>
-                      <button type="button" data-p="1W" aria-selected="false">1W</button>
-                      <button type="button" data-p="1M" aria-selected="false">1M</button>
-                      <button type="button" data-p="1Y" aria-selected="false">1Y</button>
-                    </div>
-                    <div class="app-toolbar-modes">
-                      <button class="app-mode-chip" id="appToIslandBtn" type="button">Dynamic Island</button>
-                      <button class="app-mode-chip" id="appToPillBtn" type="button">Menu Bar Pill</button>
-                    </div>
-                  </div>
-                  <div class="app-content">
-                    <div class="kpi-grid">
-                      <div class="kpi-card">
-                        <div class="kpi-label">Total Burned</div>
-                        <div class="kpi-val" id="kpiBurned">$1.84</div>
-                        <div class="kpi-sub" id="kpiTok">4.2M output tok</div>
-                      </div>
-                      <div class="kpi-card">
-                        <div class="kpi-label">Direct API Est.</div>
-                        <div class="kpi-val" id="kpiDirect">$14.20</div>
-                        <div class="kpi-sub" id="kpiSaved">7.7× cache-aware saved</div>
-                      </div>
-                      <div class="kpi-card">
-                        <div class="kpi-label">Output Speed</div>
-                        <div class="kpi-val" id="kpiSpeed">382 tok/s</div>
-                        <div class="kpi-sub">completion / span</div>
-                      </div>
-                      <div class="kpi-card">
-                        <div class="kpi-label">Requests</div>
-                        <div class="kpi-val" id="kpiReqs">1,428</div>
-                        <div class="kpi-sub">LiteLLM proxy</div>
-                      </div>
-                    </div>
-
-                    <div class="chart-card">
-                      <div class="chart-head">
-                        <span id="chartTitle">Daily Burn · 1D</span>
-                        <span class="peak-badge" id="peakBadge">Peak $0.42</span>
-                      </div>
-                      <svg class="app-svg" id="appChartSvg" viewBox="0 0 640 120" preserveAspectRatio="none" aria-label="Spend curve"></svg>
-                    </div>
-
-                    <div class="app-tables">
-                      <div class="mini-panel">
-                        <div class="mini-title">Applications</div>
-                        <div id="appAppsList"></div>
-                      </div>
-                      <div class="mini-panel">
-                        <div class="mini-title">Top Models</div>
-                        <div id="appModelsList"></div>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                <!-- macOS Dock -->
-                <div class="mac-dock" aria-hidden="true">
-                  <span class="dock-item is-running"><img src="icons/antigravity.png" alt=""></span>
-                  <span class="dock-item is-running"><img src="icons/factory.png" alt=""></span>
-                  <span class="dock-item is-running"><img src="icons/hermes.png" alt=""></span>
-                  <span class="dock-item"><img src="icons/codex.png" alt=""></span>
-                  <span class="dock-item"><img src="icons/cursor.png" alt=""></span>
-                  <span class="dock-item"><img src="icons/claude.png" alt=""></span>
-                  <span class="dock-sep"></span>
-                  <span class="dock-item is-running"><img src="logo-mark.png" alt=""></span>
-                </div>
-              </div>
-            </div>
-          </div>
-          <div class="mac-chin" aria-hidden="true"></div>
-        </div>
-
-        <!-- Stage Controls -->
-        <div class="stage-controls">
-          <div class="control-group" role="group" aria-label="Display mode">
-            <button class="ctrl-btn" data-mode="island" aria-pressed="true" type="button">Dynamic Island</button>
-            <button class="ctrl-btn" data-mode="pill" aria-pressed="false" type="button">Menu Bar Pill</button>
-            <button class="ctrl-btn" data-mode="app" aria-pressed="false" type="button">Expanded App</button>
-          </div>
-          <div class="control-group" role="group" aria-label="Theme">
-            <button class="ctrl-btn" data-theme-btn="light" aria-pressed="true" type="button">Light</button>
-            <button class="ctrl-btn" data-theme-btn="dark" aria-pressed="false" type="button">Dark</button>
-            <button class="ctrl-btn" data-theme-btn="ember" aria-pressed="false" type="button">Ember</button>
-          </div>
-          <div class="control-group">
-            <button class="ctrl-btn" id="replayIntroBtn" type="button">Replay intro</button>
-          </div>
-        </div>
-
-        <figcaption class="stage-figcaption">
-          <span>Interactive demo · click the island, pill, or expand</span>
-          <span>v2.4</span>
-        </figcaption>
-      </figure>
-    </section>
-
-    <section class="highlights shell" aria-label="Core capabilities">
-      <div class="cards-3">
-        <article class="halo-card">
-          <span class="card-kicker">Dynamic Island</span>
-          <h2>Floats where you work</h2>
-          <p>Drag and snap across your screen with live output tok/s, $/hr, and pulsing active app logos.</p>
-        </article>
-        <article class="halo-card">
-          <span class="card-kicker">Cache-aware math</span>
-          <h2>True proxy &amp; API cost</h2>
-          <p>Tracks actual LiteLLM virtual-key burn beside cache-aware Direct API estimates across every machine.</p>
-        </article>
-        <article class="halo-card">
-          <span class="card-kicker">Local-first</span>
-          <h2>Zero telemetry, MIT free</h2>
-          <p>Talks strictly to your LiteLLM proxy. Usage history never leaves your Mac.</p>
-        </article>
-      </div>
-    </section>
-
-    <section class="setup shell" aria-labelledby="setup-title">
-      <div class="setup-box">
-        <div>
-          <h2 id="setup-title">Get started</h2>
-          <p>Connect your LiteLLM proxy URL and API key file in under a minute.</p>
-          <p class="setup-note">Free · macOS 13 or later · Apple silicon</p>
-        </div>
-        <div>
-          <ol class="steps">
-            <li>Unzip the download, move <strong>TokenBurn</strong> to Applications, and open it.</li>
-            <li>Click the island or menu bar pill → <strong>Prefs… (⌘,)</strong>. Enter your proxy URL and select the file with your <code>LITELLM_API_KEY</code>.</li>
-            <li>Click <strong>Test Connection</strong>, then <strong>Save</strong>.</li>
-          </ol>
-          <details class="checksum">
-            <summary>Download notes and checksum</summary>
-            <p>Version 2.4 is not notarized. If macOS blocks the first launch, review the warning in System Settings → Privacy &amp; Security.</p>
-            <p><a href="downloads/TokenBurn.zip.sha256" download>Download SHA-256 checksum</a></p>
-            <code id="sha-line">3f6d19eee22140ca57c525fea5a1972bfa4befbd99ce63e3325ba182babfced4</code>
-          </details>
-        </div>
-      </div>
-    </section>
-  </main>
-
-  <footer class="site-footer">
-    <div class="shell footer-inner">
-      <div>
-        <p>Made by Travis Curnutte · Neural Forge · <a href="https://github.com/TJCurnutte/tokenburn/blob/main/LICENSE">MIT License</a></p>
-        <p class="footer-disclaimer">TokenBurn is an independent open-source project and is not affiliated with or endorsed by BerriAI, Inc. LiteLLM is a trademark of BerriAI, Inc.</p>
-      </div>
-      <div class="footer-links">
-        <a href="https://github.com/TJCurnutte/tokenburn">★ Star the repo</a>
-        <a id="donate" href="https://donate.stripe.com/4gM4gAf3J6SR1kjdB08k800" rel="noopener">Support TokenBurn</a>
-        <a href="llms.txt">llms.txt</a>
-      </div>
+    <div id="apps"></div>
+  </section>
+  <section class="card">
+    <div class="cardhead">
+      <h2>Models</h2>
+      <div class="spacer"></div>
+      <input class="search" id="modelsearch" placeholder="Search" type="search" autocomplete="off"/>
     </div>
-  </footer>
-
-  <script>
-  (function () {
-    "use strict";
-    var dismiss = document.getElementById("thanks-dismiss");
-    if (!dismiss) return;
-    dismiss.addEventListener("click", function () {
-      document.documentElement.classList.remove("show-thanks");
-      var note = document.getElementById("thanks");
-      if (note) note.hidden = true;
-      if (window.history && window.history.replaceState) {
-        var url = new URL(window.location.href);
-        url.searchParams.delete("thanks");
-        window.history.replaceState(null, "", url.pathname + url.search + url.hash);
-      }
+    <div id="models"></div>
+  </section>
+</section>
+<footer>TokenBurn · Demo data</footer>
+<div id="tooltip"></div>
+<script>
+(function () {
+  'use strict';
+  var $ = function (id) { return document.getElementById(id); };
+  var esc = function (s) {
+    return String(s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
     });
-  })();
-  </script>
-
-  <script>
-  (function () {
-    "use strict";
-    var $ = function (id) { return document.getElementById(id); };
-    var params = new URLSearchParams(window.location.search);
-    var reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-
-    // ---------- Intro Overlay ----------
-    var intro = $("introOverlay");
-    var stageParam = params.get("stage");
-    var skipIntro = params.get("skipIntro") === "1" || reduce;
-    var introTimer = null;
-
-    function hideIntro(immediate) {
-      if (!intro) return;
-      if (introTimer) {
-        clearTimeout(introTimer);
-        introTimer = null;
-      }
-      if (immediate) {
-        intro.hidden = true;
-        intro.classList.remove("is-fading");
-        return;
-      }
-      intro.classList.add("is-fading");
-      setTimeout(function () {
-        intro.hidden = true;
-      }, 430);
+  };
+  var fmtTok = function (n) {
+    if (!isFinite(n)) return '0';
+    if (n >= 999.95e6) return (n / 1e9).toFixed(2) + 'B';
+    if (n >= 999.95e3) return (n / 1e6).toFixed(1) + 'M';
+    if (n >= 999.5) return (n / 1e3).toFixed(1) + 'k';
+    return String(Math.round(n));
+  };
+  var money = function (v) {
+    if (!isFinite(v) || v <= 0) return '$0.00';
+    if (v >= 1000) return '$' + v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    if (v >= 0.005) return '$' + v.toFixed(2);
+    return '$' + v.toFixed(Math.min(6, Math.max(3, Math.ceil(-Math.log10(v)) + 1)));
+  };
+  var moneyC = function (v) {
+    if (!isFinite(v) || v <= 0) return '$0.00';
+    if (v >= 1e7) return '$' + (v / 1e6).toFixed(1) + 'M';
+    if (v >= 1e6) return '$' + (v / 1e6).toFixed(2) + 'M';
+    return money(v);
+  };
+  var fmtRate = function (n) {
+    if (!isFinite(n)) return '0';
+    if (n >= 1000) return (n / 1000).toFixed(1) + 'k';
+    return n < 10 ? n.toFixed(1) : String(Math.round(n));
+  };
+  var dayLabel = function (iso) {
+    return new Date(iso.slice(0, 10) + 'T00:00:00Z').toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+  };
+  var emptyRange = function () {
+    return { tokens: 0, proxyTokens: 0, localTokens: 0, completion: 0, spend: 0, requests: 0,
+             directListPrice: 0, savings: 0, savingsPct: 0, coveragePct: 0, apps: [], models: [], daily: [] };
+  };
+  var data = null;
+  var period = '1 Week';
+  var mode = 'combined';
+  var appSort = { key: 'tokens', desc: true };
+  var modelSort = { key: 'tokens', desc: true };
+  var curBuckets = [];
+  var srcApp = {};
+  var liveBySrc = {};
+  function range() { return (data && data.ranges && data.ranges[period]) || emptyRange(); }
+  function render() {
+    if (!data) return;
+    var live = data.live || {};
+    var rng = range();
+    var openApps = data.openApps || [];
+    srcApp = {};
+    liveBySrc = {};
+    (data.liveApps || []).forEach(function (a) { if (a.name) liveBySrc[a.name] = a; });
+    openApps.forEach(function (a) { (a.linked || []).forEach(function (s) { srcApp[s] = a; });
+                                     if (a.name) srcApp[a.name] = a; });
+    renderPill(live);
+    renderOpenApps(openApps);
+    renderKpis(rng);
+    renderChart(rng.daily || []);
+    renderApps(rng);
+    renderModels(rng);
+  }
+  function renderPill(live) {
+    var pill = $('pill');
+    pill.title = live.statusText || '';
+    if (live.offline) {
+      pill.className = 'pill t-off';
+      pill.textContent = 'offline';
+      return;
     }
-
-    function playIntro() {
-      if (!intro) return;
-      intro.hidden = false;
-      intro.classList.remove("is-fading");
-      // Restart CSS animations cleanly
-      var logo = intro.querySelector(".intro-logo");
-      var word = intro.querySelector(".intro-wordmark");
-      if (logo) { logo.style.animation = "none"; void logo.offsetWidth; logo.style.animation = ""; }
-      if (word) { word.style.animation = "none"; void word.offsetWidth; word.style.animation = ""; }
-      if (introTimer) clearTimeout(introTimer);
-      introTimer = setTimeout(function () { hideIntro(false); }, 1050);
+    if (live.proxyOffline) {
+      pill.className = 'pill t-off';
+      pill.textContent = '⚡︎ ' + fmtRate(live.tokPerSec) + ' tok/s · proxy down';
+      return;
     }
-
-    if (stageParam === "intro") {
-      intro.hidden = false;
-      intro.addEventListener("click", function () { hideIntro(false); });
-    } else if (skipIntro) {
-      hideIntro(true);
-    } else {
-      introTimer = setTimeout(function () { hideIntro(false); }, 1050);
-      intro.addEventListener("click", function () { hideIntro(false); });
+    var rate = live.perHour || 0;
+    pill.className = 'pill ' + (rate >= 5 ? 't-hot' : rate >= 1 ? 't-mid' : 't-low');
+    pill.textContent = '⚡︎ ' + fmtRate(live.tokPerSec) + ' tok/s' + (rate > 0 ? ' · ' + moneyC(rate) + '/hr' : '');
+  }
+  var showAllApps = false;
+  function renderOpenApps(apps) {
+    var box = $('openapps');
+    var visible = apps.filter(function (a) { return a.running || a.streaming || (a.todayTokens || 0) > 0; });
+    visible.sort(function (a, b) {
+      return (b.streaming ? 4 : b.running ? 2 : 0) - (a.streaming ? 4 : a.running ? 2 : 0)
+        || (b.todayTokens || 0) - (a.todayTokens || 0);
+    });
+    if (!visible.length) { box.innerHTML = ''; return; }
+    var limit = showAllApps ? visible.length : 5;
+    var shown = visible.slice(0, limit);
+    var html = shown.map(function (a) {
+      var cls = 'chip';
+      var state = '';
+      if (a.streaming) { cls += ' streaming'; state = fmtRate(a.tokPerSec) + ' tok/s'; }
+      else if ((a.todayTokens || 0) > 0) { cls += ' local'; state = fmtTok(a.todayTokens) + ' tok today'; }
+      var tag = a.trackingMode && a.trackingMode !== 'proxy' ? '<span class="tag">' + esc(a.trackingMode) + '</span>' : '';
+      return '<span class="' + cls + '" title="' + esc(a.name + ' · ' + (a.trackingMode || '')) + '">' +
+        '<span class="cdot"></span>' + esc(a.name) +
+        (state ? '<span class="ctok">' + esc(state) + '</span>' : '') + tag + '</span>';
+    }).join('');
+    if (visible.length > 5) {
+      html += '<button class="chip" id="moreapps" type="button" style="cursor:pointer">' +
+        (showAllApps ? 'Show less' : '+' + (visible.length - 5) + ' more') + '</button>';
     }
-
-    $("replayIntroBtn").addEventListener("click", playIntro);
-
-    // ---------- Demo Dataset ----------
-    var DATA = {
-      "1D": {
-        total: "4.2M tok", burned: "$1.84", direct: "$14.20", saved: "7.7× cache-aware saved",
-        speed: "382 tok/s", reqs: "1,428", budget: "$84.10 / $250", budgetPct: 34, peak: "Peak $0.42",
-        bars: [[26,8],[34,12],[48,14],[38,10],[62,16],[54,14],[76,18],[64,14],[82,12],[70,10],[58,12],[86,14]],
-        curve: [0.08, 0.14, 0.11, 0.24, 0.19, 0.34, 0.28, 0.42, 0.31, 0.22, 0.26, 0.38],
-        models: [
-          { name: "GLM-5.3-Flash", pct: 64, val: "2.7M" },
-          { name: "claude-sonnet-5", pct: 22, val: "920K" },
-          { name: "gpt-5.6", pct: 9, val: "380K" },
-          { name: "Kimi-K3", pct: 5, val: "200K" }
-        ]
-      },
-      "1W": {
-        total: "31.4M tok", burned: "$18.42", direct: "$142.80", saved: "7.8× cache-aware saved",
-        speed: "410 tok/s", reqs: "11,290", budget: "$84.10 / $250", budgetPct: 34, peak: "Peak $3.64",
-        bars: [[42,10],[56,12],[48,14],[68,16],[74,14],[60,12],[88,12],[72,14],[64,12],[78,10],[84,12],[92,8]],
-        curve: [1.4, 2.1, 1.8, 2.9, 3.64, 2.4, 2.7, 3.1, 2.2, 2.8, 3.2, 2.9],
-        models: [
-          { name: "GLM-5.3-Flash", pct: 58, val: "18.2M" },
-          { name: "claude-sonnet-5", pct: 24, val: "7.5M" },
-          { name: "gpt-5.6", pct: 11, val: "3.5M" },
-          { name: "Kimi-K3", pct: 7, val: "2.2M" }
-        ]
-      },
-      "1M": {
-        total: "138.6M tok", burned: "$84.10", direct: "$648.50", saved: "7.7× cache-aware saved",
-        speed: "394 tok/s", reqs: "48,920", budget: "$84.10 / $250", budgetPct: 34, peak: "Peak $6.18",
-        bars: [[38,10],[44,12],[52,14],[60,12],[70,16],[66,14],[74,12],[80,14],[68,12],[76,12],[86,10],[90,10]],
-        curve: [2.1, 2.8, 3.4, 4.2, 3.9, 5.1, 4.6, 6.18, 4.8, 3.7, 4.4, 5.3],
-        models: [
-          { name: "GLM-5.3-Flash", pct: 61, val: "84.5M" },
-          { name: "claude-sonnet-5", pct: 21, val: "29.1M" },
-          { name: "gpt-5.6", pct: 12, val: "16.6M" },
-          { name: "Kimi-K3", pct: 6, val: "8.4M" }
-        ]
-      },
-      "1Y": {
-        total: "692.0M tok", burned: "$412.60", direct: "$3,180.00", saved: "7.7× cache-aware saved",
-        speed: "368 tok/s", reqs: "231,400", budget: "$84.10 / $250", budgetPct: 34, peak: "Peak $58.40",
-        bars: [[24,8],[32,10],[40,10],[48,12],[56,14],[62,12],[68,14],[74,12],[78,12],[84,12],[88,10],[94,6]],
-        curve: [18, 22, 26, 31, 35, 38, 42, 49, 44, 52, 55, 58.4],
-        models: [
-          { name: "GLM-5.3-Flash", pct: 59, val: "408M" },
-          { name: "claude-sonnet-5", pct: 23, val: "159M" },
-          { name: "gpt-5.6", pct: 11, val: "76M" },
-          { name: "Kimi-K3", pct: 7, val: "49M" }
-        ]
+    box.innerHTML = html;
+    var mb = $('moreapps');
+    if (mb) mb.onclick = function () { showAllApps = !showAllApps; renderOpenApps(apps); };
+  }
+  function renderKpis(rng) {
+    var cards = [
+      { label: 'Tokens Burned', value: fmtTok(rng.tokens),
+        note: fmtTok(rng.localTokens) + ' local · ' + fmtTok(rng.completion) + ' out' },
+      { label: 'Actual Burned', value: moneyC(rng.spend), note: 'Proxy billed' },
+      { label: 'Direct API Est.', value: moneyC(rng.directListPrice), note: 'Proxy models · ~85% cache est.' },
+      { label: 'Est. Savings', value: moneyC(rng.savings),
+        note: (rng.savingsPct || 0).toFixed(1) + '% · ' + Math.round(rng.coveragePct || 0) + '% spend attributed' },
+      { label: 'Requests', value: fmtTok(rng.requests),
+        note: rng.requests > 0 ? fmtTok(rng.tokens / rng.requests) + ' tok/req' : '—' }
+    ];
+    $('kpis').innerHTML = cards.map(function (c) {
+      return '<div class="kpi"><div class="label">' + esc(c.label) + '</div><div class="value">' +
+        c.value + '</div><div class="note">' + esc(c.note) + '</div></div>';
+    }).join('');
+  }
+  function bucketize(daily) {
+    if (daily.length <= 90) {
+      return daily.map(function (d) {
+        return { label: d.date, tokens: d.tokens, proxy: d.proxyTokens, local: d.localTokens,
+                 spend: d.spend, requests: d.requests };
+      });
+    }
+    var size = Math.ceil(daily.length / 52);
+    var buckets = [];
+    for (var i = 0; i < daily.length; i += size) {
+      var slice = daily.slice(i, Math.min(i + size, daily.length));
+      var agg = { label: slice[0].date + ' – ' + slice[slice.length - 1].date,
+                  tokens: 0, proxy: 0, local: 0, spend: 0, requests: 0 };
+      slice.forEach(function (d) {
+        agg.tokens += d.tokens; agg.proxy += d.proxyTokens; agg.local += d.localTokens;
+        agg.spend += d.spend; agg.requests += d.requests;
+      });
+      buckets.push(agg);
+    }
+    return buckets;
+  }
+  function renderChart(daily) {
+    var box = $('chart');
+    if (!daily || !daily.length) { curBuckets = []; box.innerHTML = '<div class="empty">No daily data yet</div>'; return; }
+    var b = bucketize(daily);
+    curBuckets = b;
+    var W = Math.max(320, box.clientWidth || 320), H = 264;
+    var padL = 52, padR = 58, padT = 14, padB = 28;
+    var iw = W - padL - padR, ih = H - padT - padB;
+    var n = b.length, slot = iw / n;
+    var maxTok = Math.max.apply(null, b.map(function (d) { return d.tokens; }).concat([0.0001]));
+    var maxSpend = Math.max.apply(null, b.map(function (d) { return d.spend; }).concat([0]));
+    var bw = Math.max(2, Math.min(34, slot * 0.56));
+    var cx = function (i) { return padL + i * slot + slot / 2; };
+    var i, g, y;
+    var showBars = mode !== 'spend';
+    var showLine = mode === 'combined' || mode === 'spend';
+    var s = ['<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Daily burn">'];
+    for (g = 0; g <= 3; g++) {
+      y = padT + ih * (1 - g / 3);
+      s.push('<line x1="' + padL + '" y1="' + y + '" x2="' + (W - padR) + '" y2="' + y + '" stroke="rgba(255,255,255,0.06)" stroke-width="1"/>');
+      if (showBars) {
+        s.push('<text x="' + (padL - 7) + '" y="' + (y + 4) + '" fill="#475569" font-size="10.5" text-anchor="end">' + fmtTok(maxTok * g / 3) + '</text>');
       }
+      if (showLine && maxSpend > 0) {
+        s.push('<text x="' + (W - padR + 7) + '" y="' + (y + 4) + '" fill="#475569" font-size="10.5" text-anchor="start">' + money(maxSpend * g / 3) + '</text>');
+      }
+    }
+    if (showBars) {
+      for (i = 0; i < n; i++) {
+        var d = b[i];
+        var hTot = d.tokens > 0 ? d.tokens / maxTok * ih : 0;
+        var hLocal = d.local > 0 ? Math.min(hTot, d.local / maxTok * ih) : 0;
+        var hProxy = Math.max(0, hTot - hLocal);
+        var x0 = cx(i) - bw / 2;
+        if (hProxy > 0) {
+          s.push('<rect class="proxybar" data-i="' + i + '" x="' + x0.toFixed(1) + '" y="' + (padT + ih - hTot).toFixed(1) +
+            '" width="' + bw.toFixed(1) + '" height="' + hProxy.toFixed(1) + '" rx="1.5" fill="#0117be" opacity="0.92"/>');
+        }
+        if (hLocal > 0) {
+          s.push('<rect class="localbar" data-i="' + i + '" x="' + x0.toFixed(1) + '" y="' + (padT + ih - hLocal).toFixed(1) +
+            '" width="' + bw.toFixed(1) + '" height="' + hLocal.toFixed(1) + '" rx="1.5" fill="#0284c7" opacity="0.9"/>');
+        }
+      }
+    }
+    if (showLine && maxSpend > 0) {
+      var coords = [];
+      for (i = 0; i < n; i++) {
+        coords.push([cx(i), padT + ih - b[i].spend / maxSpend * ih]);
+      }
+      s.push('<defs><linearGradient id="spendArea" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#fb7185" stop-opacity="0.22"/><stop offset="100%" stop-color="#fb7185" stop-opacity="0.0"/></linearGradient></defs>');
+      if (coords.length > 1) {
+        var dPath = 'M ' + coords[0][0].toFixed(1) + ' ' + coords[0][1].toFixed(1);
+        for (i = 1; i < coords.length; i++) {
+          var mx = ((coords[i - 1][0] + coords[i][0]) / 2).toFixed(1);
+          dPath += ' C ' + mx + ' ' + coords[i - 1][1].toFixed(1) + ', ' + mx + ' ' + coords[i][1].toFixed(1) + ', ' + coords[i][0].toFixed(1) + ' ' + coords[i][1].toFixed(1);
+        }
+        var areaPath = dPath + ' L ' + coords[coords.length - 1][0].toFixed(1) + ' ' + (padT + ih).toFixed(1) + ' L ' + coords[0][0].toFixed(1) + ' ' + (padT + ih).toFixed(1) + ' Z';
+        s.push('<path d="' + areaPath + '" fill="url(#spendArea)"/>');
+        s.push('<path d="' + dPath + '" fill="none" stroke="#fb7185" stroke-width="2.2" stroke-linecap="round" opacity="0.95"/>');
+      }
+      for (i = 0; i < coords.length; i++) {
+        if (b[i].spend > 0) {
+          s.push('<circle cx="' + coords[i][0].toFixed(1) + '" cy="' + coords[i][1].toFixed(1) + '" r="5.5" fill="#fb7185" opacity="0.20"/>');
+          s.push('<circle cx="' + coords[i][0].toFixed(1) + '" cy="' + coords[i][1].toFixed(1) + '" r="2.8" fill="#fb7185"/>');
+        }
+      }
+    }
+    if (showLine && maxSpend > 0 && n > 1) {
+      var totSpend = 0;
+      for (i = 0; i < n; i++) totSpend += (b[i].spend || 0);
+      var avgSpend = totSpend / n;
+      if (avgSpend > 0) {
+        var avgY = (padT + ih - avgSpend / maxSpend * ih).toFixed(1);
+        s.push('<line x1="' + padL + '" y1="' + avgY + '" x2="' + (W - padR) + '" y2="' + avgY + '" stroke="#475569" stroke-width="1" stroke-dasharray="4 4" opacity="0.55"/>');
+        s.push('<text x="' + (padL + 6) + '" y="' + (Number(avgY) - 5) + '" fill="#475569" font-size="10" font-weight="500">Avg ' + money(avgSpend) + '/d · ~' + money(avgSpend * 30) + '/mo</text>');
+      }
+    }
+    if (showBars && maxTok > 0 && n > 0) {
+      var pk = 0;
+      for (i = 1; i < n; i++) if ((b[i].tokens || 0) > (b[pk].tokens || 0)) pk = i;
+      if (b[pk].tokens > 0) {
+        var pkX = cx(pk).toFixed(1);
+        var pkY = Math.max(padT + 12, padT + ih - (b[pk].tokens / maxTok * ih) - 6).toFixed(1);
+        s.push('<text x="' + pkX + '" y="' + pkY + '" fill="#8594ff" font-size="10" font-weight="600" text-anchor="middle">Peak · ' + fmtTok(b[pk].tokens) + '</text>');
+      }
+    }
+    var step = Math.max(1, Math.ceil(n / 7));
+    for (i = 0; i < n; i += step) {
+      s.push('<text x="' + cx(i).toFixed(1) + '" y="' + (H - 8) + '" fill="#475569" font-size="10.5" text-anchor="middle">' + esc(dayLabel(b[i].label)) + '</text>');
+    }
+    for (i = 0; i < n; i++) {
+      s.push('<rect class="hitbox" data-i="' + i + '" x="' + (padL + i * slot).toFixed(1) + '" y="' + padT +
+        '" width="' + slot.toFixed(1) + '" height="' + ih.toFixed(1) + '" fill="transparent"/>');
+    }
+    s.push('</svg>');
+    box.innerHTML = s.join('');
+  }
+  function cmp(sort) {
+    return function (a, b) {
+      if (sort.key === 'name') {
+        var an = String(a.name || '').toLowerCase(), bn = String(b.name || '').toLowerCase();
+        return sort.desc ? (an > bn ? -1 : an < bn ? 1 : 0) : (an < bn ? -1 : an > bn ? 1 : 0);
+      }
+      var av = a[sort.key] || 0, bv = b[sort.key] || 0;
+      return sort.desc ? bv - av : av - bv;
     };
-
-    var APPS = [
-      { name: "Antigravity", icon: "icons/antigravity.png", share: "48%", spend: "$0.88" },
-      { name: "Factory Droid", icon: "icons/factory.png", share: "29%", spend: "$0.53" },
-      { name: "Hermes", icon: "icons/hermes.png", share: "15%", spend: "$0.28" },
-      { name: "Codex", icon: "icons/codex.png", share: "8%", spend: "$0.15" }
-    ];
-
-    var currentPeriod = "1D";
-    var currentMode = "island"; // island | drawer | pill | app
-    var currentTheme = "light"; // light | dark | ember
-
-    var macScreen = $("macScreen");
-    var islandWrap = $("islandWrap");
-    var islandDrawer = $("islandDrawer");
-    var macMenuPill = $("macMenuPill");
-    var macPopover = $("macPopover");
-    var nativeApp = $("nativeApp");
-
-    function setTheme(theme) {
-      currentTheme = theme;
-      macScreen.setAttribute("data-theme", theme);
-      document.querySelectorAll("[data-theme-btn]").forEach(function (btn) {
-        btn.setAttribute("aria-pressed", btn.getAttribute("data-theme-btn") === theme ? "true" : "false");
-      });
-      renderAppChart();
-    }
-
-    function setMode(mode) {
-      currentMode = mode;
-      var showIsland = mode === "island" || mode === "drawer";
-      islandWrap.hidden = !showIsland;
-      islandDrawer.hidden = mode !== "drawer";
-      macMenuPill.hidden = showIsland;
-      macPopover.hidden = mode !== "pill";
-      nativeApp.hidden = mode !== "app";
-
-      var activeCtrl = mode === "drawer" ? "island" : mode;
-      document.querySelectorAll("[data-mode]").forEach(function (btn) {
-        btn.setAttribute("aria-pressed", btn.getAttribute("data-mode") === activeCtrl ? "true" : "false");
-      });
-    }
-
-    function renderPeriod() {
-      var d = DATA[currentPeriod];
-      // Sync segmented buttons
-      document.querySelectorAll("#popPeriodSeg button, #appPeriodSeg button").forEach(function (b) {
-        b.setAttribute("aria-selected", b.getAttribute("data-p") === currentPeriod ? "true" : "false");
-      });
-
-      // Popover
-      $("popTotal").textContent = d.total;
-      $("popCost").textContent = d.burned;
-      $("popBudgetLabel").textContent = d.budget;
-      $("popBudgetFill").style.width = d.budgetPct + "%";
-
-      var barsHtml = d.bars.map(function (pair) {
-        return '<div class="pop-bar"><span class="p-local" style="height:' + pair[1] + '%"></span><span class="p-proxy" style="height:' + pair[0] + '%"></span></div>';
-      }).join("");
-      $("popBars").innerHTML = barsHtml;
-
-      $("popModels").innerHTML = d.models.map(function (m) {
-        return '<div class="pop-model-row"><span class="pop-model-name">' + m.name + '</span><span class="pop-model-track"><span class="pop-model-fill" style="width:' + m.pct + '%"></span></span><span>' + m.pct + '%</span></div>';
-      }).join("");
-
-      // Native App
-      $("kpiBurned").textContent = d.burned;
-      $("kpiTok").textContent = d.total.replace(" tok", " output tok");
-      $("kpiDirect").textContent = d.direct;
-      $("kpiSaved").textContent = d.saved;
-      $("kpiSpeed").textContent = d.speed;
-      $("kpiReqs").textContent = d.reqs;
-      $("chartTitle").textContent = "Daily Burn · " + currentPeriod;
-      $("peakBadge").textContent = d.peak;
-
-      $("appAppsList").innerHTML = APPS.map(function (a) {
-        return '<div class="mini-row"><span class="mini-id"><img src="' + a.icon + '" alt="">' + a.name + '</span><span class="mini-num">' + a.share + ' · ' + a.spend + '</span></div>';
-      }).join("");
-
-      $("appModelsList").innerHTML = d.models.map(function (m) {
-        return '<div class="mini-row"><span class="mini-id">' + m.name + '</span><span class="mini-num">' + m.val + ' · ' + m.pct + '%</span></div>';
-      }).join("");
-
-      renderAppChart();
-    }
-
-    function renderAppChart() {
-      var svg = $("appChartSvg");
-      if (!svg) return;
-      var pts = DATA[currentPeriod].curve;
-      var max = Math.max.apply(null, pts) * 1.15;
-      var w = 640, h = 120, padX = 14, padY = 14;
-      var stepX = (w - padX * 2) / (pts.length - 1);
-      var coords = pts.map(function (v, i) {
-        return {
-          x: padX + i * stepX,
-          y: h - padY - (v / max) * (h - padY * 2)
-        };
-      });
-
-      var pathD = "M " + coords[0].x.toFixed(1) + " " + coords[0].y.toFixed(1);
-      for (var i = 0; i < coords.length - 1; i++) {
-        var cx = (coords[i].x + coords[i + 1].x) / 2;
-        pathD += " C " + cx.toFixed(1) + " " + coords[i].y.toFixed(1) + ", " + cx.toFixed(1) + " " + coords[i + 1].y.toFixed(1) + ", " + coords[i + 1].x.toFixed(1) + " " + coords[i + 1].y.toFixed(1);
-      }
-      var areaD = pathD + " L " + coords[coords.length - 1].x.toFixed(1) + " " + (h - 6) + " L " + coords[0].x.toFixed(1) + " " + (h - 6) + " Z";
-      var avgY = coords.reduce(function (acc, c) { return acc + c.y; }, 0) / coords.length;
-
-      var stroke = currentTheme === "ember" ? "#f97316" : (currentTheme === "dark" ? "#60a5fa" : "#0117be");
-      var gradTop = currentTheme === "ember" ? "rgba(249,115,22,0.34)" : (currentTheme === "dark" ? "rgba(96,165,250,0.34)" : "rgba(1,23,190,0.22)");
-      var gridColor = currentTheme === "light" ? "rgba(10,15,50,0.08)" : "rgba(255,255,255,0.1)";
-
-      var circles = coords.map(function (c) {
-        return '<circle cx="' + c.x.toFixed(1) + '" cy="' + c.y.toFixed(1) + '" r="3.2" fill="' + stroke + '"/>';
-      }).join("");
-
-      svg.innerHTML =
-        '<defs><linearGradient id="tbAreaGrad" x1="0" y1="0" x2="0" y2="1">' +
-        '<stop offset="0%" stop-color="' + gradTop + '"/><stop offset="100%" stop-color="rgba(1,23,190,0)"/>' +
-        '</linearGradient></defs>' +
-        '<line x1="' + padX + '" y1="' + avgY.toFixed(1) + '" x2="' + (w - padX) + '" y2="' + avgY.toFixed(1) + '" stroke="' + gridColor + '" stroke-dasharray="4 4"/>' +
-        '<path d="' + areaD + '" fill="url(#tbAreaGrad)"/>' +
-        '<path d="' + pathD + '" fill="none" stroke="' + stroke + '" stroke-width="2.5" stroke-linecap="round"/>' +
-        circles;
-    }
-
-    // ---------- Sparkline & Live Pulse ----------
-    var sparkWrap = $("islandSpark");
-    var sparkHeights = [38, 62, 50, 78, 92, 68, 54, 84, 96, 72, 60, 88];
-    sparkWrap.innerHTML = sparkHeights.map(function (h) {
-      return '<span style="height:' + h + '%"></span>';
-    }).join("");
-
-    var liveTick = 0;
-    var liveRates = [
-      { tps: 382, hr: "$0.08/hr", a1: 214, a2: 112, a3: 56, active: ["antigravity", "factory"] },
-      { tps: 416, hr: "$0.09/hr", a1: 228, a2: 124, a3: 64, active: ["antigravity", "hermes"] },
-      { tps: 358, hr: "$0.07/hr", a1: 194, a2: 108, a3: 56, active: ["factory", "hermes"] },
-      { tps: 441, hr: "$0.10/hr", a1: 248, a2: 132, a3: 61, active: ["antigravity", "factory", "hermes"] }
-    ];
-
-    function updateLive() {
-      var st = liveRates[liveTick % liveRates.length];
-      liveTick++;
-      $("islandTps").textContent = st.tps + " tok/s";
-      $("islandRate").textContent = st.hr;
-      $("pillTps").textContent = st.tps + " tok/s";
-      $("pillRate").textContent = st.hr;
-      $("drawerApp1").textContent = st.a1 + " tok/s";
-      $("drawerApp2").textContent = st.a2 + " tok/s";
-      $("drawerApp3").textContent = st.a3 + " tok/s";
-
-      document.querySelectorAll("#islandLogos .app-orbit").forEach(function (el) {
-        var name = el.getAttribute("data-app");
-        el.classList.toggle("is-pulsing", st.active.indexOf(name) !== -1);
-      });
-
-      var bars = sparkWrap.querySelectorAll("span");
-      bars.forEach(function (b, idx) {
-        var h = 32 + ((idx * 17 + liveTick * 23) % 66);
-        b.style.height = h + "%";
-      });
-    }
-
-    // ---------- Draggable Snap-to-Grid Dynamic Island ----------
-    var dragging = false;
-    var dragMoved = false;
-    var startX = 0, startY = 0, origLeft = 0, origTop = 0;
-
-    $("islandPill").addEventListener("pointerdown", function (e) {
-      if (e.target.closest("button")) return;
-      dragging = true;
-      dragMoved = false;
-      islandWrap.classList.add("is-dragging");
-      var desktopRect = $("macDesktop").getBoundingClientRect();
-      var wrapRect = islandWrap.getBoundingClientRect();
-      origLeft = wrapRect.left - desktopRect.left + wrapRect.width / 2;
-      origTop = wrapRect.top - desktopRect.top;
-      startX = e.clientX;
-      startY = e.clientY;
-      islandWrap.style.left = origLeft + "px";
-      islandWrap.style.top = origTop + "px";
-      $("islandPill").setPointerCapture(e.pointerId);
+  }
+  function renderApps(rng) {
+    var rows = (rng.apps || []).slice();
+    var q = ($('appsearch').value || '').toLowerCase();
+    if (q) rows = rows.filter(function (a) { return String(a.name || '').toLowerCase().indexOf(q) >= 0; });
+    rows.sort(cmp(appSort));
+    if (!rows.length) { $('apps').innerHTML = '<div class="empty">No per-app data yet</div>'; return; }
+    var html = '<div class="tblwrap"><table><thead><tr>' +
+      '<th class="sortable" data-s="name" data-t="apps">Application</th>' +
+      '<th class="num sortable" data-s="tokens" data-t="apps">Usage</th>' +
+      '<th class="num sortable" data-s="spend" data-t="apps">Actual</th>' +
+      '<th style="width:28%">Share</th></tr></thead><tbody>';
+    rows.forEach(function (a) {
+      var pct = Math.max(0, Math.min(100, a.sharePct || 0));
+      var la = liveBySrc[a.name];
+      var st = srcApp[a.name];
+      var badge = '';
+      if (la && (la.tokPerSec || 0) > 0) badge = ' <span class="badge live">' + fmtRate(la.tokPerSec) + ' tok/s</span>';
+      else if (st && st.running) badge = ' <span class="badge open">open</span>';
+      html += '<tr><td class="namecell"><div class="namewrap"><span class="nm" title="' + esc(a.name) + '">' + esc(a.name) + '</span>' + badge + '</div></td><td class="num">' + fmtTok(a.tokens) +
+        '</td><td class="num">' + moneyC(a.spend) + '</td><td><div class="sharewrap"><div class="bar"><i style="width:' +
+        Math.max(1.5, pct).toFixed(1) + '%"></i></div><span class="pct">' + pct.toFixed(1) + '%</span></div></td></tr>';
     });
-
-    $("islandPill").addEventListener("pointermove", function (e) {
-      if (!dragging) return;
-      var dx = e.clientX - startX;
-      var dy = e.clientY - startY;
-      if (Math.abs(dx) > 4 || Math.abs(dy) > 4) dragMoved = true;
-      var desktopRect = $("macDesktop").getBoundingClientRect();
-      var minX = 160, maxX = desktopRect.width - 160;
-      var minY = 8, maxY = desktopRect.height - 90;
-      var nx = Math.max(minX, Math.min(maxX, origLeft + dx));
-      var ny = Math.max(minY, Math.min(maxY, origTop + dy));
-      islandWrap.style.left = nx + "px";
-      islandWrap.style.top = ny + "px";
+    $('apps').innerHTML = html + '</tbody></table></div>';
+  }
+  function renderModels(rng) {
+    var rows = (rng.models || []).slice();
+    var q = ($('modelsearch').value || '').toLowerCase();
+    if (q) rows = rows.filter(function (m) { return String(m.name || '').toLowerCase().indexOf(q) >= 0; });
+    rows.sort(cmp(modelSort));
+    if (!rows.length) { $('models').innerHTML = '<div class="empty">No per-model data yet</div>'; return; }
+    var html = '<div class="tblwrap"><table><thead><tr>' +
+      '<th class="sortable" data-s="name" data-t="models">Model</th>' +
+      '<th class="num sortable" data-s="tokens" data-t="models">Tokens</th>' +
+      '<th class="num">Share</th>' +
+      '<th class="num sortable" data-s="directEstimate" data-t="models">List Est.</th>' +
+      '<th class="num sortable" data-s="spend" data-t="models">Actual</th>' +
+      '<th class="num">Savings</th></tr></thead><tbody>';
+    rows.forEach(function (m) {
+      var share = Math.max(0, Math.min(100, m.sharePct || 0));
+      var actual = (m.spend || 0) > 0 ? moneyC(m.spend) : '<span class="badge local">local</span>';
+      var sav = m.savings || 0;
+      html += '<tr><td class="namecell"><div class="namewrap"><span class="nm" title="' + esc(m.name) + '">' + esc(m.name) + '</span></div></td><td class="num">' + fmtTok(m.tokens) +
+        '</td><td class="num">' + share.toFixed(1) + '%</td><td class="num">' + moneyC(m.directEstimate) +
+        '</td><td class="num">' + actual + '</td><td class="num' + (sav > 0 ? ' sav-pos' : '') + '">' +
+        moneyC(sav) + '</td></tr>';
     });
+    $('models').innerHTML = html + '</tbody></table></div>';
+  }
+  var tip = $('tooltip');
+  var chartBox = $('chart');
+  chartBox.addEventListener('mousemove', function (ev) {
+    var hit = ev.target.closest('[data-i]');
+    if (!hit || !curBuckets.length) { tip.style.display = 'none'; return; }
+    var b = curBuckets[Number(hit.getAttribute('data-i'))];
+    if (!b) { tip.style.display = 'none'; return; }
+    tip.innerHTML = '<b>' + esc(b.label) + '</b><br>' + fmtTok(b.tokens) + ' tok' +
+      (b.proxy > 0 || b.local > 0 ? '<br>proxy ' + fmtTok(b.proxy) + ' · local ' + fmtTok(b.local) : '') +
+      '<br>' + moneyC(b.spend) + ' · ' + Math.round(b.requests) + ' reqs';
+    tip.style.display = 'block';
+    tip.style.left = Math.min(window.innerWidth - 190, ev.clientX + 14) + 'px';
+    tip.style.top = Math.max(8, ev.clientY - 64) + 'px';
+  });
+  chartBox.addEventListener('mouseleave', function () { tip.style.display = 'none'; });
+  $('periods').addEventListener('click', function (ev) {
+    var btn = ev.target.closest('button[data-p]');
+    if (!btn) return;
+    period = btn.getAttribute('data-p');
+    document.querySelectorAll('#periods button').forEach(function (b) { b.classList.toggle('on', b === btn); });
+    render();
+  });
+  $('modes').addEventListener('click', function (ev) {
+    var btn = ev.target.closest('button[data-m]');
+    if (!btn) return;
+    mode = btn.getAttribute('data-m');
+    document.querySelectorAll('#modes button').forEach(function (b) { b.classList.toggle('on', b === btn); });
+    renderChart(range().daily || []);
+  });
+  document.body.addEventListener('click', function (ev) {
+    var th = ev.target.closest('th.sortable');
+    if (!th) return;
+    var key = th.getAttribute('data-s');
+    var sort = th.getAttribute('data-t') === 'apps' ? appSort : modelSort;
+    if (sort.key === key) { sort.desc = !sort.desc; } else { sort.key = key; sort.desc = true; }
+    render();
+  });
 
-    $("islandPill").addEventListener("pointerup", function () {
-      if (!dragging) return;
-      dragging = false;
-      islandWrap.classList.remove("is-dragging");
-      if (!dragMoved) {
-        setMode(currentMode === "drawer" ? "island" : "drawer");
-        return;
-      }
-      // Magnetic snap to Top Left / Top Center / Top Right
-      var desktopRect = $("macDesktop").getBoundingClientRect();
-      var curLeft = parseFloat(islandWrap.style.left) || desktopRect.width / 2;
-      var ratio = curLeft / desktopRect.width;
-      var snapLeft = ratio < 0.34 ? "24%" : (ratio > 0.66 ? "76%" : "50%");
-      islandWrap.style.left = snapLeft;
-      islandWrap.style.top = "12px";
+  $('islandbtn').onclick=()=>parent.previewMode(0);
+  $('pillbtn').onclick=()=>parent.previewMode(1);
+  $('browserbtn').onclick=()=>parent.toggleDashboard();
+  document.addEventListener('keydown',e=>{if(e.key==='Escape')parent.closeDashboard()});
+  $('exportbtn').onclick=e=>{
+    e.preventDefault();
+    const csv=['Date,Tokens,Proxy,Local,Spend,Requests',...range().daily.map(d=>[d.date,d.tokens,d.proxyTokens,d.localTokens,d.spend.toFixed(2),d.requests].join(','))];
+    const link=document.createElement('a');
+    link.href=URL.createObjectURL(new Blob([csv.join('\n')],{type:'text/csv'}));
+    link.download='TokenBurn-demo.csv';
+    link.click();
+    setTimeout(()=>URL.revokeObjectURL(link.href),1000);
+  };
+  $('appsearch').addEventListener('input', function () { if (data) renderApps(range()); });
+  $('modelsearch').addEventListener('input', function () { if (data) renderModels(range()); });
+
+  // Offline fixture. Weekly totals follow the supplied capture. Other rows are illustrative.
+  const week=[2.12,4.29,3.27,1.79,3.27,4.79,3.87];
+  const history=Array.from({length:420},(_,i)=>{
+    const tokens=i>=413?Math.round(week[i-413]*1e9):Math.round((1+Math.sin(i)*.6)*217e6);
+    const localTokens=Math.round(tokens*5.33/23.4);
+    return {date:new Date(Date.UTC(2026,11,14+i-419)).toISOString().slice(0,10),tokens,localTokens,
+      proxyTokens:tokens-localTokens,spend:i>=413?[1.7,2.5,2.4,3.23,1.8,1.6,.43][i-413]:tokens*6e-10,requests:Math.round(tokens/150200)};
+  });
+  const apps=['Factory Droid','Codex','Antigravity','Hermes','Grok Bot','Vilya'];
+  const models=['GLM-5.3','GLM-5.3-Flash','gemini-4-hydrogen','gemini-4-neon','gemini-4-carbon'];
+  const ranges={};
+  for(const [key,n] of Object.entries({'1 Day':1,'1 Week':7,'1 Month':30,'1 Year':365,'All Time':420})){
+    const daily=history.slice(-n);
+    const sum=k=>daily.reduce((a,d)=>a+d[k],0);
+    const tokens=sum('tokens'),spend=sum('spend'),directListPrice=spend*775.71/13.66;
+    const rows=(names,shares)=>names.map((name,i)=>{
+      const fraction=shares[i]/100;
+      return {name,sharePct:shares[i],tokens:Math.round(tokens*fraction),spend:spend*fraction,directEstimate:directListPrice*fraction,savings:(directListPrice-spend)*fraction};
     });
+    ranges[key]={daily,tokens,localTokens:sum('localTokens'),completion:Math.round(tokens*.0088),requests:sum('requests'),spend,directListPrice,
+      savings:directListPrice-spend,savingsPct:100*(1-spend/directListPrice),coveragePct:100,
+      apps:rows(apps,[33.4,27.8,17,12,6,3.8]),models:rows(models,[15,28,25,18,14])};
+  }
+  const openApps=apps.map((name,i)=>({name,running:true,streaming:i<4,tokPerSec:[142,7,123,0,0,0][i]}));
+  data={ranges,live:{tokPerSec:272,perHour:.14},openApps,liveApps:openApps};
+  render();
+  new ResizeObserver(()=>renderChart(range().daily)).observe(document.body);
 
-    // ---------- Controls Wiring ----------
-    $("islandDrawerBtn").addEventListener("click", function (e) {
-      e.stopPropagation();
-      setMode(currentMode === "drawer" ? "island" : "drawer");
-    });
-
-    $("islandExpandBtn").addEventListener("click", function (e) {
-      e.stopPropagation();
-      setMode("app");
-    });
-
-    $("islandToPillBtn").addEventListener("click", function (e) {
-      e.stopPropagation();
-      setMode("pill");
-    });
-
-    macMenuPill.addEventListener("click", function () {
-      macPopover.hidden = !macPopover.hidden;
-    });
-
-    $("popToIslandBtn").addEventListener("click", function () { setMode("island"); });
-    $("popExpandBtn").addEventListener("click", function () { setMode("app"); });
-    $("appCloseBtn").addEventListener("click", function () { setMode("island"); });
-    $("appToIslandBtn").addEventListener("click", function () { setMode("island"); });
-    $("appToPillBtn").addEventListener("click", function () { setMode("pill"); });
-
-    $("spikeAlertBtn").addEventListener("click", function () {
-      var btn = $("spikeAlertBtn");
-      var on = btn.classList.toggle("is-active");
-      btn.textContent = on ? "Spike Alerts ✓" : "Spike Alerts Off";
-    });
-
-    $("drawerPrefsBtn").addEventListener("click", function () { setMode("app"); });
-    $("popPrefsBtn").addEventListener("click", function () { setMode("app"); });
-
-    $("popCopyBtn").addEventListener("click", function () {
-      var d = DATA[currentPeriod];
-      var text = "TokenBurn (" + currentPeriod + "): " + d.total + " · " + d.burned + " · " + d.speed;
-      try { navigator.clipboard.writeText(text); } catch (err) { /* ignore */ }
-      var btn = $("popCopyBtn");
-      btn.textContent = "✓";
-      setTimeout(function () { btn.textContent = "⧉"; }, 800);
-    });
-
-    $("popRefreshBtn").addEventListener("click", updateLive);
-
-    document.querySelectorAll("#popPeriodSeg button, #appPeriodSeg button").forEach(function (btn) {
-      btn.addEventListener("click", function () {
-        currentPeriod = btn.getAttribute("data-p");
-        renderPeriod();
-      });
-    });
-
-    document.querySelectorAll("[data-mode]").forEach(function (btn) {
-      btn.addEventListener("click", function () {
-        setMode(btn.getAttribute("data-mode"));
-      });
-    });
-
-    document.querySelectorAll("[data-theme-btn]").forEach(function (btn) {
-      btn.addEventListener("click", function () {
-        setTheme(btn.getAttribute("data-theme-btn"));
-      });
-    });
-
-    function tickClock() {
-      var d = new Date();
-      var h = d.getHours() % 12 || 12;
-      var m = (d.getMinutes() < 10 ? "0" : "") + d.getMinutes();
-      $("macClock").textContent = h + ":" + m + (d.getHours() < 12 ? " AM" : " PM");
-    }
-
-    // Apply initial query params
-    var initMode = params.get("mode");
-    var initTheme = params.get("theme");
-    if (initTheme === "dark" || initTheme === "ember" || initTheme === "light") {
-      currentTheme = initTheme;
-    }
-    if (initMode === "drawer" || initMode === "pill" || initMode === "app" || initMode === "island") {
-      currentMode = initMode;
-    }
-
-    setTheme(currentTheme);
-    renderPeriod();
-    setMode(currentMode);
-    tickClock();
-
-    if (!reduce) {
-      setInterval(updateLive, 2200);
-      setInterval(tickClock, 20000);
-    }
-  })();
-  </script>
-  <script defer src="https://traviscurnutte.io/analytics.js"></script>
+})();
+</script>
+<script defer src="https://traviscurnutte.io/analytics.js"></script>
 </body>
 </html>
