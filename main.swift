@@ -984,7 +984,6 @@ final class LiteLLMSource {
             let usage = meta["usage_object"] as? [String: Any] ?? [:]
             let details = usage["prompt_tokens_details"] as? [String: Any] ?? [:]
             let alias = (meta["user_api_key_alias"] as? String) ?? ""
-            if let mineAlias = Config.scopedKeyAlias, !alias.isEmpty, alias != mineAlias { continue }
             let source = Config.sourceLabel(alias: alias, ua: userAgent(row))
             let group = (row["model_group"] as? String).flatMap { $0.isEmpty ? nil : $0 }
             // Model grouping label: model_group when present, else the row's model; an
