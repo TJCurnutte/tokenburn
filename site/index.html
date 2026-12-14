@@ -28,7 +28,7 @@ header button:hover,footer a:hover{color:#0117be;text-decoration:underline}
 .hero{text-align:center;padding-top:clamp(40px,5vw,84px)}
 h1,h2,p,figure{margin:0}
 h1,h2{line-height:.99;letter-spacing:-.075em;text-wrap:balance}
-h1{font-size:min(17.3vw,224px);font-weight:730;padding-right:.055em}
+h1{letter-spacing:-.032em;font-size:min(17.3vw,224px);font-weight:730;padding-right:.055em}
 .hero p{font-size:clamp(17px,1.65vw,24px);letter-spacing:-.035em;margin:22px auto 27px;max-width:92%}
 .actions,.switch{justify-content:center}
 .actions{gap:26px}
@@ -129,7 +129,7 @@ if(new URLSearchParams(location.search).get('skipIntro')!=='1')replay();
 </header>
 <main>
 <section class="hero">
-<h1>TokenBurn</h1>
+<h1><span>TokenBur<span style="padding-left:.055em">n</span></span></h1>
 <p>Live tok/s and $/hr for LiteLLM and AI harnesses.</p>
 <div class="actions">
 <a href="downloads/TokenBurn.zip" download><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"><path d="M12 3v13m-5-5 5 5 5-5M4 16v5h16v-5"/></svg>Download for Mac</a>
