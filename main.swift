@@ -5833,15 +5833,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let running = NSWorkspace.shared.runningApplications
         for spec in Self.openAppSpecs {
             let isRunning = running.contains { $0.bundleIdentifier == spec.bundleID }
-            var liveTokens = 0.0, todayTokens = 0.0, todaySpend = 0.0
+            var liveTokens = 0.0, liveOut = 0.0, todayTokens = 0.0, todaySpend = 0.0
             for name in spec.linked {
-                if let t = rates.totals.groups[name] { liveTokens += t.tokens }
+                if let t = rates.totals.groups[name] { liveTokens += t.tokens; liveOut += t.completion }
                 if let st = rec?.bySource?[name] { todayTokens += st.t; todaySpend += st.s }
             }
             out.append(["name": spec.name,
                         "running": isRunning,
                         "streaming": liveTokens / window.span > 0,
-                        "tokPerSec": liveTokens / window.span,
+                        "tokPerSec": liveOut / window.span,
                         "todayTokens": todayTokens,
                         "todaySpend": todaySpend,
                         "trackingMode": spec.mode,
@@ -5856,7 +5856,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             out.append(["name": name,
                         "running": false,
                         "streaming": true,
-                        "tokPerSec": totals.tokens / window.span,
+                        "tokPerSec": totals.completion / window.span,
                         "todayTokens": st?.t ?? 0,
                         "todaySpend": st?.s ?? 0,
                         "trackingMode": "proxy",
@@ -7816,8 +7816,8 @@ extension AppDelegate {
         let window = windowSpan()
         let rates = liveRates(window: window)
         let live: [String: Any] = [
-            "tokPerSec": rates.totals.all.tokens / window.span,
-            "fiveMinTokPerSec": rates.five.tokens / 300,
+            "tokPerSec": rates.totals.all.completion / window.span,
+            "fiveMinTokPerSec": rates.five.completion / 300,
             "perHour": window.hasRecentLogs ? rates.perHour : 0,
             "fivePerHour": window.hasRecentLogs ? rates.fivePerHour : 0,
             // "offline" means nothing is burning anywhere: the proxy is down AND no
@@ -7832,7 +7832,7 @@ extension AppDelegate {
             .map { (name: $0.key, totals: $0.value) }
             .sorted { $0.totals.tokens > $1.totals.tokens }
             .map { ["name": $0.name, "tokens": $0.totals.tokens, "spend": $0.totals.spend,
-                    "tokPerSec": $0.totals.tokens / window.span] }
+                    "tokPerSec": $0.totals.completion / window.span] }
         var ranges: [String: Any] = [:]
         for span in HistoryStore.Span.cycleOrder + [.all] {
             ranges[span.rawValue] = dashboardRangeStats(span)
@@ -8478,7 +8478,7 @@ final class NotchIslandController: NSObject, NSWindowDelegate {
     private func tick() {
         guard let app else { return }
         let rates = app.liveRates(window: app.windowSpan())
-        historySamples.append(rates.totals.all.tokens / max(rates.window.span, 1))
+        historySamples.append(rates.totals.all.completion / max(rates.window.span, 1))
         if historySamples.count > 12 { historySamples.removeFirst(historySamples.count - 12) }
         let d = app.popoverDisplay(rates)
         var st = Self.state(from: d)
