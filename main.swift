@@ -13,6 +13,10 @@ enum Config {
     static let spikeAlertsKey = "spikeAlerts"
     /// Persisted popover theme (TBTheme raw value; default ember).
     static let themeKey = "theme"
+    /// v2.4 prototype: LiteLLM-style double-ring card chrome + flow chip (default on; env TOKENBURN_ENHANCED=0|1 overrides).
+    static let enhancedKey = "enhancedChrome"
+    /// v2.4 prototype: opt-in Dynamic Island / notch pill (default off).
+    static let notchKey = "notchIsland"
     /// Persisted proxy query scope ("all" default, or "mine" to filter by /key/info user_id).
     static let scopeKey = "proxyScope"
     enum ProxyScope: String, CaseIterable {
@@ -3485,6 +3489,10 @@ enum TBTheme: String, CaseIterable {
 private enum TB {
     static var theme: TBTheme = TBTheme.stored
     static var isLiteLLM: Bool { theme == .litellm || theme == .litellmLight }
+    static var enhanced: Bool {
+        if let e = ProcessInfo.processInfo.environment["TOKENBURN_ENHANCED"] { return e != "0" }
+        return Config.defaults.object(forKey: Config.enhancedKey) == nil || Config.defaults.bool(forKey: Config.enhancedKey)
+    }
     static var isLight: Bool { theme == .litellmLight }
     static var highContrast: Bool { NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast }
     static var reduceTransparency: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency }
@@ -3965,6 +3973,24 @@ class CardView: NSView {
     }
 
     required init?(coder: NSCoder) { fatalError("unsupported") }
+
+    private let innerRing = CALayer()
+    override func layout() {
+        super.layout()
+        guard TB.enhanced, let l = layer else { innerRing.removeFromSuperlayer(); layer?.shadowOpacity = 0; return }
+        // Soft outer halo + faint inner ring (the "double ring" look).
+        let halo = TB.isLiteLLM ? TB.accentText : TB.amber
+        l.masksToBounds = false
+        l.shadowColor = halo.cgColor
+        l.shadowOpacity = TB.isLight ? 0.16 : 0.30
+        l.shadowRadius = 7
+        l.shadowOffset = .zero
+        innerRing.frame = bounds.insetBy(dx: 2.5, dy: 2.5)
+        innerRing.cornerRadius = max((l.cornerRadius) - 2.5, 3)
+        innerRing.borderWidth = 1
+        innerRing.borderColor = halo.withAlphaComponent(TB.isLight ? 0.10 : 0.14).cgColor
+        if innerRing.superlayer == nil { l.insertSublayer(innerRing, at: 0) }
+    }
 }
 
 /// CoreGraphics bar chart for the summary card: up to 30 crisp rounded vertical bars,
@@ -4597,7 +4623,42 @@ final class ModelsCardView: CardView {
 
 /// The connection status strip: colored dot + text (no hostname — that lives in the
 /// tooltip) plus the full connection details on hover.
+/// v2.4: compact `App o--o Model` accent for the status line while a stream is live.
+final class FlowChipView: NSView {
+    var app = "" { didSet { invalidateIntrinsicContentSize(); needsDisplay = true } }
+    var model = "" { didSet { invalidateIntrinsicContentSize(); needsDisplay = true } }
+    override var isFlipped: Bool { true }
+    private func a(_ s: String, _ c: NSColor) -> NSAttributedString {
+        NSAttributedString(string: s, attributes: [.font: TB.mono(10), .foregroundColor: c])
+    }
+    override var intrinsicContentSize: NSSize {
+        NSSize(width: a(app, TB.muted).size().width + a(model, TB.muted).size().width + 52, height: 18)
+    }
+    override func draw(_ dirty: NSRect) {
+        let at = a(app, TB.muted), mt = a(model, TB.muted)
+        let y = bounds.midY
+        at.draw(at: NSPoint(x: 0, y: y - at.size().height / 2))
+        let x0 = at.size().width + 8, x1 = bounds.width - mt.size().width - 8
+        guard x1 - x0 > 16 else { return }
+        let c = TB.accentText
+        let p = NSBezierPath(); p.move(to: NSPoint(x: x0 + 3, y: y)); p.line(to: NSPoint(x: x1 - 3, y: y))
+        c.setStroke(); p.lineWidth = 1.3; p.stroke()
+        for x in [x0, x1] {
+            let o = NSBezierPath(ovalIn: NSRect(x: x - 3.5, y: y - 3.5, width: 7, height: 7))
+            TB.card.setFill(); o.fill(); c.setStroke(); o.lineWidth = 1.3; o.stroke()
+        }
+        TB.emerald.setFill(); NSBezierPath(ovalIn: NSRect(x: (x0 + x1) / 2 - 2.5, y: y - 2.5, width: 5, height: 5)).fill()
+        mt.draw(at: NSPoint(x: bounds.width - mt.size().width, y: y - mt.size().height / 2))
+    }
+}
+
 final class StatusStripView: NSView {
+    private let flow = FlowChipView()
+    private var trailingAccessory: NSView?
+    func setFlow(app: String?, model: String?) {
+        guard TB.enhanced, let app, let model, !app.isEmpty else { flow.isHidden = true; return }
+        flow.app = app; flow.model = String(model.prefix(18)); flow.isHidden = false
+    }
     enum State { case healthy, reconnecting, attention }
     private(set) var label: NSTextField!
     private(set) var state: State = .healthy
@@ -4609,7 +4670,9 @@ final class StatusStripView: NSView {
         v.translatesAutoresizingMaskIntoConstraints = false
         addSubview(v)
         heightC.constant = 24
+        trailingAccessory = v
         NSLayoutConstraint.activate([
+            flow.trailingAnchor.constraint(equalTo: v.leadingAnchor, constant: -10),
             v.trailingAnchor.constraint(equalTo: trailingAnchor),
             v.centerYAnchor.constraint(equalTo: centerYAnchor),
             label.trailingAnchor.constraint(lessThanOrEqualTo: v.leadingAnchor, constant: -8),
@@ -4629,7 +4692,12 @@ final class StatusStripView: NSView {
         label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         addSubview(dot)
         addSubview(label)
+        flow.translatesAutoresizingMaskIntoConstraints = false
+        flow.isHidden = true
+        addSubview(flow)
         NSLayoutConstraint.activate([
+            flow.centerYAnchor.constraint(equalTo: centerYAnchor),
+            flow.leadingAnchor.constraint(greaterThanOrEqualTo: label.trailingAnchor, constant: 10),
             dot.leadingAnchor.constraint(equalTo: leadingAnchor),
             dot.centerYAnchor.constraint(equalTo: centerYAnchor),
             dot.widthAnchor.constraint(equalToConstant: 7),
@@ -4699,6 +4767,8 @@ final class WarningBannerView: NSView {
 /// on the 1s tick and on open; a pure value over app state, so tests can construct and
 /// feed it directly.
 struct PopoverDisplay {
+    var flowApp: String? = nil
+    var flowModel: String? = nil
     var rateText: String = ""
     var rateTooltip: String = ""
     var period: HistoryStore.Span = .week
@@ -4786,6 +4856,7 @@ final class PopoverViewController: NSViewController {
                            liveTPM: display.liveTPM)
         openApps.update(display.openApps)
         modelsCard.update(display.models)
+        statusStrip.setFlow(app: display.flowApp, model: display.flowModel)
         statusStrip.update(text: display.statusText,
                            state: display.statusState,
                            tooltip: display.statusTooltip)
@@ -5202,6 +5273,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let notifications = SpikeNotifier()
     /// Dark obsidian popover shown from the status item (v2.0 — replaces the v1 NSMenu).
     lazy var popoverController = PopoverController(app: self)
+    lazy var island = NotchIslandController(app: self)
     /// True while the popover is open — the 1s tick refreshes its content in place.
     var popoverOpen = false {
         didSet {
@@ -5410,6 +5482,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         item.button?.target = self
         item.button?.action = #selector(togglePopover(_:))
         traceMark("status item + menu ready; firing first poll")
+        island.sync()
         poll()
         antigravity.scanIfNeeded()
         localAgents.scanIfNeeded()
@@ -5552,7 +5625,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if rangeLocal > 0 {
             metrics.append(("\(bigFmt(rangeLocal)) local", TB.localSeries))
         }
+        let openSnap = openAppsSnapshot(window: window, rates: rates)
+        let liveApp = openSnap.first(where: { ($0["streaming"] as? Bool) == true })?["name"] as? String
         return PopoverDisplay(
+            flowApp: liveApp, flowModel: liveApp == nil ? nil : models.first?.name,
             rateText: ratePillText(rates),
             rateTooltip: "TokenBurn · LiteLLM output tok/s",
             period: summarySpan,
@@ -5563,7 +5639,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             rangeText: chart.summary.components(separatedBy: " · ").first ?? chart.summary,
             detailText: rightParts.joined(separator: " · "),
             models: models,
-            openApps: openAppsSnapshot(window: window, rates: rates),
+            openApps: openSnap,
             statusText: statusStripText(window),
             statusState: statusState(window),
             statusTooltip: statusTooltip(window, rates),
@@ -5637,7 +5713,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                           hasRecentLogs: recent, warmingUp: warmingUp)
     }
 
-    private func liveRates(window: RateWindow) -> LiveRates {
+    func liveRates(window: RateWindow) -> LiveRates {
         guard window.hasRecentLogs else {
             return LiveRates(window: window, totals: (Totals(), [:], [:]), five: Totals())
         }
@@ -6157,6 +6233,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 TB.theme = newTheme
                 self.lastStatusTitle = ""   // force status-bar bolt color to refresh on next tick
                 self.popoverController.rebuildContent()
+                self.island.sync()
                 _ = self.refresh()
                 self.popoverController.content.update(self.popoverDisplay(self.liveRates(window: self.windowSpan())))
             }
@@ -6254,6 +6331,8 @@ final class PrefsEditor: NSObject, NSTextFieldDelegate, NSWindowDelegate {
 
     private var spikeCheck: NSButton!
     private var loginCheck: NSButton!
+    private var enhancedCheck: NSButton!
+    private var notchCheck: NSButton!
     private var window: NSWindow!
     private var baseURLField: NSTextField!
     private var envFileField: NSTextField!
@@ -6304,6 +6383,12 @@ final class PrefsEditor: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         let startupLabel = TB.label("Startup:", size: 12, color: .labelColor)
         loginCheck = NSButton(checkboxWithTitle: "Launch TokenBurn at login", target: nil, action: nil)
         loginCheck.state = SMAppService.mainApp.status == .enabled ? .on : .off
+        let styleLabel = TB.label("Style:", size: 12, color: .labelColor)
+        enhancedCheck = NSButton(checkboxWithTitle: "Enhanced card glow & live flow chip", target: nil, action: nil)
+        enhancedCheck.state = TB.enhanced ? .on : .off
+        let islandLabel = TB.label("Island:", size: 12, color: .labelColor)
+        notchCheck = NSButton(checkboxWithTitle: "Dynamic Island (notch pill)", target: nil, action: nil)
+        notchCheck.state = Config.defaults.bool(forKey: Config.notchKey) ? .on : .off
         let dataLabel = TB.label("Data:", size: 12, color: .labelColor)
         let historyButton = NSButton(title: "Reveal History File", target: self, action: #selector(revealHistory))
         historyButton.bezelStyle = .rounded
@@ -6344,6 +6429,8 @@ final class PrefsEditor: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             fieldRow(themeLabel, [themePopup, TB.spacer()]),
             fieldRow(scopeLabel, [scopePopup, TB.spacer()]),
             fieldRow(alertsLabel, [spikeCheck, TB.spacer(), notifButton]),
+            fieldRow(styleLabel, [enhancedCheck, TB.spacer()]),
+            fieldRow(islandLabel, [notchCheck, TB.spacer()]),
             fieldRow(startupLabel, [loginCheck, TB.spacer()]),
             fieldRow(dataLabel, [historyButton, TB.spacer()]),
             statusField,
@@ -6464,6 +6551,8 @@ final class PrefsEditor: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         scopePopup.selectItem(at: Config.ProxyScope.allCases.firstIndex(of: Config.ProxyScope.stored) ?? 0)
         spikeCheck.state = Self.currentSpikeAlerts ? .on : .off
         loginCheck.state = SMAppService.mainApp.status == .enabled ? .on : .off
+        enhancedCheck.state = TB.enhanced ? .on : .off
+        notchCheck.state = Config.defaults.bool(forKey: Config.notchKey) ? .on : .off
         refreshStatus()
     }
 
@@ -6588,6 +6677,8 @@ final class PrefsEditor: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             Config.defaults.set(Config.ProxyScope.allCases[scopeIdx].rawValue, forKey: Config.scopeKey)
         }
         Config.defaults.set(spikeCheck.state == .on, forKey: Config.spikeAlertsKey)
+        Config.defaults.set(enhancedCheck.state == .on, forKey: Config.enhancedKey)
+        Config.defaults.set(notchCheck.state == .on, forKey: Config.notchKey)
         onLaunchAtLogin?(loginCheck.state == .on)
         Config.invalidateKeyCache()   // new file → re-read immediately
         onApply?()
@@ -7779,6 +7870,224 @@ if let csvIdx = CommandLine.arguments.firstIndex(of: "--export-csv") {
     exit(0)
 }
 
+// MARK: - v2.4 prototype: Dynamic Island / notch pill
+
+/// Snapshot the island renders. Built from the same PopoverDisplay the popover uses.
+struct IslandState: Equatable {
+    var speed = "⚡︎ 0 tok/s"
+    var cost = ""
+    var app: String? = nil
+    var model: String? = nil
+    var streaming = false
+}
+
+/// Black capsule that hugs the notch (wings left/right of it) or floats top-center on
+/// notch-less displays. Compact = one header row; expanded adds the flow strip.
+final class NotchIslandView: NSView {
+    var state = IslandState() { didSet { if state != oldValue { needsDisplay = true } } }
+    var expanded = false { didSet { needsDisplay = true } }
+    var topInset: CGFloat = 0          // notch height (0 on notch-less displays)
+    var notchWidth: CGFloat = 0
+    var onClick: (() -> Void)?
+    var onHover: ((Bool) -> Void)?
+
+    override var isFlipped: Bool { true }
+    override func mouseDown(with event: NSEvent) { onClick?() }
+    override func mouseEntered(with event: NSEvent) { onHover?(true) }
+    override func mouseExited(with event: NSEvent) { onHover?(false) }
+    override func updateTrackingAreas() {
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
+        super.updateTrackingAreas()
+    }
+
+    static let compactWing: CGFloat = 112
+    static func size(expanded: Bool, notchWidth: CGFloat, topInset: CGFloat) -> NSSize {
+        let headerH = max(topInset, 30)
+        if notchWidth > 0 {
+            let w = expanded ? max(440, notchWidth + 2 * 130) : notchWidth + 2 * compactWing
+            return NSSize(width: w, height: expanded ? headerH + 78 : headerH)
+        }
+        return NSSize(width: expanded ? 380 : 250, height: expanded ? headerH + 78 : 32)
+    }
+
+    private func attr(_ s: String, _ size: CGFloat, _ color: NSColor, _ w: NSFont.Weight = .medium) -> NSAttributedString {
+        NSAttributedString(string: s, attributes: [.font: TB.mono(size, w), .foregroundColor: color])
+    }
+
+    override func draw(_ dirty: NSRect) {
+        let r = bounds
+        let hasNotch = notchWidth > 0
+        let corner: CGFloat = hasNotch ? 18 : r.height / 2 > 20 ? 20 : r.height / 2
+        // Notch pills are flush with the top edge: square top corners, round bottom.
+        var path = NSBezierPath()
+        if hasNotch {
+            path.move(to: NSPoint(x: 0, y: 0))
+            path.line(to: NSPoint(x: r.width, y: 0))
+            path.line(to: NSPoint(x: r.width, y: r.height - corner))
+            path.appendArc(withCenter: NSPoint(x: r.width - corner, y: r.height - corner), radius: corner, startAngle: 0, endAngle: 90)
+            path.line(to: NSPoint(x: corner, y: r.height))
+            path.appendArc(withCenter: NSPoint(x: corner, y: r.height - corner), radius: corner, startAngle: 90, endAngle: 180)
+            path.close()
+        } else {
+            path = NSBezierPath(roundedRect: r.insetBy(dx: 0.5, dy: 0.5), xRadius: corner, yRadius: corner)
+        }
+        NSColor.black.setFill(); path.fill()
+        // Double ring: crisp accent border + faint inner ring.
+        let ring = TB.isLight ? NSColor(srgbRed: 0x4d/255.0, green: 0x63/255.0, blue: 1, alpha: 0.55) : TB.accentBorder
+        ring.setStroke(); path.lineWidth = 1; path.stroke()
+        let inner = NSBezierPath(roundedRect: r.insetBy(dx: 3.5, dy: 3.5), xRadius: max(corner - 3, 4), yRadius: max(corner - 3, 4))
+        NSColor.white.withAlphaComponent(0.07).setStroke(); inner.lineWidth = 1
+        if !hasNotch || expanded { inner.stroke() }
+
+        let headerH = hasNotch ? max(topInset, 30) : (expanded ? 30 : r.height)
+        let ink = NSColor.white
+        let dot = state.streaming ? TB.emerald : NSColor.white.withAlphaComponent(0.35)
+        let midY = headerH / 2
+        // Header: speed on the left wing, cost on the right wing (or one line when notch-less).
+        if hasNotch {
+            let wing = (r.width - notchWidth) / 2
+            dot.setFill(); NSBezierPath(ovalIn: NSRect(x: 16, y: midY - 3, width: 6, height: 6)).fill()
+            let s = attr(state.speed, 11, ink, .semibold)
+            s.draw(at: NSPoint(x: 28, y: midY - s.size().height / 2))
+            let c = attr(state.cost.isEmpty ? "idle" : state.cost, 11, state.cost.isEmpty ? NSColor.white.withAlphaComponent(0.5) : TB.amber, .medium)
+            c.draw(at: NSPoint(x: r.width - wing + (wing - c.size().width) / 2 + 6, y: midY - c.size().height / 2))
+        } else {
+            dot.setFill(); NSBezierPath(ovalIn: NSRect(x: 14, y: midY - 3, width: 6, height: 6)).fill()
+            let line = state.speed + (state.cost.isEmpty ? "" : " · " + state.cost)
+            let s = attr(line, 11, ink, .semibold)
+            s.draw(at: NSPoint(x: 26, y: midY - s.size().height / 2))
+        }
+        guard expanded else { return }
+
+        // Flow strip: [app] o──o [LiteLLM] o──o [model]
+        let stripY = headerH + 22
+        let accent = TB.isLight ? NSColor(srgbRed: 0x85/255.0, green: 0x94/255.0, blue: 1, alpha: 1) : TB.accentText
+        let appText = attr(state.app ?? "No live app", 10.5, state.app == nil ? NSColor.white.withAlphaComponent(0.45) : ink)
+        let modelText = attr(state.model ?? "—", 10.5, NSColor.white.withAlphaComponent(0.85))
+        let pillText = attr("LiteLLM", 10.5, NSColor.white, .semibold)
+        let pillW = pillText.size().width + 22, pillH: CGFloat = 22
+        let cx = r.width / 2
+        let pill = NSRect(x: cx - pillW / 2, y: stripY - pillH / 2, width: pillW, height: pillH)
+        let pp = NSBezierPath(roundedRect: pill, xRadius: pillH / 2, yRadius: pillH / 2)
+        TB.accent.withAlphaComponent(0.9).setFill(); pp.fill()
+        accent.withAlphaComponent(0.6).setStroke(); pp.lineWidth = 1; pp.stroke()
+        pillText.draw(at: NSPoint(x: pill.minX + 11, y: stripY - pillText.size().height / 2))
+        let leftEnd = pill.minX - 8, rightStart = pill.maxX + 8
+        let aW = appText.size().width, mW = modelText.size().width
+        let aX = max(18, leftEnd - 70 - aW - 8)
+        appText.draw(at: NSPoint(x: aX, y: stripY - appText.size().height / 2))
+        modelText.draw(at: NSPoint(x: min(r.width - 18 - mW, rightStart + 70 + 8), y: stripY - modelText.size().height / 2))
+        func link(_ x0: CGFloat, _ x1: CGFloat) {
+            let p = NSBezierPath(); p.move(to: NSPoint(x: x0 + 4, y: stripY)); p.line(to: NSPoint(x: x1 - 4, y: stripY))
+            accent.setStroke(); p.lineWidth = 1.5; p.stroke()
+            for x in [x0, x1] {
+                let c = NSBezierPath(ovalIn: NSRect(x: x - 4, y: stripY - 4, width: 8, height: 8))
+                NSColor.black.setFill(); c.fill(); accent.setStroke(); c.lineWidth = 1.5; c.stroke()
+            }
+            if state.streaming {
+                let m = NSBezierPath(ovalIn: NSRect(x: (x0 + x1) / 2 - 2.5, y: stripY - 2.5, width: 5, height: 5))
+                TB.emerald.setFill(); m.fill()
+            }
+        }
+        link(aX + aW + 8 + 4, leftEnd)
+        link(rightStart, min(r.width - 18 - mW, rightStart + 70 + 8) - 8)
+        let hint = attr("Click to open dashboard  ⌘D", 9.5, NSColor.white.withAlphaComponent(0.4), .regular)
+        hint.draw(at: NSPoint(x: (r.width - hint.size().width) / 2, y: r.height - 20))
+    }
+}
+
+/// Owns the borderless, non-activating panel that hosts the island. Off unless the
+/// `notchIsland` default is set; hover expands, click opens the local dashboard.
+final class NotchIslandController {
+    private var panel: NSPanel?
+    private let view = NotchIslandView()
+    private var expanded = false
+    private weak var app: AppDelegate?
+    private var timer: Timer?
+
+    init(app: AppDelegate) { self.app = app }
+
+    var enabled: Bool { Config.defaults.bool(forKey: Config.notchKey) }
+
+    func sync() {
+        if enabled { show() } else { hide() }
+    }
+
+    private func geometry() -> (screen: NSScreen, inset: CGFloat, notchW: CGFloat)? {
+        guard let s = NSScreen.main else { return nil }
+        let inset = s.safeAreaInsets.top
+        if inset > 0, let l = s.auxiliaryTopLeftArea, let r = s.auxiliaryTopRightArea {
+            return (s, inset, max(0, s.frame.width - l.width - r.width))
+        }
+        return (s, 0, 0)
+    }
+
+    private func show() {
+        guard panel == nil, let g = geometry() else { if panel != nil { layout() }; return }
+        let p = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        p.isOpaque = false; p.backgroundColor = .clear; p.hasShadow = g.notchW == 0
+        p.level = .statusBar
+        p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        p.isMovable = false; p.hidesOnDeactivate = false
+        view.onClick = { [weak self] in self?.app?.openDashboard() }
+        view.onHover = { [weak self] on in self?.setExpanded(on) }
+        p.contentView = view
+        panel = p
+        layout(animated: false)
+        p.orderFrontRegardless()
+        let t = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.tick() }
+        RunLoop.main.add(t, forMode: .common)
+        timer = t
+        tick()
+    }
+
+    private func hide() {
+        timer?.invalidate(); timer = nil
+        panel?.orderOut(nil); panel = nil
+    }
+
+    private func setExpanded(_ on: Bool) {
+        guard expanded != on else { return }
+        expanded = on
+        layout(animated: true)
+    }
+
+    private func layout(animated: Bool = true) {
+        guard let p = panel, let g = geometry() else { return }
+        view.topInset = g.inset; view.notchWidth = g.notchW; view.expanded = expanded
+        let size = NotchIslandView.size(expanded: expanded, notchWidth: g.notchW, topInset: g.inset)
+        let f = g.screen.frame
+        let y = g.notchW > 0 ? f.maxY - size.height : g.screen.visibleFrame.maxY - size.height - 6
+        let frame = NSRect(x: f.midX - size.width / 2, y: y, width: size.width, height: size.height)
+        if animated {
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0.22
+                ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 1, 0.36, 1)
+                p.animator().setFrame(frame, display: true)
+            }
+        } else {
+            p.setFrame(frame, display: true)
+        }
+    }
+
+    private func tick() {
+        guard let app else { return }
+        let d = app.popoverDisplay(app.liveRates(window: app.windowSpan()))
+        view.state = Self.state(from: d)
+    }
+
+    static func state(from d: PopoverDisplay) -> IslandState {
+        let parts = d.rateText.components(separatedBy: " · ")
+        let live = d.openApps.first(where: { ($0["streaming"] as? Bool) == true })
+        return IslandState(speed: parts.first ?? d.rateText,
+                           cost: parts.count > 1 ? parts[1] : "",
+                           app: (live?["name"] as? String) ?? (d.openApps.first?["name"] as? String),
+                           model: d.models.first?.name,
+                           streaming: live != nil)
+    }
+}
+
 // MARK: - Offscreen popover render (TOKENBURN_RENDER=/path.png)
 
 /// Design-QA hook: renders the popover with a fixed fixture (no network, no history,
@@ -7809,6 +8118,7 @@ private func renderPopoverFixture(to path: String) -> Bool {
                         rpmLimit: 240, tpmLimit: 2_000_000)
         : nil
     let display = PopoverDisplay(
+        flowApp: "Factory", flowModel: "gemini-4-neon",
         rateText: "\u{26A1}\u{FE0E} 38 tok/s · $0.0022/hr",
         period: .week,
         microText: "TOKENS BURNED · 1 WEEK",
@@ -7857,6 +8167,28 @@ if let renderPath = ProcessInfo.processInfo.environment["TOKENBURN_RENDER"] {
         let page = DashboardServer.page(for: TB.theme)
         let ok = (try? page.write(toFile: renderPath, atomically: true, encoding: .utf8)) != nil
         print(ok ? "wrote \(TB.theme.rawValue) dashboard -> \(renderPath)" : "write failed")
+        exit(ok ? 0 : 1)
+    }
+    if renderPath.hasSuffix("island-compact.png") || renderPath.hasSuffix("island-expanded.png") {
+        let big = renderPath.hasSuffix("island-expanded.png")
+        let v = NotchIslandView()
+        v.notchWidth = CGFloat(Double(ProcessInfo.processInfo.environment["TOKENBURN_NOTCH_W"] ?? "0") ?? 0)
+        v.topInset = v.notchWidth > 0 ? 32 : 0
+        v.expanded = big
+        v.state = IslandState(speed: "\u{26A1}\u{FE0E} 38 tok/s", cost: "$0.0022/hr", app: "Factory", model: "gemini-4-neon", streaming: true)
+        let sz = NotchIslandView.size(expanded: big, notchWidth: v.notchWidth, topInset: v.topInset)
+        let pad: CGFloat = 20
+        let bd = NSView(frame: NSRect(x: 0, y: 0, width: sz.width + 2 * pad, height: sz.height + 2 * pad))
+        bd.wantsLayer = true
+        bd.layer?.backgroundColor = NSColor(srgbRed: 0.35, green: 0.40, blue: 0.52, alpha: 1).cgColor   // wallpaper-ish
+        v.frame = NSRect(x: pad, y: pad, width: sz.width, height: sz.height)
+        bd.addSubview(v)
+        let win = NSWindow(contentRect: bd.frame, styleMask: .borderless, backing: .buffered, defer: false)
+        win.contentView = bd; bd.layoutSubtreeIfNeeded(); bd.display()
+        guard let rep = bd.bitmapImageRepForCachingDisplay(in: bd.bounds) else { print("render failed"); exit(1) }
+        bd.cacheDisplay(in: bd.bounds, to: rep)
+        let ok = (rep.representation(using: .png, properties: [:]).flatMap { try? $0.write(to: URL(fileURLWithPath: renderPath), options: .atomic) }) != nil
+        print(ok ? "rendered island -> \(renderPath)" : "render failed")
         exit(ok ? 0 : 1)
     }
     if renderPath.hasSuffix("prefs.png") {   // Preferences window (never shown on screen)
