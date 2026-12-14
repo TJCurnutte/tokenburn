@@ -3,45 +3,46 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="dark">
-  <title>TokenBurn — LiteLLM token usage and burn rate in your Mac menu bar</title>
-  <meta name="description" content="TokenBurn shows your LiteLLM token usage live in the macOS menu bar: live tok/s and $/hr in the status bar, and a dark popover with 1D/1W/1M/1Y burn charts, virtual-key budgets, open apps, and top models. Free and open source (MIT).">
+  <meta name="color-scheme" content="light">
+  <title>TokenBurn — Live LiteLLM &amp; AI harness token burn on macOS</title>
+  <meta name="description" content="TokenBurn shows your LiteLLM and AI harness token usage live in a floating Dynamic Island, menu bar pill, and native macOS dashboard. Free and open source (MIT).">
   <link rel="canonical" href="https://tokenburn.neural-forge.io/">
   <link rel="alternate" type="text/markdown" href="https://tokenburn.neural-forge.io/index.md" title="TokenBurn (markdown for agents)">
   <link rel="llms" href="https://tokenburn.neural-forge.io/llms.txt" title="TokenBurn for language models">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="TokenBurn">
-  <meta property="og:title" content="TokenBurn — LiteLLM token usage and burn rate in your Mac menu bar">
-  <meta property="og:description" content="TokenBurn shows your LiteLLM token usage live in the macOS menu bar: live tok/s and $/hr in the status bar, and a dark popover with 1D/1W/1M/1Y burn charts, virtual-key budgets, open apps, and top models. Free and open source (MIT).">
+  <meta property="og:title" content="TokenBurn — Live LiteLLM &amp; AI harness token burn on macOS">
+  <meta property="og:description" content="TokenBurn shows your LiteLLM and AI harness token usage live in a floating Dynamic Island, menu bar pill, and native macOS dashboard. Free and open source (MIT).">
   <meta property="og:url" content="https://tokenburn.neural-forge.io/">
   <meta property="og:image" content="https://tokenburn.neural-forge.io/og.png">
   <meta property="og:image:width" content="1600">
   <meta property="og:image:height" content="900">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="TokenBurn — LiteLLM token usage and burn rate in your Mac menu bar">
-  <meta name="twitter:description" content="TokenBurn shows your LiteLLM token usage live in the macOS menu bar: live tok/s and $/hr in the status bar, and a dark popover with 1D/1W/1M/1Y burn charts, virtual-key budgets, open apps, and top models. Free and open source (MIT).">
+  <meta name="twitter:title" content="TokenBurn — Live LiteLLM &amp; AI harness token burn on macOS">
+  <meta name="twitter:description" content="TokenBurn shows your LiteLLM and AI harness token usage live in a floating Dynamic Island, menu bar pill, and native macOS dashboard. Free and open source (MIT).">
   <meta name="twitter:image" content="https://tokenburn.neural-forge.io/og.png">
-  <meta name="theme-color" content="#0d0c0b">
-  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <meta name="theme-color" content="#f6f6f6">
+  <link rel="icon" href="logo-mark.png" type="image/png">
   <link rel="stylesheet" href="style.css">
   <script>
     try {
-      if (new URLSearchParams(location.search).get("thanks") === "1") {
+      var sp = new URLSearchParams(location.search);
+      if (sp.get("thanks") === "1") {
         document.documentElement.classList.add("show-thanks");
       }
-    } catch (e) { /* query string unavailable: leave the note hidden */ }
+      if (sp.get("skipIntro") === "1") {
+        document.documentElement.classList.add("skip-intro");
+      }
+    } catch (e) { /* query string unavailable */ }
   </script>
   <script type="application/ld+json">
   [
     {"@context":"https://schema.org","@type":"WebSite","name":"TokenBurn","url":"https://tokenburn.neural-forge.io/"},
-    {"@context":"https://schema.org","@type":"SoftwareApplication","name":"TokenBurn","operatingSystem":"macOS 13 or later","applicationCategory":"UtilitiesApplication","softwareVersion":"2.4","dateModified":"2026-12-14","license":"https://opensource.org/licenses/MIT","screenshot":"https://tokenburn.neural-forge.io/app-menu.png","codeRepository":"https://github.com/TJCurnutte/tokenburn","featureList":["Live output tok/s and color-coded $/hr in the macOS menu bar","Dark obsidian NSPopover with 1D/1W/1M/1Y segmented switcher and CoreGraphics stacked bar chart","Virtual-key budget burn-down bar, RPM/TPM headroom, and Mine/All scoping via /key/info","Open & Live strip showing running AI apps (Antigravity, Factory, Grok Bot, Vilya, Cursor, Codex, Claude, Ollama)","Top 5 most used models per period with proportional share bars or table columns","Built-in local HTTP dashboard (127.0.0.1:48321) with Direct API list price vs. actual burned and CSV export","Hourly $/hr and sustained-loop spike alerts naming the culprit app and model","Optional LiteLLM-inspired Dark & Light themes with matching dashboard"],"url":"https://tokenburn.neural-forge.io/","downloadUrl":"https://tokenburn.neural-forge.io/downloads/TokenBurn.zip","description":"TokenBurn shows your LiteLLM token usage live in the macOS menu bar: live tok/s and $/hr in the status bar, and a popover with 1D/1W/1M/1Y burn charts, virtual-key budgets, open apps, and top models. Free and open source (MIT).","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"author":{"@type":"Person","name":"Travis Curnutte"},"sameAs":["https://github.com/TJCurnutte/tokenburn"]},
+    {"@context":"https://schema.org","@type":"SoftwareApplication","name":"TokenBurn","operatingSystem":"macOS 13 or later","applicationCategory":"UtilitiesApplication","softwareVersion":"2.4","dateModified":"2026-12-14","license":"https://opensource.org/licenses/MIT","screenshot":"https://tokenburn.neural-forge.io/app-menu.png","codeRepository":"https://github.com/TJCurnutte/tokenburn","featureList":["Live output tok/s and color-coded $/hr in a floating Dynamic Island or macOS menu bar pill","Pulsing active AI harness badges (Antigravity, Factory, Hermes, Codex, Cursor, Claude)","Interactive 1D/1W/1M/1Y burn charts, virtual-key budgets, and cache-aware Direct API savings","Native macOS dashboard window with Daily Burn chart, applications breakdown, and CSV export","Optional Light, Dark, and Ember themes"],"url":"https://tokenburn.neural-forge.io/","downloadUrl":"https://tokenburn.neural-forge.io/downloads/TokenBurn.zip","description":"TokenBurn shows your LiteLLM and AI harness token usage live in a floating Dynamic Island, menu bar pill, and native macOS dashboard. Free and open source (MIT).","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"author":{"@type":"Person","name":"Travis Curnutte"},"sameAs":["https://github.com/TJCurnutte/tokenburn"]},
     {"@context":"https://schema.org","@type":"FAQPage","mainEntity":[
-      {"@type":"Question","name":"What is TokenBurn?","acceptedAnswer":{"@type":"Answer","text":"A free, open-source macOS menu bar app that shows your LiteLLM and local AI app token usage live: tok/s and $/hr in the status bar, plus a dark popover with burn charts, open apps, and top models."}},
-      {"@type":"Question","name":"How do I monitor LiteLLM token usage on macOS?","acceptedAnswer":{"@type":"Answer","text":"Install TokenBurn, point it at your LiteLLM proxy URL, and choose the file holding your LITELLM_API_KEY. Your burn rate appears in the menu bar right away."}},
-      {"@type":"Question","name":"Does TokenBurn collect my data?","acceptedAnswer":{"@type":"Answer","text":"No. TokenBurn talks only to the LiteLLM proxy you configure, and usage history stays on your Mac as a local file."}},
-      {"@type":"Question","name":"What does the summary in the menu show?","acceptedAnswer":{"@type":"Answer","text":"Tokens burned over the last day, week, month, or year using the 1D, 1W, 1M, and 1Y pills, alongside a CoreGraphics stacked bar chart (Proxy + Local), open AI apps, and Top 5 models."}},
-      {"@type":"Question","name":"How do I see what my AI agents are costing per hour?","acceptedAnswer":{"@type":"Answer","text":"TokenBurn displays your live $/hr right next to tok/s in the macOS menu bar and color-codes it by burn tier: default ink under $1/hr, amber from $1 to $5/hr, and red at $5/hr or above."}},
-      {"@type":"Question","name":"Does TokenBurn include a local usage dashboard?","acceptedAnswer":{"@type":"Answer","text":"Yes. TokenBurn automatically runs a loopback-only dashboard on 127.0.0.1:48321 that opens from the popover (Open Dashboard…, ⌘D), showing open apps, daily charts, all models, CSV export, and Direct API list price versus actual burned."}}
+      {"@type":"Question","name":"What is TokenBurn?","acceptedAnswer":{"@type":"Answer","text":"A free, open-source macOS app that shows your LiteLLM and local AI harness token usage live in a floating Dynamic Island, menu bar pill, and native dashboard."}},
+      {"@type":"Question","name":"How do I monitor LiteLLM token usage on macOS?","acceptedAnswer":{"@type":"Answer","text":"Install TokenBurn, point it at your LiteLLM proxy URL, and choose the file holding your LITELLM_API_KEY."}},
+      {"@type":"Question","name":"Does TokenBurn collect my data?","acceptedAnswer":{"@type":"Answer","text":"No. TokenBurn talks only to the LiteLLM proxy you configure, and usage history stays locally on your Mac."}}
     ]}
   ]
   </script>
@@ -49,335 +50,408 @@
 <body>
   <a class="skip" href="#main">Skip to content</a>
 
-  <header class="site-header">
-    <div class="shell header-inner">
-      <a class="brand" href="./">
-        <img src="icon.svg" width="30" height="30" alt="TokenBurn icon">
-        TokenBurn
-      </a>
-      <nav aria-label="Main">
-        <a href="#features">Features</a>
-        <a href="#how-it-works">How it works</a>
-        <a href="#faq">FAQ</a>
-        <a href="#how">Setup</a>
-      </nav>
-      <a class="header-cta" href="https://github.com/TJCurnutte/tokenburn" rel="noopener">
-        <svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true">
-          <path d="M8 1.5l1.95 3.95 4.35.64-3.15 3.07.74 4.34L8 11.42l-3.89 2.08.74-4.34L1.7 6.09l4.35-.64z"/>
-        </svg>
-        <span class="cta-label">GitHub</span>
-      </a>
-    </div>
-  </header>
+  <div class="intro-overlay" id="introOverlay" role="presentation" aria-label="TokenBurn intro">
+    <img class="intro-logo" src="logo-3d.png" alt="TokenBurn 3D logo" width="176" height="176">
+    <div class="intro-wordmark">TokenBurn</div>
+  </div>
 
-  <div class="thanks" id="thanks" role="status">
-    <div class="shell thanks-inner">
-      <p>Thanks for supporting TokenBurn.</p>
-      <button type="button" class="thanks-dismiss" id="thanks-dismiss">Dismiss</button>
+  <div class="thanks-banner" id="thanks" role="status">
+    <div class="thanks-inner">
+      <span>Thanks for supporting TokenBurn.</span>
+      <button class="thanks-dismiss" id="thanks-dismiss" type="button">Dismiss</button>
     </div>
   </div>
 
+  <header class="topbar">
+    <div class="shell topbar-inner">
+      <a class="brand" href="#">
+        <img src="logo-mark.png" alt="" width="26" height="26">
+        <span>TokenBurn</span>
+        <span class="brand-pill">MIT · Free</span>
+      </a>
+      <nav class="nav-actions" aria-label="Primary">
+        <a class="btn btn-ghost" href="https://github.com/TJCurnutte/tokenburn">GitHub</a>
+        <a class="btn btn-primary" href="downloads/TokenBurn.zip" download>Download</a>
+      </nav>
+    </div>
+  </header>
+
   <main id="main">
-    <section class="shell hero" aria-labelledby="hero-title">
-      <div class="hero-copy">
-        <p class="kicker"><span class="kicker-dot" aria-hidden="true"></span>macOS Menu Bar · LiteLLM</p>
-        <h1 id="hero-title">Your AI burn rate, live in the menu bar.</h1>
-        <p class="lede">Watch what your models are generating <strong>right now</strong> — tok/s and $/hr in the status bar, tokens burned per day, week, month, or year in one menu. Catch a runaway agent session before the invoice does.</p>
-
-        <div class="pill-strip" aria-label="The status pill at three burn rates">
-          <p class="strip-label"><span class="live-dot" aria-hidden="true"></span>the pill, at three burn rates</p>
-          <span class="bar-pill t-calm"><span class="bolt" aria-hidden="true">⚡︎</span>~209 tok/s · $0.14/hr</span>
-          <span class="bar-pill t-warm"><span class="bolt" aria-hidden="true">⚡︎</span>480 tok/s · $2.15/hr</span>
-          <span class="bar-pill t-hot"><span class="bolt" aria-hidden="true">⚡︎</span>1.2k tok/s · $6.80/hr</span>
-        </div>
-
-        <div class="release" id="download">
-          <div class="release-actions">
-            <div class="release-buttons">
-              <a class="download" href="downloads/TokenBurn.zip" download>
-                <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M10 3v9m-3-3 3 3 3-3M4 13v3h12v-3"/>
-                </svg>
-                Download for Mac
-              </a>
-              <a class="star" href="https://github.com/TJCurnutte/tokenburn" rel="noopener">
-                <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true">
-                  <path d="M8 1.5l1.95 3.95 4.35.64-3.15 3.07.74 4.34L8 11.42l-3.89 2.08.74-4.34L1.7 6.09l4.35-.64z"/>
-                </svg>
-                Star on GitHub
-              </a>
-            </div>
-            <a class="support" href="https://donate.stripe.com/4gM4gAf3J6SR1kjdB08k800" rel="noopener">Support TokenBurn</a>
-          </div>
-          <p class="release-note">Free · macOS 13 or later · Apple silicon</p>
-        </div>
+    <section class="hero shell">
+      <h1>See every token burn.</h1>
+      <p class="hero-sub">Live output tok/s, $/hr, and LiteLLM spend across every AI harness on your Mac.</p>
+      <div class="hero-cta">
+        <a class="btn btn-primary btn-lg" href="downloads/TokenBurn.zip" download>Download for Mac</a>
+        <a class="btn btn-ghost btn-lg" href="https://github.com/TJCurnutte/tokenburn">Star on GitHub</a>
       </div>
+      <p class="hero-meta">macOS 13+ · Apple Silicon · Open Source (MIT)</p>
+    </section>
 
-      <figure class="preview">
-        <div class="bezel demo-bezel">
-          <div class="demo" id="tbDemo" role="group"
-               aria-label="Interactive demo of TokenBurn's menu bar: a live status pill ticking tok/s and $/hr, and a dropdown menu with a tokens-burned summary that cycles day, week, month, and year, a sparkline, top models, and quick actions">
-            <div class="menubar">
-              <div class="mb-left">
-                <span class="mb-appicon" aria-hidden="true">
-                  <svg viewBox="0 0 16 16" width="11" height="11" aria-hidden="true">
-                    <circle cx="5.9" cy="6.4" r="1" fill="#0e2a4d"/><circle cx="10.1" cy="6.4" r="1" fill="#0e2a4d"/>
-                    <path d="M5.2 9.5c1.7 1.5 3.9 1.5 5.6 0" fill="none" stroke="#0e2a4d" stroke-width="1.2" stroke-linecap="round"/>
-                  </svg>
-                </span>
-                <span class="mb-name">TokenBurn</span>
-                <span class="mb-item">File</span>
-                <span class="mb-item">Edit</span>
-                <span class="mb-item">View</span>
-              </div>
-              <div class="mb-right">
-                <span class="tb-pill t-calm" id="tbPill" role="button" tabindex="0" aria-expanded="true" aria-controls="tbMenu"
-                      title="TokenBurn — click to open or close the menu">
-                  <span class="bolt" id="tbBolt" title="Click to test burn tiers">⚡︎</span><span id="tbRate">168 tok/s</span><span class="pill-dot" aria-hidden="true">·</span><span id="tbCost">$0.42/hr</span>
-                </span>
-                <span class="mb-icons" aria-hidden="true">
-                  <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round">
-                    <path d="M2.2 6.2a8.2 8.2 0 0 1 11.6 0M4.7 8.7a4.7 4.7 0 0 1 6.6 0"/>
-                    <circle cx="8" cy="12.4" r="1" fill="currentColor" stroke="none"/>
-                  </svg>
-                  <svg viewBox="0 0 22 12" width="20" height="11" fill="none" stroke="currentColor" stroke-width="1.2">
-                    <rect x="1" y="1.5" width="17" height="9" rx="2.4"/>
-                    <rect x="2.7" y="3.2" width="12.6" height="5.6" rx="1.2" fill="currentColor" stroke="none" opacity="0.85"/>
-                    <path d="M20 4.4v3.2" stroke-linecap="round"/>
-                  </svg>
-                </span>
-                <span class="mb-clock" id="tbClock">10:42 AM</span>
-              </div>
-            </div>
-
-            <div class="tb-menu open" id="tbMenu" role="group" aria-label="TokenBurn popover">
-              <div class="tb-caret" aria-hidden="true"></div>
-              <div id="tbMenuBody">
-                <div class="pop-head">
-                  <span class="pop-brand"><span class="bolt" aria-hidden="true">⚡︎</span>TokenBurn</span>
-                  <span class="pop-live" id="tbPopLive"><span class="bolt" aria-hidden="true">⚡︎</span><span id="tbPopRate">~209 tok/s · $0.14/hr</span></span>
+    <section class="stage-section shell" aria-label="Interactive Virtual Mac">
+      <figure class="stage-figure">
+        <div class="mac-hardware">
+          <div class="mac-lid">
+            <div class="mac-camera-notch" aria-hidden="true"><span class="mac-camera-lens"></span></div>
+            <div class="mac-screen" id="macScreen" data-theme="light">
+              <!-- macOS Top Menu Bar -->
+              <div class="mac-menubar">
+                <div class="mac-menu-left">
+                  <span class="mac-apple" aria-hidden="true"></span>
+                  <span class="mac-app-name">Antigravity</span>
+                  <span class="mac-menu-item">File</span>
+                  <span class="mac-menu-item">Edit</span>
+                  <span class="mac-menu-item">View</span>
+                  <span class="mac-menu-item">Window</span>
                 </div>
-                <div class="pop-seg" id="tbSeg" role="tablist" aria-label="Period">
-                  <button type="button" data-idx="0" class="on">1D</button>
-                  <button type="button" data-idx="1">1W</button>
-                  <button type="button" data-idx="2">1M</button>
-                  <button type="button" data-idx="3">1Y</button>
+                <div class="mac-menu-right">
+                  <button class="mac-menu-pill" id="macMenuPill" type="button" hidden aria-label="Toggle TokenBurn popover">
+                    <span class="pill-bolt">⚡</span>
+                    <span id="pillTps">382 tok/s</span>
+                    <span>·</span>
+                    <span class="pill-rate" id="pillRate">$0.08/hr</span>
+                  </button>
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M5 12.55a11 11 0 0 1 14.08 0"></path>
+                    <path d="M8.53 16.11a6 6 0 0 1 6.95 0"></path>
+                    <line x1="12" y1="20" x2="12.01" y2="20"></line>
+                  </svg>
+                  <span id="macClock">10:42 AM</span>
                 </div>
+              </div>
 
-                <div class="pop-card">
-                  <div class="sum-top">
-                    <div>
-                      <div class="micro-lbl">TOKENS BURNED · <span id="tbPeriod">1 WEEK</span></div>
-                      <div class="sum-val" id="tbTotal">18.76B tok</div>
+              <!-- Virtual Mac Desktop -->
+              <div class="mac-desktop" id="macDesktop">
+                <!-- Background AI Harness Windows -->
+                <div class="harness-grid" aria-hidden="true">
+                  <div class="win-mock">
+                    <div class="win-head">
+                      <div class="win-head-left">
+                        <span class="dots"><i></i><i></i><i></i></span>
+                        <span class="win-app-badge">
+                          <img src="icons/antigravity.png" alt="">
+                          <span>Antigravity</span>
+                        </span>
+                      </div>
+                      <span class="win-model-tag">GLM-5.3-Flash</span>
                     </div>
-                    <div class="sum-metrics">
-                      <div id="tbBurned">$12.49 burned</div>
-                      <div id="tbReqs">167.7k reqs</div>
-                      <div class="em" id="tbLocal">1.97B local</div>
+                    <div class="win-body">
+                      <div class="code-line"><span class="ln">1</span><span><span class="kw">const</span> stream = <span class="kw">await</span> litellm.responses.create({</span></div>
+                      <div class="code-line"><span class="ln">2</span><span>  model: <span class="str">"glm-5.3-flash"</span>,</span></div>
+                      <div class="code-line"><span class="ln">3</span><span>  user: <span class="str">"travis@neural-forge.io"</span>,</span></div>
+                      <div class="code-line"><span class="ln">4</span><span>  stream: <span class="kw">true</span></span></div>
+                      <div class="code-line"><span class="ln">5</span><span>});</span></div>
+                      <div class="code-line"><span class="ln">6</span><span class="cm">// streaming 382 output tok/s · cache hit 84%</span></div>
+                      <div class="code-line"><span class="ln">7</span><span><span class="kw">for await</span> (<span class="kw">const</span> delta <span class="kw">of</span> stream) emit(delta)<span class="stream-cursor"></span></span></div>
                     </div>
                   </div>
-                  <div class="spark" id="tbSpark" aria-hidden="true"></div>
-                  <div class="sum-foot">
-                    <span id="tbRange">Dec 6 → Dec 12</span>
-                    <span id="tbDetail">Peak: Dec 9 · 4.51B tok · top: Factory Droid</span>
+
+                  <div class="win-mock">
+                    <div class="win-head">
+                      <div class="win-head-left">
+                        <span class="dots"><i></i><i></i><i></i></span>
+                        <span class="win-app-badge">
+                          <img src="icons/factory.png" alt="">
+                          <span>Factory · Hermes</span>
+                        </span>
+                      </div>
+                      <span class="win-model-tag">live swarm</span>
+                    </div>
+                    <div class="win-body">
+                      <div class="term-row">
+                        <span class="term-app"><img src="icons/antigravity.png" alt="">Antigravity</span>
+                        <span class="term-stat">214 tok/s · $0.04/hr</span>
+                      </div>
+                      <div class="term-row">
+                        <span class="term-app"><img src="icons/factory.png" alt="">Factory Droid</span>
+                        <span class="term-stat">112 tok/s · $0.03/hr</span>
+                      </div>
+                      <div class="term-row">
+                        <span class="term-app"><img src="icons/hermes.png" alt="">Hermes Gateway</span>
+                        <span class="term-stat">56 tok/s · $0.01/hr</span>
+                      </div>
+                      <div class="term-row">
+                        <span class="term-app"><img src="icons/codex.png" alt="">Codex</span>
+                        <span class="term-stat">idle · 14.2M 1W</span>
+                      </div>
+                    </div>
                   </div>
                 </div>
 
-                <div class="pop-open">
-                  <div class="micro-lbl">OPEN &amp; LIVE</div>
-                  <div class="chips" id="tbChips">
-                    <span class="chip"><span class="cdot g"></span>Antigravity<span class="cr">27k/s</span></span>
-                    <span class="chip"><span class="cdot g"></span>Raina Hermes Bot · OpenAI<span class="cr">8.2k/s</span></span>
-                    <span class="chip"><span class="cdot g"></span>Messaging Compliance-Minerva · python-httpx<span class="cr">1.0/s</span></span>
-                    <span class="chip"><span class="cdot a"></span>Factory<span class="cr">1.5M</span></span>
-                    <span class="chip"><span class="cdot a"></span>Vilya</span>
+                <!-- Mode 1 & 2: Floating Dynamic Island + Drawer -->
+                <div class="island-wrap" id="islandWrap">
+                  <div class="island-glow">
+                    <div class="island-pill" id="islandPill" title="Drag to snap or click to expand">
+                      <div class="island-metrics">
+                        <span class="island-bolt">⚡</span>
+                        <span id="islandTps">382 tok/s</span>
+                        <span>·</span>
+                        <span class="island-rate" id="islandRate">$0.08/hr</span>
+                      </div>
+                      <div class="island-spark" id="islandSpark" aria-hidden="true"></div>
+                      <div class="island-logos" id="islandLogos">
+                        <span class="app-orbit is-pulsing" data-app="antigravity" title="Antigravity active"><img src="icons/antigravity.png" alt="Antigravity"></span>
+                        <span class="app-orbit is-pulsing" data-app="factory" title="Factory active"><img src="icons/factory.png" alt="Factory"></span>
+                        <span class="app-orbit" data-app="hermes" title="Hermes active"><img src="icons/hermes.png" alt="Hermes"></span>
+                      </div>
+                      <div class="island-actions">
+                        <button class="icon-btn" id="islandExpandBtn" type="button" title="Expand native dashboard" aria-label="Expand native dashboard">
+                          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                            <polyline points="15 3 21 3 21 9"></polyline>
+                            <polyline points="9 21 3 21 3 15"></polyline>
+                            <line x1="21" y1="3" x2="14" y2="10"></line>
+                            <line x1="3" y1="21" x2="10" y2="14"></line>
+                          </svg>
+                        </button>
+                        <button class="icon-btn" id="islandDrawerBtn" type="button" title="Toggle island details" aria-label="Toggle island details">
+                          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                            <polyline points="6 9 12 15 18 9"></polyline>
+                          </svg>
+                        </button>
+                        <button class="icon-btn" id="islandToPillBtn" type="button" title="Dock to menu bar pill" aria-label="Dock to menu bar pill">
+                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <rect x="3" y="4" width="18" height="16" rx="3"></rect>
+                            <line x1="3" y1="9" x2="21" y2="9"></line>
+                            <rect x="13" y="5.7" width="6" height="1.8" rx="0.9" fill="currentColor"></rect>
+                          </svg>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="island-drawer" id="islandDrawer" hidden>
+                    <div class="drawer-head">
+                      <span>Active Harnesses</span>
+                      <span class="drawer-model">GLM-5.3-Flash</span>
+                    </div>
+                    <div class="drawer-apps">
+                      <div class="drawer-app-row">
+                        <span class="drawer-app-id"><img src="icons/antigravity.png" alt="">Antigravity</span>
+                        <span class="drawer-app-speed" id="drawerApp1">214 tok/s</span>
+                      </div>
+                      <div class="drawer-app-row">
+                        <span class="drawer-app-id"><img src="icons/factory.png" alt="">Factory Droid</span>
+                        <span class="drawer-app-speed" id="drawerApp2">112 tok/s</span>
+                      </div>
+                      <div class="drawer-app-row">
+                        <span class="drawer-app-id"><img src="icons/hermes.png" alt="">Hermes</span>
+                        <span class="drawer-app-speed" id="drawerApp3">56 tok/s</span>
+                      </div>
+                    </div>
+                    <div class="drawer-btns">
+                      <button class="drawer-btn is-active" id="spikeAlertBtn" type="button">Spike Alerts ✓</button>
+                      <button class="drawer-btn" id="drawerPrefsBtn" type="button">Prefs…</button>
+                    </div>
                   </div>
                 </div>
 
-                <div class="pop-card" id="tbModels">
-                  <div class="mod-head"><span>TOP MODELS</span><span>TOKENS · SPEND</span></div>
-                </div>
-
-                <div class="pop-status">
-                  <span class="sdot" aria-hidden="true"></span>
-                  <span id="tbStatusLabel">LiteLLM</span> · polled <span id="tbPolled">0s</span> ago
-                  <button class="pb pb-icon pb-refresh" id="tbRefreshBtn" type="button" aria-label="Refresh (⌘R)" title="Refresh (⌘R)">↻</button>
-                </div>
-
-                <div class="pop-primary">
-                  <button class="pb pb-amber" id="tbDashBtn" type="button">Open Dashboard…<span class="sc" aria-hidden="true">⌘D</span></button>
-                  <button class="pb pb-icon" id="tbCopyBtn" type="button" aria-label="Copy summary (⌘C)" title="Copy (⌘C)">⧉</button>
-                  <button class="pb pb-icon" type="button" aria-label="Preferences (⌘,)" title="Prefs… (⌘,)">⚙</button>
-                  <button class="pb pb-icon" type="button" aria-label="More: Export CSV, Quit" title="Export CSV… · Quit TokenBurn">⋯</button>
-                </div>
-              </div>
-
-              <div class="tb-dash" id="tbDashBody" hidden>
-                <button class="tb-back" id="tbBack" type="button">←&nbsp;Back to popover</button>
-                <div class="dash-title">Local Dashboard<span class="dash-host">127.0.0.1:48321</span></div>
-                <div class="dash-savings">
-                  <div class="savings-pair">
-                    <div class="savings-col"><span class="sc-label">Direct API list price</span><span class="sc-num" id="tbList">$6,788</span></div>
-                    <div class="savings-col"><span class="sc-label">Actual burned</span><span class="sc-num amber" id="tbBurnedNum">$12.49</span></div>
+                <!-- Mode 3: Menu Bar Popover -->
+                <div class="mac-popover" id="macPopover" hidden>
+                  <div class="pop-head">
+                    <span class="pop-brand">
+                      <img src="logo-mark.png" alt="">
+                      <span>TokenBurn</span>
+                    </span>
+                    <div class="seg" id="popPeriodSeg" role="tablist" aria-label="Period">
+                      <button type="button" data-p="1D" aria-selected="true">1D</button>
+                      <button type="button" data-p="1W" aria-selected="false">1W</button>
+                      <button type="button" data-p="1M" aria-selected="false">1M</button>
+                      <button type="button" data-p="1Y" aria-selected="false">1Y</button>
+                    </div>
                   </div>
-                  <div class="savings-bar" aria-hidden="true"><span class="savings-fill" id="tbSavingsFill"></span></div>
-                  <div class="savings-note"><strong id="tbSaved">99.8% saved</strong> this period</div>
+                  <div class="pop-hero">
+                    <span class="pop-total" id="popTotal">4.2M tok</span>
+                    <span class="pop-cost" id="popCost">$1.84</span>
+                  </div>
+                  <div class="pop-bars" id="popBars" aria-hidden="true"></div>
+                  <div class="pop-budget">
+                    <div class="pop-budget-top">
+                      <span>Virtual Key Budget</span>
+                      <span id="popBudgetLabel">$84.10 / $250</span>
+                    </div>
+                    <div class="pop-track"><div class="pop-fill" id="popBudgetFill" style="width: 34%"></div></div>
+                  </div>
+                  <div class="pop-apps" aria-label="Open apps">
+                    <img src="icons/antigravity.png" alt="Antigravity" title="Antigravity">
+                    <img src="icons/factory.png" alt="Factory" title="Factory">
+                    <img src="icons/hermes.png" alt="Hermes" title="Hermes">
+                    <img src="icons/codex.png" alt="Codex" title="Codex">
+                    <img src="icons/cursor.png" alt="Cursor" title="Cursor">
+                    <img src="icons/claude.png" alt="Claude" title="Claude">
+                  </div>
+                  <div class="pop-models" id="popModels"></div>
+                  <div class="pop-footer">
+                    <button class="icon-btn" id="popToIslandBtn" type="button" title="Switch to Dynamic Island" aria-label="Switch to Dynamic Island">
+                      <svg width="16" height="14" viewBox="0 0 24 20" fill="none" stroke="currentColor" stroke-width="2">
+                        <rect x="2" y="5" width="20" height="10" rx="5"></rect>
+                        <circle cx="8" cy="10" r="1.5" fill="currentColor"></circle>
+                        <circle cx="16" cy="10" r="1.5" fill="currentColor"></circle>
+                      </svg>
+                    </button>
+                    <button class="icon-btn" id="popExpandBtn" type="button" title="Expand native dashboard" aria-label="Expand native dashboard">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                        <polyline points="15 3 21 3 21 9"></polyline>
+                        <polyline points="9 21 3 21 3 15"></polyline>
+                        <line x1="21" y1="3" x2="14" y2="10"></line>
+                        <line x1="3" y1="21" x2="10" y2="14"></line>
+                      </svg>
+                    </button>
+                    <button class="icon-btn" id="popCopyBtn" type="button" title="Copy usage summary" aria-label="Copy usage summary">⧉</button>
+                    <button class="icon-btn" id="popRefreshBtn" type="button" title="Refresh" aria-label="Refresh">↻</button>
+                    <button class="icon-btn" id="popPrefsBtn" type="button" title="Preferences" aria-label="Preferences">⚙</button>
+                  </div>
                 </div>
-                <div class="dash-apps-title">Applications</div>
-                <div class="dash-apps" id="tbApps" aria-label="Applications"></div>
+
+                <!-- Mode 4: Expanded Native Dashboard Window -->
+                <div class="native-app" id="nativeApp" hidden>
+                  <div class="app-toolbar">
+                    <div class="app-toolbar-left">
+                      <span class="dots">
+                        <button class="app-close-dot" id="appCloseBtn" type="button" title="Return to Dynamic Island" aria-label="Close window"></button>
+                        <i></i>
+                        <i></i>
+                      </span>
+                      <span class="app-toolbar-brand">
+                        <img src="logo-mark.png" alt="">
+                        <span>TokenBurn</span>
+                      </span>
+                    </div>
+                    <div class="seg" id="appPeriodSeg" role="tablist" aria-label="Dashboard period">
+                      <button type="button" data-p="1D" aria-selected="true">1D</button>
+                      <button type="button" data-p="1W" aria-selected="false">1W</button>
+                      <button type="button" data-p="1M" aria-selected="false">1M</button>
+                      <button type="button" data-p="1Y" aria-selected="false">1Y</button>
+                    </div>
+                    <div class="app-toolbar-modes">
+                      <button class="app-mode-chip" id="appToIslandBtn" type="button">Dynamic Island</button>
+                      <button class="app-mode-chip" id="appToPillBtn" type="button">Menu Bar Pill</button>
+                    </div>
+                  </div>
+                  <div class="app-content">
+                    <div class="kpi-grid">
+                      <div class="kpi-card">
+                        <div class="kpi-label">Total Burned</div>
+                        <div class="kpi-val" id="kpiBurned">$1.84</div>
+                        <div class="kpi-sub" id="kpiTok">4.2M output tok</div>
+                      </div>
+                      <div class="kpi-card">
+                        <div class="kpi-label">Direct API Est.</div>
+                        <div class="kpi-val" id="kpiDirect">$14.20</div>
+                        <div class="kpi-sub" id="kpiSaved">7.7× cache-aware saved</div>
+                      </div>
+                      <div class="kpi-card">
+                        <div class="kpi-label">Output Speed</div>
+                        <div class="kpi-val" id="kpiSpeed">382 tok/s</div>
+                        <div class="kpi-sub">completion / span</div>
+                      </div>
+                      <div class="kpi-card">
+                        <div class="kpi-label">Requests</div>
+                        <div class="kpi-val" id="kpiReqs">1,428</div>
+                        <div class="kpi-sub">LiteLLM proxy</div>
+                      </div>
+                    </div>
+
+                    <div class="chart-card">
+                      <div class="chart-head">
+                        <span id="chartTitle">Daily Burn · 1D</span>
+                        <span class="peak-badge" id="peakBadge">Peak $0.42</span>
+                      </div>
+                      <svg class="app-svg" id="appChartSvg" viewBox="0 0 640 120" preserveAspectRatio="none" aria-label="Spend curve"></svg>
+                    </div>
+
+                    <div class="app-tables">
+                      <div class="mini-panel">
+                        <div class="mini-title">Applications</div>
+                        <div id="appAppsList"></div>
+                      </div>
+                      <div class="mini-panel">
+                        <div class="mini-title">Top Models</div>
+                        <div id="appModelsList"></div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- macOS Dock -->
+                <div class="mac-dock" aria-hidden="true">
+                  <span class="dock-item is-running"><img src="icons/antigravity.png" alt=""></span>
+                  <span class="dock-item is-running"><img src="icons/factory.png" alt=""></span>
+                  <span class="dock-item is-running"><img src="icons/hermes.png" alt=""></span>
+                  <span class="dock-item"><img src="icons/codex.png" alt=""></span>
+                  <span class="dock-item"><img src="icons/cursor.png" alt=""></span>
+                  <span class="dock-item"><img src="icons/claude.png" alt=""></span>
+                  <span class="dock-sep"></span>
+                  <span class="dock-item is-running"><img src="logo-mark.png" alt=""></span>
+                </div>
               </div>
             </div>
           </div>
+          <div class="mac-chin" aria-hidden="true"></div>
         </div>
-        <figcaption><span>Interactive demo · click the pill or switch 1D/1W/1M/1Y</span><span>v2.4</span></figcaption>
+
+        <!-- Stage Controls -->
+        <div class="stage-controls">
+          <div class="control-group" role="group" aria-label="Display mode">
+            <button class="ctrl-btn" data-mode="island" aria-pressed="true" type="button">Dynamic Island</button>
+            <button class="ctrl-btn" data-mode="pill" aria-pressed="false" type="button">Menu Bar Pill</button>
+            <button class="ctrl-btn" data-mode="app" aria-pressed="false" type="button">Expanded App</button>
+          </div>
+          <div class="control-group" role="group" aria-label="Theme">
+            <button class="ctrl-btn" data-theme-btn="light" aria-pressed="true" type="button">Light</button>
+            <button class="ctrl-btn" data-theme-btn="dark" aria-pressed="false" type="button">Dark</button>
+            <button class="ctrl-btn" data-theme-btn="ember" aria-pressed="false" type="button">Ember</button>
+          </div>
+          <div class="control-group">
+            <button class="ctrl-btn" id="replayIntroBtn" type="button">Replay intro</button>
+          </div>
+        </div>
+
+        <figcaption class="stage-figcaption">
+          <span>Interactive demo · click the island, pill, or expand</span>
+          <span>v2.4</span>
+        </figcaption>
       </figure>
     </section>
 
-    <section class="features-band" id="features" aria-labelledby="features-title">
-      <div class="shell">
-        <header class="section-head">
-          <p class="eyebrow">features</p>
-          <h2 id="features-title">One popover. Every AI app on your Mac.</h2>
-          <p class="section-sub">The live rate stays in your menu bar; click it for a dark obsidian popover with stacked burn charts, open AI apps, top models, and a one-click local dashboard.</p>
-        </header>
-        <div class="feature-grid">
-          <figure class="feature-media">
-            <div class="bezel">
-              <img src="telemetry.png"
-                   alt="3D illustration of TokenBurn's telemetry: a frosted-glass panel with a live tok/s and $/hr pill, a tokens-burned summary row, and a sparkline, over a dark desk"
-                   width="1672" height="941">
-            </div>
-            <figcaption><span>Telemetry, rendered</span><span>illustration</span></figcaption>
-          </figure>
+    <section class="highlights shell" aria-label="Core capabilities">
+      <div class="cards-3">
+        <article class="halo-card">
+          <span class="card-kicker">Dynamic Island</span>
+          <h2>Floats where you work</h2>
+          <p>Drag and snap across your screen with live output tok/s, $/hr, and pulsing active app logos.</p>
+        </article>
+        <article class="halo-card">
+          <span class="card-kicker">Cache-aware math</span>
+          <h2>True proxy &amp; API cost</h2>
+          <p>Tracks actual LiteLLM virtual-key burn beside cache-aware Direct API estimates across every machine.</p>
+        </article>
+        <article class="halo-card">
+          <span class="card-kicker">Local-first</span>
+          <h2>Zero telemetry, MIT free</h2>
+          <p>Talks strictly to your LiteLLM proxy. Usage history never leaves your Mac.</p>
+        </article>
+      </div>
+    </section>
 
-          <dl class="bento">
-            <div class="card">
-              <dt>
-                <span class="card-icon" aria-hidden="true">
-                  <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M13 2 4.6 13.4h5.1L9 22l8.6-11.4h-5.1L13 2Z"/></svg>
-                </span>
-                Live tok/s and $/hr
-              </dt>
-              <dd>The status pill shows generated tokens per second and what that rate costs per hour — updated every second, color-coded by burn rate.
-                <ul class="tiers" aria-label="Burn tier colors">
-                  <li class="t-calm"><span class="dot" aria-hidden="true"></span>&lt; $1/hr</li>
-                  <li class="t-warm"><span class="dot" aria-hidden="true"></span>$1–$5/hr</li>
-                  <li class="t-hot"><span class="dot" aria-hidden="true"></span>$5+/hr</li>
-                </ul>
-              </dd>
-            </div>
-            <div class="card">
-              <dt>
-                <span class="card-icon" aria-hidden="true">
-                  <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M12 2c2.8 3.2 5.5 5.9 5.5 9.5a5.5 5.5 0 1 1-11 0C6.5 7.9 9.2 5.2 12 2Z"/></svg>
-                </span>
-                Budgets, apps &amp; top models
-              </dt>
-              <dd>Switch 1D, 1W, 1M, or 1Y in place with stacked burn bars, live <code>/key/info</code> budget &amp; RPM/TPM headroom, open AI apps, and Top 5 models.</dd>
-            </div>
-            <div class="card">
-              <dt>
-                <span class="card-icon" aria-hidden="true">
-                  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 16.5 8.5 10l4 4.5L20 6"/><path d="M14.5 6H20v5.5"/></svg>
-                </span>
-                Built-in local dashboard
-              </dt>
-              <dd>Press ⌘D to open the loopback dashboard at 127.0.0.1:48321 — dual-axis charts, all apps and models, Direct vs. Actual spend, and CSV export.</dd>
-            </div>
-            <div class="card">
-              <dt>
-                <span class="card-icon" aria-hidden="true">
-                  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>
-                </span>
-                Local &amp; private
-              </dt>
-              <dd>Zero external dependencies (MIT License). Reads your configured LiteLLM proxy plus on-device agent telemetry without double-counting.</dd>
-            </div>
-            <div class="card wide">
-              <dt>
-                <span class="card-icon" aria-hidden="true">
-                  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 0 0 16Z" fill="currentColor"/></svg>
-                </span>
-                LiteLLM-inspired Dark &amp; Light themes
-              </dt>
-              <dd>Open <strong>Prefs… (⌘,) → Theme</strong> for <strong>LiteLLM Dark</strong> or <strong>LiteLLM Light</strong> → <strong>Save</strong>: <code>#0117BE</code> primary controls, a table-style Top models card (<code>Model</code> / <code>Tokens</code> / <code>Spend</code>), <code>Mine / All</code> scoping, and a matching ⌘D dashboard.</dd>
-              <dd class="card-media">
-                <img src="app-menu-litellm.png" width="508" height="720" loading="lazy"
-                     alt="TokenBurn popover in the LiteLLM Dark theme with a blue period switcher, 'for LiteLLM' compatibility badge, and table-style Top models card">
-              </dd>
-            </div>
-          </dl>
+    <section class="setup shell" aria-labelledby="setup-title">
+      <div class="setup-box">
+        <div>
+          <h2 id="setup-title">Get started</h2>
+          <p>Connect your LiteLLM proxy URL and API key file in under a minute.</p>
+          <p class="setup-note">Free · macOS 13 or later · Apple silicon</p>
         </div>
-      </div>
-    </section>
-
-    <figure class="banner-band">
-      <img src="banner.png"
-           alt="TokenBurn widescreen banner: a dark-amber telemetry illustration with burning sparks"
-           width="2172" height="724">
-      <figcaption><span>One Swift file. Zero dependencies. Built for people running too many agents.</span></figcaption>
-    </figure>
-
-    <section class="shell how" id="how-it-works" aria-labelledby="how-title">
-      <header class="section-head">
-        <p class="eyebrow">how it works</p>
-        <h2 id="how-title">Three steps. One pill.</h2>
-      </header>
-      <ol class="how-steps">
-        <li>
-          <span class="step-num" aria-hidden="true">01</span>
-          <div>
-            <h3>Point it at your proxy</h3>
-            <p>Paste your LiteLLM base URL and pick the file holding your <code>LITELLM_API_KEY</code>.</p>
-          </div>
-        </li>
-        <li>
-          <span class="step-num" aria-hidden="true">02</span>
-          <div>
-            <h3>Proxy + local telemetry merge</h3>
-            <p>Polls LiteLLM every second and safely tracks direct local apps like Antigravity, Factory Direct, and Codex without double-counting.</p>
-          </div>
-        </li>
-        <li>
-          <span class="step-num" aria-hidden="true">03</span>
-          <div>
-            <h3>Watch the pill, open the popover</h3>
-            <p>Catch runaway $/hr spikes from the menu bar, or open the dark popover and local dashboard for the full breakdown.</p>
-          </div>
-        </li>
-      </ol>
-    </section>
-
-    <section class="shell faq" id="faq" aria-labelledby="faq-title">
-      <h2 id="faq-title">Questions, answered</h2>
-      <dl class="faq-list">
-        <div><dt>What is TokenBurn?</dt><dd>A free, open-source macOS menu bar app that shows your LiteLLM and local AI app token usage live: tok/s and $/hr in the status bar, plus a dark popover with burn charts, open apps, and top models.</dd></div>
-        <div><dt>How do I monitor LiteLLM token usage on macOS?</dt><dd>Install TokenBurn, point it at your LiteLLM proxy URL, and choose the file holding your LITELLM_API_KEY. Your burn rate appears in the menu bar right away.</dd></div>
-        <div><dt>Does TokenBurn collect my data?</dt><dd>No. TokenBurn talks only to the LiteLLM proxy you configure, and usage history stays on your Mac as a local file.</dd></div>
-        <div><dt>What does the summary in the menu show?</dt><dd>Tokens burned over the last day, week, month, or year using the 1D, 1W, 1M, and 1Y pills, alongside a CoreGraphics stacked bar chart (Proxy + Local), open AI apps, and Top 5 models.</dd></div>
-        <div><dt>How do I see what my AI agents are costing per hour?</dt><dd>TokenBurn displays your live $/hr right next to tok/s in the macOS menu bar and color-codes it by burn tier: default ink under $1/hr, amber from $1 to $5/hr, and red at $5/hr or above.</dd></div>
-        <div><dt>Does TokenBurn include a local usage dashboard?</dt><dd>Yes. TokenBurn automatically runs a loopback-only dashboard on 127.0.0.1:48321 that opens from the popover (Open Dashboard…, ⌘D), showing open apps, daily charts, all models, CSV export, and Direct API list price versus actual burned.</dd></div>
-      </dl>
-    </section>
-
-    <section class="shell setup" id="how" aria-labelledby="setup-title">
-      <div class="setup-intro">
-        <h2 id="setup-title">Get started</h2>
-        <p>You’ll need a LiteLLM proxy and an API key.</p>
-        <p class="setup-note">Free · macOS 13 or later · Apple silicon</p>
-      </div>
-      <div>
-        <ol class="steps">
-          <li>Unzip the download, move <strong>TokenBurn</strong> to Applications, and open it.</li>
-          <li>Click the menu bar pill → <strong>Prefs… (⌘,)</strong>. Enter your proxy URL and select the file with your <code>LITELLM_API_KEY</code>.</li>
-          <li>Click <strong>Test Connection</strong>, then <strong>Save</strong>.</li>
-        </ol>
-        <details class="checksum">
-          <summary>Download notes and checksum</summary>
-          <p>Version 2.4 is not notarized. If macOS blocks the first launch, review the warning in System Settings → Privacy & Security.</p>
-          <p><a href="downloads/TokenBurn.zip.sha256" download>Download SHA-256 checksum</a></p>
-          <code id="sha-line">3f6d19eee22140ca57c525fea5a1972bfa4befbd99ce63e3325ba182babfced4</code>
-        </details>
+        <div>
+          <ol class="steps">
+            <li>Unzip the download, move <strong>TokenBurn</strong> to Applications, and open it.</li>
+            <li>Click the island or menu bar pill → <strong>Prefs… (⌘,)</strong>. Enter your proxy URL and select the file with your <code>LITELLM_API_KEY</code>.</li>
+            <li>Click <strong>Test Connection</strong>, then <strong>Save</strong>.</li>
+          </ol>
+          <details class="checksum">
+            <summary>Download notes and checksum</summary>
+            <p>Version 2.4 is not notarized. If macOS blocks the first launch, review the warning in System Settings → Privacy &amp; Security.</p>
+            <p><a href="downloads/TokenBurn.zip.sha256" download>Download SHA-256 checksum</a></p>
+            <code id="sha-line">3f6d19eee22140ca57c525fea5a1972bfa4befbd99ce63e3325ba182babfced4</code>
+          </details>
+        </div>
       </div>
     </section>
   </main>
@@ -413,305 +487,419 @@
     });
   })();
   </script>
+
   <script>
   (function () {
     "use strict";
     var $ = function (id) { return document.getElementById(id); };
-    var demo = $("tbDemo");
-    if (!demo) return;
-    var pill = $("tbPill"), menu = $("tbMenu"), bolt = $("tbBolt");
+    var params = new URLSearchParams(window.location.search);
     var reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-    // Demo data: deterministic per-period numbers, one entry per cycle step.
-    var PERIODS = [
-      {
-        label: "1 DAY", total: "225.3M tok", burned: 0.07, reqs: "923", local: "153.4M local",
-        range: "Dec 13 → Dec 13", peak: "Peak: Dec 13 · 225.3M tok · top: Antigravity",
-        list: 154, top: "Antigravity",
-        bars: [[0.22,0.68]],
-        models: [
-          ["gemini-4-hydrogen-tiered-high", "65.4M", "local", 100],
-          ["GLM-5.3", "56.9M", "$0.04", 87],
-          ["gemini-4-hydrogen", "40.0M", "local", 61],
-          ["gemini-4-carbon", "27.7M", "local", 42],
-          ["gemini-4-neon", "16.1M", "local", 25]
-        ],
-        apps: [["Antigravity", 46], ["Raina Hermes", 22], ["Minerva", 15], ["Factory Droid", 11], ["Other", 6]]
-      },
-      {
-        label: "1 WEEK", total: "18.76B tok", burned: 12.49, reqs: "167.7k", local: "1.97B local",
-        range: "Dec 6 → Dec 12", peak: "Peak: Dec 9 · 4.51B tok · top: Factory Droid",
-        list: 6788, top: "Factory Droid",
-        bars: [[0.18,0],[0.36,0.11],[0.24,0],[0.82,0],[0.58,0.03],[0.44,0.28],[0.42,0.19]],
-        models: [
-          ["gemini-4-neon", "936.2M", "local", 100],
-          ["GLM-5.3", "814.0M", "$0.47", 87],
-          ["gemini-4-hydrogen", "631.9M", "local", 67],
-          ["GLM-5.3-Flash", "367.9M", "$0.16", 39],
-          ["claude-sonnet-5-5-low", "138.6M", "local", 15]
-        ],
-        apps: [["Factory Droid", 40], ["Raina Hermes", 14], ["Antigravity", 10], ["personal", 5], ["Other", 31]]
-      },
-      {
-        label: "1 MONTH", total: "58.45B tok", burned: 64.44, reqs: "554.5k", local: "1.98B local",
-        range: "Nov 13 → Dec 12", peak: "Peak: Dec 2 · 4.59B tok · top: Factory Droid",
-        list: 39399, top: "Factory Droid",
-        bars: [[0.35,0],[0.42,0],[0.20,0],[0.32,0],[0.41,0],[0.20,0],[0.22,0],[0.38,0],[0.55,0],[0.71,0],[0.62,0],[0.88,0],[0.25,0],[0.64,0.14]],
-        models: [
-          ["GLM-5.3", "7.64B", "$9.53", 100],
-          ["GLM-5.3-Flash", "5.96B", "$3.57", 78],
-          ["gemini-4-neon", "936.2M", "local", 12],
-          ["gemini-4-hydrogen", "622.7M", "local", 8],
-          ["GLM-5.3-Flash-low", "571.8M", "$0.35", 7]
-        ],
-        apps: [["Factory Droid", 28], ["Minerva", 18], ["Raina Hermes", 15], ["Antigravity", 3], ["Other", 36]]
-      },
-      {
-        label: "1 YEAR", total: "95.35B tok", burned: 776.90, reqs: "1.03M", local: "2.05B local",
-        range: "Dec 13 → Dec 12", peak: "Peak: Dec 2 · 4.59B tok · top: Factory Droid",
-        list: 39438, top: "Factory Droid",
-        bars: [[0.22,0],[0.28,0],[0.34,0],[0.30,0],[0.40,0],[0.48,0],[0.44,0],[0.52,0],[0.58,0],[0.62,0],[0.70,0],[0.80,0],[0.84,0.06],[0.72,0.14]],
-        models: [
-          ["GLM-5.3", "7.64B", "$9.53", 100],
-          ["GLM-5.3-Flash", "5.96B", "$3.57", 78],
-          ["gemini-4-neon", "936.2M", "local", 12],
-          ["gemini-4-hydrogen", "631.9M", "local", 8],
-          ["GLM-5.3-Flash-low", "571.8M", "$0.35", 7]
-        ],
-        apps: [["Factory Droid", 24], ["Minerva", 16], ["Raina Hermes", 13], ["Antigravity", 3], ["Other", 44]]
+    // ---------- Intro Overlay ----------
+    var intro = $("introOverlay");
+    var stageParam = params.get("stage");
+    var skipIntro = params.get("skipIntro") === "1" || reduce;
+    var introTimer = null;
+
+    function hideIntro(immediate) {
+      if (!intro) return;
+      if (introTimer) {
+        clearTimeout(introTimer);
+        introTimer = null;
       }
-    ];
-    var idx = 0; // open on 1 Day
-
-    // Burn tiers: calm (<$1/hr), warm ($1–$5/hr), hot ($5+/hr), like the real pill.
-    var TIERS = [
-      { cls: "t-calm", toks: [128, 300], rate: [0.0006, 0.0008] },
-      { cls: "t-warm", toks: [390, 640], rate: [0.0040, 0.0047] },
-      { cls: "t-hot", toks: [1000, 1500], rate: [0.0050, 0.0058] }
-    ];
-    var tier = 0, tok = 209, rate = 0.00067; // seeded to match the static copy
-
-    function rand(a, b) { return a + Math.random() * (b - a); }
-    function fmtToks(n) {
-      return (n >= 1000 ? (n / 1000).toFixed(1) + "k" : String(Math.round(n))) + " tok/s";
-    }
-    function fmtCost(n) { return "$" + n.toFixed(2) + "/hr"; }
-
-    function setPill() {
-      pill.classList.remove("t-calm", "t-warm", "t-hot");
-      pill.classList.add(TIERS[tier].cls);
-      var r = fmtToks(tok), c = fmtCost(tok * rate);
-      $("tbRate").textContent = r;
-      $("tbCost").textContent = c;
-      if ($("tbPopRate")) $("tbPopRate").textContent = r + " · " + c;
-    }
-
-    function tickPill(forceTier) {
-      if (forceTier !== undefined) {
-        tier = forceTier;
-      } else {
-        var roll = Math.random();
-        tier = roll < 0.72 ? 0 : roll < 0.95 ? 1 : 2;
+      if (immediate) {
+        intro.hidden = true;
+        intro.classList.remove("is-fading");
+        return;
       }
-      var t = TIERS[tier];
-      if (tok < t.toks[0] || tok > t.toks[1]) tok = rand(t.toks[0], t.toks[1]);
-      else tok = Math.max(t.toks[0], Math.min(t.toks[1], tok + rand(-16, 16)));
-      rate = rand(t.rate[0], t.rate[1]);
-      setPill();
+      intro.classList.add("is-fading");
+      setTimeout(function () {
+        intro.hidden = true;
+      }, 430);
     }
 
-    bolt.addEventListener("click", function (e) {
+    function playIntro() {
+      if (!intro) return;
+      intro.hidden = false;
+      intro.classList.remove("is-fading");
+      // Restart CSS animations cleanly
+      var logo = intro.querySelector(".intro-logo");
+      var word = intro.querySelector(".intro-wordmark");
+      if (logo) { logo.style.animation = "none"; void logo.offsetWidth; logo.style.animation = ""; }
+      if (word) { word.style.animation = "none"; void word.offsetWidth; word.style.animation = ""; }
+      if (introTimer) clearTimeout(introTimer);
+      introTimer = setTimeout(function () { hideIntro(false); }, 1050);
+    }
+
+    if (stageParam === "intro") {
+      intro.hidden = false;
+      intro.addEventListener("click", function () { hideIntro(false); });
+    } else if (skipIntro) {
+      hideIntro(true);
+    } else {
+      introTimer = setTimeout(function () { hideIntro(false); }, 1050);
+      intro.addEventListener("click", function () { hideIntro(false); });
+    }
+
+    $("replayIntroBtn").addEventListener("click", playIntro);
+
+    // ---------- Demo Dataset ----------
+    var DATA = {
+      "1D": {
+        total: "4.2M tok", burned: "$1.84", direct: "$14.20", saved: "7.7× cache-aware saved",
+        speed: "382 tok/s", reqs: "1,428", budget: "$84.10 / $250", budgetPct: 34, peak: "Peak $0.42",
+        bars: [[26,8],[34,12],[48,14],[38,10],[62,16],[54,14],[76,18],[64,14],[82,12],[70,10],[58,12],[86,14]],
+        curve: [0.08, 0.14, 0.11, 0.24, 0.19, 0.34, 0.28, 0.42, 0.31, 0.22, 0.26, 0.38],
+        models: [
+          { name: "GLM-5.3-Flash", pct: 64, val: "2.7M" },
+          { name: "claude-sonnet-5", pct: 22, val: "920K" },
+          { name: "gpt-5.6", pct: 9, val: "380K" },
+          { name: "Kimi-K3", pct: 5, val: "200K" }
+        ]
+      },
+      "1W": {
+        total: "31.4M tok", burned: "$18.42", direct: "$142.80", saved: "7.8× cache-aware saved",
+        speed: "410 tok/s", reqs: "11,290", budget: "$84.10 / $250", budgetPct: 34, peak: "Peak $3.64",
+        bars: [[42,10],[56,12],[48,14],[68,16],[74,14],[60,12],[88,12],[72,14],[64,12],[78,10],[84,12],[92,8]],
+        curve: [1.4, 2.1, 1.8, 2.9, 3.64, 2.4, 2.7, 3.1, 2.2, 2.8, 3.2, 2.9],
+        models: [
+          { name: "GLM-5.3-Flash", pct: 58, val: "18.2M" },
+          { name: "claude-sonnet-5", pct: 24, val: "7.5M" },
+          { name: "gpt-5.6", pct: 11, val: "3.5M" },
+          { name: "Kimi-K3", pct: 7, val: "2.2M" }
+        ]
+      },
+      "1M": {
+        total: "138.6M tok", burned: "$84.10", direct: "$648.50", saved: "7.7× cache-aware saved",
+        speed: "394 tok/s", reqs: "48,920", budget: "$84.10 / $250", budgetPct: 34, peak: "Peak $6.18",
+        bars: [[38,10],[44,12],[52,14],[60,12],[70,16],[66,14],[74,12],[80,14],[68,12],[76,12],[86,10],[90,10]],
+        curve: [2.1, 2.8, 3.4, 4.2, 3.9, 5.1, 4.6, 6.18, 4.8, 3.7, 4.4, 5.3],
+        models: [
+          { name: "GLM-5.3-Flash", pct: 61, val: "84.5M" },
+          { name: "claude-sonnet-5", pct: 21, val: "29.1M" },
+          { name: "gpt-5.6", pct: 12, val: "16.6M" },
+          { name: "Kimi-K3", pct: 6, val: "8.4M" }
+        ]
+      },
+      "1Y": {
+        total: "692.0M tok", burned: "$412.60", direct: "$3,180.00", saved: "7.7× cache-aware saved",
+        speed: "368 tok/s", reqs: "231,400", budget: "$84.10 / $250", budgetPct: 34, peak: "Peak $58.40",
+        bars: [[24,8],[32,10],[40,10],[48,12],[56,14],[62,12],[68,14],[74,12],[78,12],[84,12],[88,10],[94,6]],
+        curve: [18, 22, 26, 31, 35, 38, 42, 49, 44, 52, 55, 58.4],
+        models: [
+          { name: "GLM-5.3-Flash", pct: 59, val: "408M" },
+          { name: "claude-sonnet-5", pct: 23, val: "159M" },
+          { name: "gpt-5.6", pct: 11, val: "76M" },
+          { name: "Kimi-K3", pct: 7, val: "49M" }
+        ]
+      }
+    };
+
+    var APPS = [
+      { name: "Antigravity", icon: "icons/antigravity.png", share: "48%", spend: "$0.88" },
+      { name: "Factory Droid", icon: "icons/factory.png", share: "29%", spend: "$0.53" },
+      { name: "Hermes", icon: "icons/hermes.png", share: "15%", spend: "$0.28" },
+      { name: "Codex", icon: "icons/codex.png", share: "8%", spend: "$0.15" }
+    ];
+
+    var currentPeriod = "1D";
+    var currentMode = "island"; // island | drawer | pill | app
+    var currentTheme = "light"; // light | dark | ember
+
+    var macScreen = $("macScreen");
+    var islandWrap = $("islandWrap");
+    var islandDrawer = $("islandDrawer");
+    var macMenuPill = $("macMenuPill");
+    var macPopover = $("macPopover");
+    var nativeApp = $("nativeApp");
+
+    function setTheme(theme) {
+      currentTheme = theme;
+      macScreen.setAttribute("data-theme", theme);
+      document.querySelectorAll("[data-theme-btn]").forEach(function (btn) {
+        btn.setAttribute("aria-pressed", btn.getAttribute("data-theme-btn") === theme ? "true" : "false");
+      });
+      renderAppChart();
+    }
+
+    function setMode(mode) {
+      currentMode = mode;
+      var showIsland = mode === "island" || mode === "drawer";
+      islandWrap.hidden = !showIsland;
+      islandDrawer.hidden = mode !== "drawer";
+      macMenuPill.hidden = showIsland;
+      macPopover.hidden = mode !== "pill";
+      nativeApp.hidden = mode !== "app";
+
+      var activeCtrl = mode === "drawer" ? "island" : mode;
+      document.querySelectorAll("[data-mode]").forEach(function (btn) {
+        btn.setAttribute("aria-pressed", btn.getAttribute("data-mode") === activeCtrl ? "true" : "false");
+      });
+    }
+
+    function renderPeriod() {
+      var d = DATA[currentPeriod];
+      // Sync segmented buttons
+      document.querySelectorAll("#popPeriodSeg button, #appPeriodSeg button").forEach(function (b) {
+        b.setAttribute("aria-selected", b.getAttribute("data-p") === currentPeriod ? "true" : "false");
+      });
+
+      // Popover
+      $("popTotal").textContent = d.total;
+      $("popCost").textContent = d.burned;
+      $("popBudgetLabel").textContent = d.budget;
+      $("popBudgetFill").style.width = d.budgetPct + "%";
+
+      var barsHtml = d.bars.map(function (pair) {
+        return '<div class="pop-bar"><span class="p-local" style="height:' + pair[1] + '%"></span><span class="p-proxy" style="height:' + pair[0] + '%"></span></div>';
+      }).join("");
+      $("popBars").innerHTML = barsHtml;
+
+      $("popModels").innerHTML = d.models.map(function (m) {
+        return '<div class="pop-model-row"><span class="pop-model-name">' + m.name + '</span><span class="pop-model-track"><span class="pop-model-fill" style="width:' + m.pct + '%"></span></span><span>' + m.pct + '%</span></div>';
+      }).join("");
+
+      // Native App
+      $("kpiBurned").textContent = d.burned;
+      $("kpiTok").textContent = d.total.replace(" tok", " output tok");
+      $("kpiDirect").textContent = d.direct;
+      $("kpiSaved").textContent = d.saved;
+      $("kpiSpeed").textContent = d.speed;
+      $("kpiReqs").textContent = d.reqs;
+      $("chartTitle").textContent = "Daily Burn · " + currentPeriod;
+      $("peakBadge").textContent = d.peak;
+
+      $("appAppsList").innerHTML = APPS.map(function (a) {
+        return '<div class="mini-row"><span class="mini-id"><img src="' + a.icon + '" alt="">' + a.name + '</span><span class="mini-num">' + a.share + ' · ' + a.spend + '</span></div>';
+      }).join("");
+
+      $("appModelsList").innerHTML = d.models.map(function (m) {
+        return '<div class="mini-row"><span class="mini-id">' + m.name + '</span><span class="mini-num">' + m.val + ' · ' + m.pct + '%</span></div>';
+      }).join("");
+
+      renderAppChart();
+    }
+
+    function renderAppChart() {
+      var svg = $("appChartSvg");
+      if (!svg) return;
+      var pts = DATA[currentPeriod].curve;
+      var max = Math.max.apply(null, pts) * 1.15;
+      var w = 640, h = 120, padX = 14, padY = 14;
+      var stepX = (w - padX * 2) / (pts.length - 1);
+      var coords = pts.map(function (v, i) {
+        return {
+          x: padX + i * stepX,
+          y: h - padY - (v / max) * (h - padY * 2)
+        };
+      });
+
+      var pathD = "M " + coords[0].x.toFixed(1) + " " + coords[0].y.toFixed(1);
+      for (var i = 0; i < coords.length - 1; i++) {
+        var cx = (coords[i].x + coords[i + 1].x) / 2;
+        pathD += " C " + cx.toFixed(1) + " " + coords[i].y.toFixed(1) + ", " + cx.toFixed(1) + " " + coords[i + 1].y.toFixed(1) + ", " + coords[i + 1].x.toFixed(1) + " " + coords[i + 1].y.toFixed(1);
+      }
+      var areaD = pathD + " L " + coords[coords.length - 1].x.toFixed(1) + " " + (h - 6) + " L " + coords[0].x.toFixed(1) + " " + (h - 6) + " Z";
+      var avgY = coords.reduce(function (acc, c) { return acc + c.y; }, 0) / coords.length;
+
+      var stroke = currentTheme === "ember" ? "#f97316" : (currentTheme === "dark" ? "#60a5fa" : "#0117be");
+      var gradTop = currentTheme === "ember" ? "rgba(249,115,22,0.34)" : (currentTheme === "dark" ? "rgba(96,165,250,0.34)" : "rgba(1,23,190,0.22)");
+      var gridColor = currentTheme === "light" ? "rgba(10,15,50,0.08)" : "rgba(255,255,255,0.1)";
+
+      var circles = coords.map(function (c) {
+        return '<circle cx="' + c.x.toFixed(1) + '" cy="' + c.y.toFixed(1) + '" r="3.2" fill="' + stroke + '"/>';
+      }).join("");
+
+      svg.innerHTML =
+        '<defs><linearGradient id="tbAreaGrad" x1="0" y1="0" x2="0" y2="1">' +
+        '<stop offset="0%" stop-color="' + gradTop + '"/><stop offset="100%" stop-color="rgba(1,23,190,0)"/>' +
+        '</linearGradient></defs>' +
+        '<line x1="' + padX + '" y1="' + avgY.toFixed(1) + '" x2="' + (w - padX) + '" y2="' + avgY.toFixed(1) + '" stroke="' + gridColor + '" stroke-dasharray="4 4"/>' +
+        '<path d="' + areaD + '" fill="url(#tbAreaGrad)"/>' +
+        '<path d="' + pathD + '" fill="none" stroke="' + stroke + '" stroke-width="2.5" stroke-linecap="round"/>' +
+        circles;
+    }
+
+    // ---------- Sparkline & Live Pulse ----------
+    var sparkWrap = $("islandSpark");
+    var sparkHeights = [38, 62, 50, 78, 92, 68, 54, 84, 96, 72, 60, 88];
+    sparkWrap.innerHTML = sparkHeights.map(function (h) {
+      return '<span style="height:' + h + '%"></span>';
+    }).join("");
+
+    var liveTick = 0;
+    var liveRates = [
+      { tps: 382, hr: "$0.08/hr", a1: 214, a2: 112, a3: 56, active: ["antigravity", "factory"] },
+      { tps: 416, hr: "$0.09/hr", a1: 228, a2: 124, a3: 64, active: ["antigravity", "hermes"] },
+      { tps: 358, hr: "$0.07/hr", a1: 194, a2: 108, a3: 56, active: ["factory", "hermes"] },
+      { tps: 441, hr: "$0.10/hr", a1: 248, a2: 132, a3: 61, active: ["antigravity", "factory", "hermes"] }
+    ];
+
+    function updateLive() {
+      var st = liveRates[liveTick % liveRates.length];
+      liveTick++;
+      $("islandTps").textContent = st.tps + " tok/s";
+      $("islandRate").textContent = st.hr;
+      $("pillTps").textContent = st.tps + " tok/s";
+      $("pillRate").textContent = st.hr;
+      $("drawerApp1").textContent = st.a1 + " tok/s";
+      $("drawerApp2").textContent = st.a2 + " tok/s";
+      $("drawerApp3").textContent = st.a3 + " tok/s";
+
+      document.querySelectorAll("#islandLogos .app-orbit").forEach(function (el) {
+        var name = el.getAttribute("data-app");
+        el.classList.toggle("is-pulsing", st.active.indexOf(name) !== -1);
+      });
+
+      var bars = sparkWrap.querySelectorAll("span");
+      bars.forEach(function (b, idx) {
+        var h = 32 + ((idx * 17 + liveTick * 23) % 66);
+        b.style.height = h + "%";
+      });
+    }
+
+    // ---------- Draggable Snap-to-Grid Dynamic Island ----------
+    var dragging = false;
+    var dragMoved = false;
+    var startX = 0, startY = 0, origLeft = 0, origTop = 0;
+
+    $("islandPill").addEventListener("pointerdown", function (e) {
+      if (e.target.closest("button")) return;
+      dragging = true;
+      dragMoved = false;
+      islandWrap.classList.add("is-dragging");
+      var desktopRect = $("macDesktop").getBoundingClientRect();
+      var wrapRect = islandWrap.getBoundingClientRect();
+      origLeft = wrapRect.left - desktopRect.left + wrapRect.width / 2;
+      origTop = wrapRect.top - desktopRect.top;
+      startX = e.clientX;
+      startY = e.clientY;
+      islandWrap.style.left = origLeft + "px";
+      islandWrap.style.top = origTop + "px";
+      $("islandPill").setPointerCapture(e.pointerId);
+    });
+
+    $("islandPill").addEventListener("pointermove", function (e) {
+      if (!dragging) return;
+      var dx = e.clientX - startX;
+      var dy = e.clientY - startY;
+      if (Math.abs(dx) > 4 || Math.abs(dy) > 4) dragMoved = true;
+      var desktopRect = $("macDesktop").getBoundingClientRect();
+      var minX = 160, maxX = desktopRect.width - 160;
+      var minY = 8, maxY = desktopRect.height - 90;
+      var nx = Math.max(minX, Math.min(maxX, origLeft + dx));
+      var ny = Math.max(minY, Math.min(maxY, origTop + dy));
+      islandWrap.style.left = nx + "px";
+      islandWrap.style.top = ny + "px";
+    });
+
+    $("islandPill").addEventListener("pointerup", function () {
+      if (!dragging) return;
+      dragging = false;
+      islandWrap.classList.remove("is-dragging");
+      if (!dragMoved) {
+        setMode(currentMode === "drawer" ? "island" : "drawer");
+        return;
+      }
+      // Magnetic snap to Top Left / Top Center / Top Right
+      var desktopRect = $("macDesktop").getBoundingClientRect();
+      var curLeft = parseFloat(islandWrap.style.left) || desktopRect.width / 2;
+      var ratio = curLeft / desktopRect.width;
+      var snapLeft = ratio < 0.34 ? "24%" : (ratio > 0.66 ? "76%" : "50%");
+      islandWrap.style.left = snapLeft;
+      islandWrap.style.top = "12px";
+    });
+
+    // ---------- Controls Wiring ----------
+    $("islandDrawerBtn").addEventListener("click", function (e) {
       e.stopPropagation();
-      tickPill((tier + 1) % TIERS.length);
+      setMode(currentMode === "drawer" ? "island" : "drawer");
     });
 
-    // Popover open/close with spring.
-    function setMenu(open) {
-      menu.classList.toggle("open", open);
-      pill.setAttribute("aria-expanded", open ? "true" : "false");
-      if (!open) showMenuView();
-    }
-    pill.addEventListener("click", function () {
-      setMenu(!menu.classList.contains("open"));
-    });
-    pill.addEventListener("keydown", function (e) {
-      if (e.key === "Enter" || e.key === " " || e.key === "Spacebar") {
-        e.preventDefault();
-        setMenu(!menu.classList.contains("open"));
-      }
-    });
-    document.addEventListener("keydown", function (e) {
-      if (e.key === "Escape") setMenu(false);
-    });
-    demo.addEventListener("click", function (e) {
-      if (e.target.closest(".tb-menu") || e.target.closest(".tb-pill")) return;
-      setMenu(false);
+    $("islandExpandBtn").addEventListener("click", function (e) {
+      e.stopPropagation();
+      setMode("app");
     });
 
-    // Stacked CoreGraphics-parity bars (proxy amber + local emerald cap).
-    var spark = $("tbSpark");
-
-    function setSpark(p) {
-      spark.textContent = "";
-      var peak = -1, best = -1;
-      p.bars.forEach(function (pair, i) {
-        var tot = pair[0] + pair[1];
-        if (tot > best) { best = tot; peak = i; }
-      });
-      p.bars.forEach(function (pair, i) {
-        var bar = document.createElement("span");
-        bar.className = "sbar" + (i === peak ? " peak" : "");
-        var tot = Math.min(1, pair[0] + pair[1]);
-        var loc = pair[1] > 0 && tot > 0 ? Math.min(100, Math.round(pair[1] / tot * 100)) : 0;
-        bar.style.height = Math.max(8, Math.round(tot * 100)) + "%";
-        if (loc > 0) {
-          var cap = document.createElement("i");
-          cap.className = "slocal";
-          cap.style.height = loc + "%";
-          bar.appendChild(cap);
-        }
-        spark.appendChild(bar);
-      });
-    }
-
-    // Top models per period with proportional amber fill bars.
-    var models = $("tbModels");
-
-    function setModels(p) {
-      models.textContent = "";
-      var head = document.createElement("div");
-      head.className = "mod-head";
-      head.innerHTML = "<span>TOP MODELS</span><span>TOKENS · SPEND</span>";
-      models.appendChild(head);
-      p.models.forEach(function (m, i) {
-        var row = document.createElement("div");
-        row.className = "mrow enter";
-        row.style.animationDelay = (i * 35) + "ms";
-        var fill = document.createElement("span");
-        fill.className = "mfill";
-        fill.style.width = m[3] + "%";
-        var name = document.createElement("span");
-        name.className = "m-name";
-        name.textContent = m[0];
-        var tokCell = document.createElement("span");
-        tokCell.className = "m-tok";
-        tokCell.textContent = m[1];
-        var spCell = document.createElement("span");
-        spCell.className = "m-sp" + (m[2] === "local" ? " loc" : "");
-        spCell.textContent = m[2];
-        row.appendChild(fill);
-        row.appendChild(name);
-        row.appendChild(tokCell);
-        row.appendChild(spCell);
-        models.appendChild(row);
-      });
-    }
-
-    // Dashboard (Direct API list price vs. actual burned + app bars).
-    function setDash(p) {
-      $("tbList").textContent = "$" + p.list.toLocaleString("en-US");
-      $("tbBurnedNum").textContent = "$" + p.burned.toFixed(2);
-      $("tbSaved").textContent = (Math.floor((1 - p.burned / p.list) * 1000) / 10) + "% saved";
-      $("tbSavingsFill").style.width = Math.max(7, (p.burned / p.list) * 100) + "%";
-      var apps = $("tbApps");
-      apps.textContent = "";
-      p.apps.forEach(function (a) {
-        var row = document.createElement("div");
-        row.className = "app";
-        var name = document.createElement("span"); name.className = "a-name"; name.textContent = a[0];
-        var track = document.createElement("span"); track.className = "a-track";
-        var fill = document.createElement("span"); fill.className = "a-fill"; fill.style.width = a[1] + "%";
-        track.appendChild(fill);
-        var pct = document.createElement("span"); pct.className = "a-pct"; pct.textContent = a[1] + "%";
-        row.appendChild(name); row.appendChild(track); row.appendChild(pct);
-        apps.appendChild(row);
-      });
-    }
-
-    function applyPeriod() {
-      var p = PERIODS[idx];
-      $("tbPeriod").textContent = p.label;
-      $("tbTotal").textContent = p.total;
-      $("tbBurned").textContent = "$" + p.burned.toFixed(2) + " burned";
-      $("tbReqs").textContent = p.reqs + " reqs";
-      $("tbLocal").textContent = p.local;
-      $("tbRange").textContent = p.range;
-      $("tbDetail").textContent = p.peak;
-      document.querySelectorAll("#tbSeg button").forEach(function (b, i) {
-        b.classList.toggle("on", i === idx);
-      });
-      setSpark(p);
-      setModels(p);
-      setDash(p);
-    }
-
-    $("tbSeg").addEventListener("click", function (ev) {
-      var btn = ev.target.closest("button[data-idx]");
-      if (!btn) return;
-      idx = Number(btn.getAttribute("data-idx"));
-      applyPeriod();
+    $("islandToPillBtn").addEventListener("click", function (e) {
+      e.stopPropagation();
+      setMode("pill");
     });
 
-    // Dashboard <-> popover view swap.
-    var dashBody = $("tbDashBody"), menuBody = $("tbMenuBody");
-
-    function showMenuView() {
-      dashBody.hidden = true;
-      menuBody.hidden = false;
-      menu.classList.remove("dash-mode");
-    }
-    $("tbDashBtn").addEventListener("click", function () {
-      menuBody.hidden = true;
-      dashBody.hidden = false;
-      menu.classList.add("dash-mode");
-    });
-    $("tbBack").addEventListener("click", showMenuView);
-
-    // Refresh: flash + reset the polled counter.
-    var polled = 0;
-    $("tbRefreshBtn").addEventListener("click", function () {
-      var btn = $("tbRefreshBtn");
-      btn.classList.add("is-spin");
-      setTimeout(function () {
-        btn.classList.remove("is-spin");
-        polled = 0;
-        $("tbPolled").textContent = "0s";
-      }, 700);
+    macMenuPill.addEventListener("click", function () {
+      macPopover.hidden = !macPopover.hidden;
     });
 
-    // Copy: clipboard write when allowed, flash feedback.
-    $("tbCopyBtn").addEventListener("click", function () {
-      var p = PERIODS[idx];
-      var text = "TokenBurn — Tokens burned · " + p.label + ": " + p.total +
-        " · $" + p.burned.toFixed(2) + " · " + p.reqs + " reqs · top app: " + p.top;
-      try { navigator.clipboard.writeText(text); } catch (err) { /* demo frame */ }
-      var btn = $("tbCopyBtn");
+    $("popToIslandBtn").addEventListener("click", function () { setMode("island"); });
+    $("popExpandBtn").addEventListener("click", function () { setMode("app"); });
+    $("appCloseBtn").addEventListener("click", function () { setMode("island"); });
+    $("appToIslandBtn").addEventListener("click", function () { setMode("island"); });
+    $("appToPillBtn").addEventListener("click", function () { setMode("pill"); });
+
+    $("spikeAlertBtn").addEventListener("click", function () {
+      var btn = $("spikeAlertBtn");
+      var on = btn.classList.toggle("is-active");
+      btn.textContent = on ? "Spike Alerts ✓" : "Spike Alerts Off";
+    });
+
+    $("drawerPrefsBtn").addEventListener("click", function () { setMode("app"); });
+    $("popPrefsBtn").addEventListener("click", function () { setMode("app"); });
+
+    $("popCopyBtn").addEventListener("click", function () {
+      var d = DATA[currentPeriod];
+      var text = "TokenBurn (" + currentPeriod + "): " + d.total + " · " + d.burned + " · " + d.speed;
+      try { navigator.clipboard.writeText(text); } catch (err) { /* ignore */ }
+      var btn = $("popCopyBtn");
       btn.textContent = "✓";
-      setTimeout(function () {
-        btn.textContent = "⧉";
-      }, 800);
+      setTimeout(function () { btn.textContent = "⧉"; }, 800);
     });
 
-    // Clock in the menu bar.
+    $("popRefreshBtn").addEventListener("click", updateLive);
+
+    document.querySelectorAll("#popPeriodSeg button, #appPeriodSeg button").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        currentPeriod = btn.getAttribute("data-p");
+        renderPeriod();
+      });
+    });
+
+    document.querySelectorAll("[data-mode]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        setMode(btn.getAttribute("data-mode"));
+      });
+    });
+
+    document.querySelectorAll("[data-theme-btn]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        setTheme(btn.getAttribute("data-theme-btn"));
+      });
+    });
+
     function tickClock() {
       var d = new Date();
       var h = d.getHours() % 12 || 12;
       var m = (d.getMinutes() < 10 ? "0" : "") + d.getMinutes();
-      $("tbClock").textContent = h + ":" + m + (d.getHours() < 12 ? " AM" : " PM");
+      $("macClock").textContent = h + ":" + m + (d.getHours() < 12 ? " AM" : " PM");
     }
 
-    applyPeriod();
-    setPill();
+    // Apply initial query params
+    var initMode = params.get("mode");
+    var initTheme = params.get("theme");
+    if (initTheme === "dark" || initTheme === "ember" || initTheme === "light") {
+      currentTheme = initTheme;
+    }
+    if (initMode === "drawer" || initMode === "pill" || initMode === "app" || initMode === "island") {
+      currentMode = initMode;
+    }
+
+    setTheme(currentTheme);
+    renderPeriod();
+    setMode(currentMode);
     tickClock();
-    setMenu(true); // dropdown open by default, like the hero promise
 
     if (!reduce) {
-      setInterval(tickPill, 1800);
+      setInterval(updateLive, 2200);
       setInterval(tickClock, 20000);
-      setInterval(function () {
-        polled = polled + 1 >= 60 ? 0 : polled + 1;
-        $("tbPolled").textContent = polled + "s";
-      }, 1000);
     }
   })();
   </script>
