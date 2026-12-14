@@ -57,7 +57,7 @@ from datetime import datetime, timedelta, timezone
 UTC = timezone.utc
 
 # --- Constants mirrored from Config in main.swift -----------------------------
-BASE_URL = os.environ.get("LITELLM_BASE_URL") or "http://litellm-aiswe.query.prod.telnyx.io:4000"
+BASE_URL = os.environ.get("LITELLM_BASE_URL") or "http://localhost:4000"
 ENV_FILE = os.path.join(os.path.expanduser("~"), ".hermes", ".env")
 CACHE_PATH = "/tmp/tokenburn_replay.json"
 FETCH_WINDOW_S = 7200.0      # replay fetch window (task spec: last 2 hours)
@@ -91,6 +91,10 @@ def utc_str(when, fmt=DISP_FMT):
 # --- Formatting (ports of fmt / bigFmt) ---------------------------------------
 def big_fmt(n):
     """Port of bigFmt(_:)."""
+    if n >= 999_995_000_000_000:
+        return "%.2fP" % (n / 1_000_000_000_000_000)
+    if n >= 999_995_000_000:
+        return "%.2fT" % (n / 1_000_000_000_000)
     if n >= 950_000_000:
         return "%.2fB" % (n / 1_000_000_000)
     if n >= 999_950:

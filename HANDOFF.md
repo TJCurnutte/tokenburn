@@ -1,17 +1,14 @@
-# HANDOFF — TokenBurn `litellm-theme` branch (2026-12-13, antigravity)
+# HANDOFF — TokenBurn `v2.2-cohort-fixes` (2026-12-14, antigravity)
 
-**State:** SHIPPED as v2.1 (2026-12-13): merged to main, `./build.sh --release`, pushed, site deployed via `vercel deploy --prod` (site is NOT git-connected; deploy manually). Ember stays the default.
+**State:** Committed & verified on branch `v2.2-cohort-fixes` (NOT yet merged to `main`, NOT yet built into `~/Applications`, NOT yet deployed to Vercel, and `local.tokenburn` `UserDefaults` untouched — awaiting Travis's `ask_question` approval).
 
-## What changed (main.swift)
-- `TBTheme` (ember | litellm), persisted at UserDefaults `theme`; `TOKENBURN_THEME` env overrides.
-- `TB` tokens are theme-aware; brand uses go through `accent*`/`accentText`/`localSeries`; amber/rose stay semantic (warnings).
-- LiteLLM theme: LiteLLM Blue #0117BE fills, navy surfaces, "LiteLLM" header badge, sentence-case card titles,
-  table-style Top models (MODEL/TOKENS/SPEND header, hairline dividers, thin usage bars), blue menu-bar bolt,
-  dashboard variant `DashboardServer.dashboardHTMLLiteLLM` (derived from the Ember page).
-- Prefs window: Theme popup (staged, applied on Save → `PopoverController.rebuildContent()`).
-- Fix: app chips pin their width (single-chip rows no longer stretch).
-- Design-QA hook: `TOKENBURN_RENDER=/x.png [TOKENBURN_THEME=litellm] TokenBurn` renders the popover fixture to PNG and exits;
-  `.html` path writes the themed dashboard page.
+## What changed in v2.2 (resolving all cohort P1/P2/P3 findings + first-party LiteLLM features)
+- **Legal & Brand:** Added `MIT` `LICENSE`, `CHANGELOG.md`, `for LiteLLM` outlined compatibility pill (dropped `🚅` co-brand lockup), and explicit independence + BerriAI trademark disclaimer across `README.md`, `site/index.html`, `site/index.md`, and `site/llms.txt`.
+- **First-Party LiteLLM `/key/info` & Scoping:** Automatic `GET /key/info` virtual-key budget burn-down bar (`Budget (7d) $spend / $max_budget`), reset countdown, `RPM`/`TPM` headroom (`BudgetStripView`), and `Prefs… → Proxy Scope` (`All accessible logs` vs `Mine only` filtering `/spend/logs/ui` and `/user/daily/activity` by `user_id`).
+- **3 Themes (`Ember`, `LiteLLM Dark`, `LiteLLM Light`):** Refined neutral dark-slate `LiteLLM Dark` (`#090b10` / `#111420` + `#0117BE`), new `LiteLLM Light` (`#f1f5f9` / `#ffffff` + `#0117BE`) with matching `⌘D` dashboard, taller `26pt` table rows, `T`/`P` `bigFmt` + `compactMoney`, ghost utility footer, immediate status-bar bolt refresh on `Save` (`lastStatusTitle = ""`), `NSColor.labelColor` in `PrefsEditor`, and macOS `Increase Contrast` / `Reduce Transparency` support.
+- **CPU, Polling & Security:** Narrowed fast-poll `lookback` (`420s` → `120s`), added fleet-safe jittered `5s` idle cadence (`1s` when streaming or popover open), gated `.userInitiated` activity assertions on `popoverOpen`, dirty-checked status-bar tooltip/AX updates, split HTTP `401` vs `403` (`get_spend_routes`), stripped internal Telnyx `defaultBaseURL` (now `http://localhost:4000` with `LITELLM_BASE_URL` env/envFile fallback), externalized custom apps via `~/.config/tokenburn/apps.json`, hardened `127.0.0.1:48321` against DNS-rebinding (`Host` header check + CSP/nosniff/DENY), and added site CSP.
+- **Release Packaging & CI:** `build.sh` uses `ditto -c -k --norsrc --keepParent` (asserts zero `._*` AppleDouble entries), writes filename-only `.sha256` (`shasum -c` compatible), stamps `dateModified` & `sitemap.xml`, runs offline test suites before packaging; added `scripts/release-verify.sh`, `.github/workflows/verify.yml`, and fresh `1600x900` v2.2 `site/og.png`.
 
-## Next
-- Not yet done: live click-through of the Prefs theme switch in the installed app.
+## Important Deploy Note for Travis's Local Machine
+- Because `Config.defaultBaseURL` is now `http://localhost:4000` (and `defaults read local.tokenburn baseURL` is currently `""`), deploying locally must also set `defaults write local.tokenburn baseURL "http://litellm-aiswe.query.prod.telnyx.io:4000"` so Travis's own Mac continues polling his Telnyx LiteLLM proxy seamlessly.
+- Keychain currently has `Apple Development` and `Vilya Dev Signing` identities, not a `Developer ID Application` distribution certificate, so Apple notarization/Homebrew official cask submission still requires installing a `Developer ID Application` cert.

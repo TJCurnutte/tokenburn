@@ -1,0 +1,51 @@
+name: Verify & Release Parity
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+jobs:
+  verify-macos:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compile TokenBurn (Swift 5, macOS 13+)
+        run: |
+          MACOSX_DEPLOYMENT_TARGET=13.0 swiftc -O -swift-version 5 -o /tmp/TokenBurn main.swift
+
+      - name: Smoke-test offscreen popover & dashboard renders
+        run: |
+          for theme in ember litellm litellm-light; do
+            TOKENBURN_THEME="$theme" TOKENBURN_RENDER="/tmp/popover-$theme.png" /tmp/TokenBurn
+            test -s "/tmp/popover-$theme.png"
+            TOKENBURN_THEME="$theme" TOKENBURN_RENDER="/tmp/dash-$theme.html" /tmp/TokenBurn
+            test -s "/tmp/dash-$theme.html"
+          done
+
+      - name: Run offline verification suites
+        run: |
+          python3 tests/ab_fixture_check.py
+          python3 tests/replay_check.py --check
+          python3 tests/headline_check.py
+
+      - name: Verify release stamps & zip integrity
+        run: |
+          chmod +x scripts/release-verify.sh
+          ./scripts/release-verify.sh
+
+      - name: Deploy site to Vercel on tag push (when VERCEL_TOKEN is configured)
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+        run: |
+          if [ -z "$VERCEL_TOKEN" ]; then
+            echo "VERCEL_TOKEN not configured; skipping automated Vercel deploy."
+            exit 0
+          fi
+          npx --yes vercel@latest deploy --prod --yes --cwd site --token "$VERCEL_TOKEN"
+          ./scripts/release-verify.sh --live

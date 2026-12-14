@@ -102,8 +102,8 @@ do_build() {
   <key>CFBundleIdentifier</key><string>local.tokenburn</string>
   <key>CFBundleExecutable</key><string>TokenBurn</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>2.1</string>
-  <key>CFBundleVersion</key><string>16</string>
+  <key>CFBundleShortVersionString</key><string>2.2</string>
+  <key>CFBundleVersion</key><string>17</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>LSUIElement</key><true/>
   <key>NSAppTransportSecurity</key>
@@ -112,42 +112,56 @@ do_build() {
 </plist>
 EOF
 
-  codesign --force --sign - "$APP"
+  SIGN_ID="${TOKENBURN_SIGN_IDENTITY:--}"
+  codesign --force --sign "$SIGN_ID" "$APP"
   stop_running
   echo "Built $APP"
 }
 
-# Package a release: build, zip the app, write the checksum, and stamp the release
-# version across the site files. The Info.plist heredoc above is the single source of
-# truth — the version is read back from the built bundle so the site stamps can never
-# drift from the app.
+# Package a release: verify offline suites, build, zip the app without AppleDouble
+# metadata (--norsrc), write a portable filename-only checksum, and stamp the release
+# version + date across the site and README.
 do_release() {
+  echo "Running offline verification suites..."
+  python3 tests/ab_fixture_check.py >/dev/null || die "tests/ab_fixture_check.py failed"
+  python3 tests/replay_check.py --check >/dev/null || die "tests/replay_check.py --check failed"
   do_build
   echo "Zipping and stamping..."
   mkdir -p site/downloads
-  ditto -c -k --keepParent "$APP" "$ZIP"
+  rm -f "$ZIP"
+  ditto -c -k --norsrc --keepParent "$APP" "$ZIP"
+  if unzip -l "$ZIP" | grep -q '/\._'; then
+    die "AppleDouble ._* entries leaked into $ZIP"
+  fi
   HASH=$(shasum -a 256 "$ZIP" | awk '{print $1}')
-  printf '%s  %s\n' "$HASH" "$ZIP" > "$ZIP.sha256"
+  printf '%s  %s\n' "$HASH" "$(basename "$ZIP")" > "$ZIP.sha256"
   VERSION=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")
+  TODAY=$(date -u +%Y-%m-%d)
   /usr/bin/sed -i '' \
     -e "s/\"softwareVersion\":\"[0-9.]*\"/\"softwareVersion\":\"$VERSION\"/" \
+    -e "s/\"dateModified\":\"[0-9-]*\"/\"dateModified\":\"$TODAY\"/" \
     -e "s/Version [0-9.]* is not notarized/Version $VERSION is not notarized/" \
     -e "s/<span>v[0-9.]*<\/span>/<span>v$VERSION<\/span>/" \
     -e "s|<code id=\"sha-line\">[0-9a-f]*</code>|<code id=\"sha-line\">$HASH</code>|" \
     site/index.html
+  /usr/bin/sed -i '' -e "s/<lastmod>[0-9-]*<\/lastmod>/<lastmod>$TODAY<\/lastmod>/g" site/sitemap.xml
   /usr/bin/sed -i '' -e "s/Current version: [0-9][0-9.]*/Current version: $VERSION/" site/index.md
   /usr/bin/sed -i '' -e "s/downloads\/TokenBurn\.zip): v[0-9][0-9.]*,/downloads\/TokenBurn.zip): v$VERSION,/" site/llms.txt
+  /usr/bin/sed -i '' -e "s/badge\/version-[0-9.]*-blue/badge\/version-$VERSION-blue/" README.md
   # sed never fails on a missed pattern, so assert each stamp actually landed —
   # otherwise a copy drift would ship a stale release with --release reporting success.
   grep -q "\"softwareVersion\":\"$VERSION\"" site/index.html || die "release stamp missed: index.html softwareVersion"
+  grep -q "\"dateModified\":\"$TODAY\"" site/index.html || die "release stamp missed: index.html dateModified"
   grep -q "Version $VERSION is not notarized" site/index.html || die "release stamp missed: index.html notarized note"
   grep -q "<span>v$VERSION</span>" site/index.html || die "release stamp missed: index.html figcaption"
   grep -q "$HASH" site/index.html || die "release stamp missed: index.html sha-line"
+  grep -q "<lastmod>$TODAY</lastmod>" site/sitemap.xml || die "release stamp missed: sitemap.xml lastmod"
   grep -q "Current version: $VERSION" site/index.md || die "release stamp missed: index.md version"
   grep -q "v$VERSION," site/llms.txt || die "release stamp missed: llms.txt version"
+  grep -q "badge/version-$VERSION-blue" README.md || die "release stamp missed: README.md version badge"
   echo "Release artifacts:"
   echo "  $ZIP (+ .sha256)"
-  echo "  site/index.html, site/index.md, site/llms.txt stamped v$VERSION"
+  echo "  site/index.html, site/sitemap.xml, site/index.md, site/llms.txt, README.md stamped v$VERSION ($TODAY)"
   # do_build already stopped the running instance; bring the fresh build back up.
   open "$APP"
   wait_for_launch

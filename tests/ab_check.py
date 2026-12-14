@@ -73,7 +73,7 @@ import urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-DEFAULT_BASE = "http://litellm-aiswe.query.prod.telnyx.io:4000"
+DEFAULT_BASE = os.environ.get("LITELLM_BASE_URL") or "http://localhost:4000"
 ENV_FILE = Path.home() / ".hermes" / ".env"
 WINDOW_LAG = 5.0            # harness windows end this many seconds before fetch
 KEY_VARS = ("LITELLM_API_KEY", "OPENAI_API_KEY")
@@ -228,14 +228,14 @@ def fmtspend(x):
 def parse_big(s):
     """Inverse of bigFmt's display bands: "1.2k" -> 1200.0, "950.00B" -> 9.5e11,
     "0" -> 0.0. Returns None when the string is not a bigFmt rendering."""
-    m = re.match(r"^([0-9.]+)([kMB]?)$", s)
+    m = re.match(r"^([0-9.]+)([kMBTP]?)$", s)
     if not m:
         return None
     try:
         v = float(m.group(1))
     except ValueError:
         return None
-    return v * {"": 1.0, "k": 1e3, "M": 1e6, "B": 1e9}[m.group(2)]
+    return v * {"": 1.0, "k": 1e3, "M": 1e6, "B": 1e9, "T": 1e12, "P": 1e15}[m.group(2)]
 
 
 def hhmmss(dt):

@@ -1,0 +1,37 @@
+# Changelog
+
+All notable changes to TokenBurn are documented in this file.
+
+## [2.2] — 2026-12-14
+
+### Added
+- **First-party LiteLLM `/key/info` budget & rate-limit bar:** automatically polls `GET /key/info` to display virtual-key budget burn-down (`$spend / $max_budget`), reset countdown (`budget_reset_at`), and `RPM` / `TPM` limits inside the summary card whenever configured on the active key.
+- **`Mine / All` proxy scope (`Prefs… → Scope`):** optionally filters `/spend/logs/ui` and `/user/daily/activity` to the active virtual key's `user_id` resolved from `/key/info`, so developers sharing a team proxy can view just their own burn.
+- **LiteLLM Light theme (`Prefs… → Theme → LiteLLM Light`):** clean `#f8fafc` / `#ffffff` surfaces paired with `#0117BE` primary accents matching LiteLLM's default light admin UI, alongside refined neutral dark-slate **LiteLLM Dark** (`#090b10` / `#111420`) and **Ember** (default).
+- **Environment variable & custom app config support:** `Config.baseURL` now resolves `LITELLM_BASE_URL` / `LITELLM_PROXY_URL` from the configured `.env` file or process environment before falling back to `http://localhost:4000`. Custom watched local apps can be configured via `~/Library/Application Support/TokenBurn/apps.json` (or `~/.config/tokenburn/apps.json`).
+- **macOS accessibility display support:** honors macOS **Increase Contrast** and **Reduce Transparency** settings dynamically, adds explicit VoiceOver role to the `for LiteLLM` badge, and raises idle status dot contrast above WCAG 1.4.11 `3.0:1`.
+- **Release verification & CI:** added `scripts/release-verify.sh`, `.github/workflows/verify.yml`, and `MIT` `LICENSE`.
+
+### Changed
+- **Fleet-safe adaptive polling & idle CPU reduction:** narrowed fast-poll lookback from `420s` to `120s`, added adaptive jittered idle cadence (`1s` when popover is open or actively streaming; `5s ± 15%` when idle and closed), gated `ProcessInfo.beginActivity(.userInitiated)` behind open-popover state, and dirty-checked status-bar tooltip/accessibility updates.
+- **Brand-safe `for LiteLLM` qualifier & disclaimer:** updated header/dashboard badge to `for LiteLLM` and added an explicit independence and BerriAI trademark notice across docs and site.
+- **Actionable `401` vs `403` proxy diagnostics:** HTTP `403` now explicitly points to virtual-key `get_spend_routes` permissions instead of reporting a bad key.
+- **Large-number & mobile-dashboard layout:** added `T`/`P` token units to `bigFmt`, compact spend formatting for `$10k+` table rows, taller `26pt` LiteLLM table rows for descender clearance, and `<=640px` responsive wrapping on the built-in web dashboard.
+
+### Fixed
+- **Clean `.zip` packaging (`--norsrc`) & portable `.sha256`:** `build.sh --release` now strips AppleDouble `._*` metadata so `unzip` preserves a valid code signature (`codesign --verify`), writes filename-only `.sha256` entries compatible with `shasum -a 256 -c`, and stamps `dateModified` / `sitemap.xml`.
+- **Loopback dashboard security:** `127.0.0.1:48321` now rejects non-loopback `Host` headers (`403 Forbidden`) to prevent DNS-rebinding attacks and emits `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, and `Content-Security-Policy`.
+- **Live theme switching:** saving a new theme in `Prefs…` now resets `lastStatusTitle` and updates popover appearance immediately so the menu-bar bolt color and popover chrome switch on the spot; `PrefsEditor` labels now use `NSColor.labelColor` for Light Mode legibility.
+- **LiteLLM dashboard CSS override order:** preserved `--emerald` for live indicators and positive savings while tinting the chart's Local series sky blue.
+
+## [2.1] — 2026-12-13
+
+- Added optional LiteLLM popover and dashboard theme (`Prefs… → Theme`), offscreen `TOKENBURN_RENDER` PNG/HTML fixture hook, and single-chip row width fix.
+
+## [2.0] — 2026-12-12
+
+- Dark-obsidian `NSPopover` redesign with in-place `1D / 1W / 1M / 1Y` segmented period switcher, CoreGraphics stacked bar chart, non-modal `Prefs…` editor, and synced interactive web demo.
+
+## [1.10] — 2026-12-11
+
+- Local & open AI app tracking (`Antigravity`, `Factory`, `Codex`, `Claude Code`), full daily history retention, and built-in loopback dashboard overhaul.

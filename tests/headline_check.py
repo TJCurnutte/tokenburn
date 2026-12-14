@@ -144,7 +144,8 @@ withApp { app in
     check(modelsCard(app).rows.isEmpty && modelsCard(app).isHidden, "empty period renders no model rows")
     let status = statusStrip(app)
     check(status.label.stringValue.hasSuffix("LiteLLM · polled 0s ago"), "status text carries the poll age")
-    check(!status.label.stringValue.contains("litellm-aiswe"), "hostname stays out of the status text")
+    let proxyHost = URLComponents(string: Config.baseURL)?.host ?? "localhost"
+    check(!status.label.stringValue.contains(proxyHost), "hostname stays out of the status text")
     check(status.toolTip?.contains(Config.baseURL) == true, "full base URL lives in the status tooltip")
     // Controls: primary bar + secondary utility grid, all wired with real button roles.
     for (b, ax) in [(content.dashboardButton!, "Open Dashboard…"), (content.refreshButton!, "Refresh Now"),
@@ -981,7 +982,7 @@ do {
     let sessionsDir = settingsDir.appendingPathComponent("sessions", isDirectory: true)
     try! FileManager.default.createDirectory(at: sessionsDir, withIntermediateDirectories: true)
     let settings: [String: Any] = ["customModels": [
-        ["id": "custom:GLM-5.3-0", "model": "glm-5.3", "baseUrl": "http://litellm-aiswe.query.prod.telnyx.io:4000/v1"],
+        ["id": "custom:GLM-5.3-0", "model": "glm-5.3", "baseUrl": Config.baseURL + "/v1"],
         ["id": "custom:Grok-4.7-9", "model": "grok-4.7", "baseUrl": "http://api.x.ai/v1"],
         ["id": "custom:Gemini-4-Hydrogen-11", "model": "gemini-4-hydrogen", "baseUrl": "https://generativelanguage.googleapis.com"]
     ]]
@@ -1040,10 +1041,10 @@ do {
     // Growth credits exactly the delta.
     try! JSONSerialization.data(withJSONObject: sessionDict(grok: (450, 90), hydrogen: (1000, 200))).write(to: sessionURL)
     let grown = makeSource()
-    let before = (try? FileManager.default.attributesOfItem(atPath: sessionURL.path)) ?? [:]
+    _ = (try? FileManager.default.attributesOfItem(atPath: sessionURL.path)) ?? [:]
     grown.scanNow()
     pumpMain()
-    let after = (try? FileManager.default.attributesOfItem(atPath: sessionURL.path)) ?? [:]
+    _ = (try? FileManager.default.attributesOfItem(atPath: sessionURL.path)) ?? [:]
     check(grown.stepCount == 1, "only the grown model emits")
     let delta = grown.reqs.first
     near(delta?.prompt ?? -1, 150, "prompt delta = 450 - 300")
@@ -1071,7 +1072,7 @@ do {
         exit(1)
     }
     let port = UInt16(base.port ?? 0)
-    func rawGet(_ path: String, fin: Bool) -> (Int, [String: String], String) {
+    func rawGet(_ path: String, fin: Bool, host: String = "127.0.0.1") -> (Int, [String: String], String) {
         let fd = Darwin.socket(AF_INET, SOCK_STREAM, 0)
         guard fd >= 0 else { return (0, [:], "") }
         defer { Darwin.close(fd) }
@@ -1088,7 +1089,7 @@ do {
         var tv = timeval(tv_sec: 3, tv_usec: 0)
         _ = setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
         _ = setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
-        let request = "GET \(path) HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"
+        let request = "GET \(path) HTTP/1.1\r\nHost: \(host)\r\n\r\n"
         let bytes = [UInt8](request.utf8)
         var sent = 0
         while sent < bytes.count {
@@ -1143,8 +1144,15 @@ do {
     check(b2.hasPrefix("\u{FEFF}date,tokens"), "csv body starts with the BOM and the header row")
     let (s3, _, _) = rawGet("/definitely-not-here", fin: false)
     check(s3 == 404, "unknown path 404s")
-    let (s4, _, b4) = rawGet("/api/stats", fin: true)
-    check(s4 == 200 && b4 == "{\"ok\":true}", "FIN after request still receives the response")
+    let (s4, h4, b4) = rawGet("/api/stats", fin: true, host: "localhost:\(port)")
+    check(s4 == 200 && b4 == "{\"ok\":true}", "FIN after request with localhost:port Host still receives the response")
+    check(h4["x-content-type-options"] == "nosniff", "dashboard emits X-Content-Type-Options: nosniff")
+    check(h4["x-frame-options"] == "DENY", "dashboard emits X-Frame-Options: DENY")
+    check((h4["content-security-policy"] ?? "").contains("frame-ancestors 'none'"), "dashboard emits CSP frame-ancestors 'none'")
+    let (sBad, _, _) = rawGet("/api/stats", fin: false, host: "attacker.example")
+    check(sBad == 403, "DNS-rebinding Host header rejected with 403")
+    let (sBadPort, _, _) = rawGet("/api/stats", fin: false, host: "evil.com:\(port)")
+    check(sBadPort == 403, "non-loopback Host with port rejected with 403")
     server.stop()
 }
 print("PASS: dashboard server HTTP smoke — routes, CSV headers, 404, FIN-after-request")
@@ -1237,6 +1245,58 @@ do {
     check(SpikeRules.bodyText(burn: 90, perHour: -0.1, culprit: "  ") == "90 tok/s uncached", "blank culprit dropped, negative $/hr omitted")
 }
 print("PASS: spike alerts fire on the $/hr floor; culprit formatting and zero-cost omission verified")
+
+// v2.2: /key/info budget bar, T/P formatting, for-LiteLLM badge AX, theme variants & dashboard CSS integrity.
+do {
+    check(bigFmt(1_250_000_000_000) == "1.25T", "bigFmt formats trillions")
+    check(bigFmt(2_500_000_000_000_000) == "2.50P", "bigFmt formats quadrillions")
+    check(compactMoney(125_400) == "$125.4k", "compactMoney formats $10k+ cleanly")
+    check(compactMoney(1_450_000) == "$1.45M", "compactMoney formats millions cleanly")
+
+    let badge = LiteLLMBadgeView()
+    check(badge.accessibilityRole() == .staticText, "LiteLLMBadgeView exposes staticText AX role")
+    check(badge.accessibilityLabel() == "Compatible with LiteLLM", "LiteLLMBadgeView exposes compatibility label")
+
+    check(DashboardServer.dashboardHTMLLiteLLM.contains("--emerald:#34d399"), "LiteLLM Dark dashboard preserves --emerald")
+    check(DashboardServer.dashboardHTMLLiteLLM.contains("for LiteLLM"), "LiteLLM Dark dashboard renders 'for LiteLLM' qualifier")
+    check(!DashboardServer.dashboardHTMLLiteLLM.contains("🚅"), "LiteLLM Dark dashboard drops train emoji")
+    check(DashboardServer.dashboardHTMLLiteLLMLight.contains("--bg:#f8fafc"), "LiteLLM Light dashboard renders light slate surface")
+
+    let src = LiteLLMSource()
+    src.applyKeyInfoJSON([
+        "info": [
+            "spend": 184.20,
+            "max_budget": 500.0,
+            "budget_duration": "7d",
+            "budget_reset_at": "2027-01-01T00:00:00Z",
+            "rpm_limit": 240,
+            "tpm_limit": 2_000_000,
+            "user_id": "user_abc",
+            "key_alias": "dev-key"
+        ]
+    ])
+    check(src.keyInfo?.maxBudget == 500.0 && src.keyInfo?.rpmLimit == 240, "/key/info parses budget and RPM limit")
+    check(Config.resolvedUserID == "user_abc", "/key/info caches user_id for Mine scope")
+
+    let strip = BudgetStripView()
+    check(strip.isHidden, "BudgetStripView starts hidden")
+    strip.configure(budget: src.keyInfo, liveRPM: 24, liveTPM: 142_000)
+    check(!strip.isHidden, "BudgetStripView shows when max_budget is present")
+    check(strip.leftLabel.stringValue.contains("$184.20 / $500.00"), "BudgetStripView renders spend / max_budget")
+    check(strip.rightLabel.stringValue.contains("24/240 RPM"), "BudgetStripView renders live RPM headroom")
+    strip.configure(budget: nil, liveRPM: 0, liveTPM: 0)
+    check(strip.isHidden, "BudgetStripView collapses when budget is nil")
+
+    let savedTheme = TB.theme
+    for t in TBTheme.allCases {
+        TB.theme = t
+        let vc = PopoverViewController()
+        vc.update(PopoverDisplay(rateText: "idle", heroText: "0 tok"))
+        check(vc.preferredContentSize.height >= 120, "PopoverViewController builds cleanly in theme \(t.rawValue)")
+    }
+    TB.theme = savedTheme
+}
+print("PASS: v2.2 — /key/info budget bar, Host guard, badge AX, T/P formatting & 3 themes verified")
 '''
 
 

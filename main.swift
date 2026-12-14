@@ -13,7 +13,29 @@ enum Config {
     static let spikeAlertsKey = "spikeAlerts"
     /// Persisted popover theme (TBTheme raw value; default ember).
     static let themeKey = "theme"
-    static let defaultBaseURL = "http://litellm-aiswe.query.prod.telnyx.io:4000"
+    /// Persisted proxy query scope ("all" default, or "mine" to filter by /key/info user_id).
+    static let scopeKey = "proxyScope"
+    enum ProxyScope: String, CaseIterable {
+        case all, mine
+        var displayName: String {
+            self == .all ? "All accessible logs (default)" : "Mine only (/key/info user_id)"
+        }
+        static var stored: ProxyScope {
+            ProxyScope(rawValue: Config.defaults.string(forKey: Config.scopeKey) ?? "") ?? .all
+        }
+    }
+    private static let userIDLock = NSLock()
+    private static var _resolvedUserID: String?
+    static var resolvedUserID: String? {
+        get { userIDLock.lock(); defer { userIDLock.unlock() }; return _resolvedUserID }
+        set { userIDLock.lock(); _resolvedUserID = newValue; userIDLock.unlock() }
+    }
+    /// Active user_id filter when ProxyScope is .mine and /key/info provided a user_id.
+    static var scopedUserID: String? {
+        guard ProxyScope.stored == .mine, let uid = resolvedUserID, !uid.isEmpty else { return nil }
+        return uid
+    }
+    static let defaultBaseURL = "http://localhost:4000"
     /// Non-nil when an explicit `baseURL` override is malformed (no http/https scheme or
     /// no host): the override is ignored and this text is shown in the menu until fixed.
     static var baseURLWarning: String? {
@@ -25,11 +47,16 @@ enum Config {
         return nil
     }
     static var baseURL: String {
-        let s = (defaults.string(forKey: "baseURL") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let base = s.isEmpty ? defaultBaseURL : s
+        let explicit = (defaults.string(forKey: "baseURL") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let envFallback = envValue(["LITELLM_BASE_URL", "LITELLM_PROXY_URL"], from: envFile)
+            ?? ProcessInfo.processInfo.environment["LITELLM_BASE_URL"]
+            ?? ProcessInfo.processInfo.environment["LITELLM_PROXY_URL"]
+            ?? ""
+        let candidate = !explicit.isEmpty ? explicit : (!envFallback.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? envFallback.trimmingCharacters(in: .whitespacesAndNewlines) : defaultBaseURL)
         // Constrain the scheme: a tampered defaults entry must not redirect requests to
         // file:// or custom-scheme handlers that could replay the Bearer key.
-        var trimmed = base
+        var trimmed = candidate
         while trimmed.hasSuffix("/") { trimmed.removeLast() }   // "//spend/logs/ui" would 404
         let comps = URLComponents(string: trimmed)
         let ok = (comps?.scheme?.lowercased() == "http" || comps?.scheme?.lowercased() == "https")
@@ -62,7 +89,12 @@ enum Config {
     /// empty-value cases yield nil. The value is only ever returned in memory — this
     /// helper never prints, logs, or stores it.
     static func keyFromFile(_ path: String) -> String? {
-        // Never slurp an absurd file just to look for a key.
+        return envValue(["LITELLM_API_KEY"], from: path)
+    }
+
+    /// Reads the first matching `KEY=VALUE` entry from an env file, tolerating UTF-8 BOM,
+    /// `export ` prefixes, surrounding quotes, whitespace, and comments.
+    static func envValue(_ names: Set<String>, from path: String) -> String? {
         if let attrs = try? FileManager.default.attributesOfItem(atPath: path),
            let n = (attrs[.size] as? NSNumber)?.intValue, n > 8_000_000 { return nil }
         guard var text = try? String(contentsOfFile: path, encoding: .utf8) else { return nil }
@@ -75,7 +107,7 @@ enum Config {
             }
             guard let eq = line.firstIndex(of: "=") else { continue }
             let name = line[..<eq].trimmingCharacters(in: .whitespaces)
-            guard name == "LITELLM_API_KEY" else { continue }
+            guard names.contains(name) else { continue }
             var v = String(line[line.index(after: eq)...]).trimmingCharacters(in: .whitespaces)
             if let q = v.first, q == "\"" || q == "'" {
                 v.removeFirst()
@@ -83,7 +115,7 @@ enum Config {
             } else if let c = v.range(of: " #") {   // unquoted trailing comment
                 v = String(v[..<c.lowerBound]).trimmingCharacters(in: .whitespaces)
             }
-            return v.isEmpty ? nil : v
+            if !v.isEmpty { return v }
         }
         return nil
     }
@@ -100,7 +132,8 @@ enum Config {
     static func envFileHasAPIKey(_ path: String) -> Bool {
         return keyFromFile(path) != nil
     }
-    static let pollInterval: TimeInterval = 1       // LiteLLM fast poll cadence
+    static let pollInterval: TimeInterval = 1       // LiteLLM active fast-poll cadence
+    static let idlePollInterval: TimeInterval = 5   // Jittered cadence when idle & popover closed
     static let historyFetchInterval: TimeInterval = 300  // daily-aggregate refresh (single request)
     static let rateWindow: TimeInterval = 60      // headline tokens/sec window
     static let logLag: TimeInterval = 5           // LiteLLM writes logs a few seconds after a request ends
@@ -110,10 +143,9 @@ enum Config {
     static let maxLogAge: TimeInterval = 600
     static let wakeGrace: TimeInterval = 30
     static let streamBarFloor: Double = 0.5       // bar shows ⚡ above this output tok/s
-    /// Fast-poll window. NOTE: /spend/logs/ui filters on startTime (verified), so a request
-    /// still streaming that started before this window is invisible until the deep sweep;
-    /// 420s covers streams up to ~7 min long.
-    static let lookback: TimeInterval = 420
+    /// Fast-poll window (120s covers the 60s live rate window + lag with 2x headroom;
+    /// long-running streams started earlier are picked up by the 3600s deep sweep).
+    static let lookback: TimeInterval = 120
     static let deepLookback: TimeInterval = 3600  // periodic sweep deep enough for long-running requests
     static let deepEvery: TimeInterval = 120
     /// Max pages per deep sweep; user-tunable via `defaults write TokenBurn pageCap N`,
@@ -233,8 +265,10 @@ enum Config {
 
 func bigFmt(_ n: Double) -> String {
     // Thresholds sit just below the rounding boundary of the next unit so a value
-    // never renders as "1000.0k" right before switching to "1.0M".
+    // never renders as "1000.0k" right before switching to "1.0M" (or "1000.00B" -> "1.00T").
     switch n {
+    case 999_995_000_000_000...: return String(format: "%.2fP", n / 1_000_000_000_000_000)
+    case 999_995_000_000...: return String(format: "%.2fT", n / 1_000_000_000_000)
     case 950_000_000...: return String(format: "%.2fB", n / 1_000_000_000)
     case 999_950...: return String(format: "%.1fM", n / 1_000_000)
     case 999.5...: return String(format: "%.1fk", n / 1_000)
@@ -263,6 +297,21 @@ struct Req: Equatable {
         guard overlap > 0 else { return nil }
         let generationOverlap = max(0, upper.timeIntervalSince(max(genStart, from)))
         return (overlap / end.timeIntervalSince(start), generationOverlap / end.timeIntervalSince(genStart))
+    }
+}
+
+struct KeyBudgetInfo: Equatable {
+    var spend: Double = 0
+    var maxBudget: Double? = nil
+    var budgetDuration: String? = nil
+    var budgetResetAt: Date? = nil
+    var rpmLimit: Int? = nil
+    var tpmLimit: Int? = nil
+    var userId: String? = nil
+    var keyAlias: String? = nil
+
+    var hasDisplayableQuota: Bool {
+        (maxBudget ?? 0) > 0 || (rpmLimit ?? 0) > 0 || (tpmLimit ?? 0) > 0
     }
 }
 
@@ -305,6 +354,16 @@ func money(_ v: Double) -> String {
     if v >= 0.005 { return String(format: "$%.2f", v) }
     let d = max(3, min(6, Int(ceil(-log10(v))) + 1))
     return "$" + String(format: "%.\(d)f", v)
+}
+
+/// Compact spend formatter for fixed-width table cells (prevents clipping at $10k+).
+func compactMoney(_ v: Double) -> String {
+    switch v {
+    case 999_995_000...: return String(format: "$%.2fB", v / 1_000_000_000)
+    case 999_950...: return String(format: "$%.2fM", v / 1_000_000)
+    case 10_000...: return String(format: "$%.1fk", v / 1_000)
+    default: return money(v)
+    }
 }
 
 /// CSV field escaping per RFC-4180: quote a field containing a comma, double-quote,
@@ -354,6 +413,10 @@ final class LiteLLMSource {
     private(set) var deepIssue: String?
     private(set) var lastSuccess: Date?
     private(set) var truncated = false
+    /// First-party LiteLLM virtual-key budget, rate limits & user_id from GET /key/info.
+    private(set) var keyInfo: KeyBudgetInfo?
+    private var lastKeyInfoAttempt = Date.distantPast
+    private var keyInfoBusy = false
     /// Newest endTime accepted into the cache.
     private(set) var newestEnd: Date?
     func newestCompleted(at now: Date) -> Date? {
@@ -381,6 +444,12 @@ final class LiteLLMSource {
     private var firstFastDone = false
     private var firstFastTraced = false   // TOKENBURN_TRACE one-shot mark
     private var deepSweepTraced = false   // TOKENBURN_TRACE one-shot mark
+    /// True while the popover is open; keeps fast polling at 1 Hz instead of idle 5s cadence.
+    var isInteractive = false
+
+    func wakeFastPoll() {
+        if fastErrorStreak == 0 { nextFastAttempt = .distantPast }
+    }
     // --- Self-heal state (lane L2) ---
     /// Consecutive failed poll cycles since the ladder engaged — informational counter
     /// for diagnostics; the backoff step itself derives from fastErrorStreak.
@@ -460,6 +529,9 @@ final class LiteLLMSource {
 
     func poll() {
         pollFast()
+        if Date().timeIntervalSince(lastKeyInfoAttempt) > 60 {
+            pollKeyInfo()
+        }
         // Self-heal: while the ladder is climbing, run a cheap reachability probe every
         // probeInterval instead of waiting blind for the next backoff step — a 200 from
         // the liveness endpoint (or the /v1/models fallback) escalates to an immediate
@@ -542,6 +614,53 @@ final class LiteLLMSource {
         fastBusy = false   // superseded completion is fastGen-guarded: no late clear of the new cycle
         pollFast()
         pollDeep()
+        pollKeyInfo(force: true)
+    }
+
+    /// First-party LiteLLM virtual-key metadata: budget burn-down, reset timestamp,
+    /// RPM/TPM headroom, and user_id (used when ProxyScope is .mine). Fails silently
+    /// on older or non-LiteLLM gateways so core log polling is never affected.
+    func pollKeyInfo(force: Bool = false) {
+        if !force && keyInfoBusy { return }
+        guard let key = Config.apiKey(),
+              let url = URLComponents(string: Config.baseURL + "/key/info")?.url else { return }
+        keyInfoBusy = true
+        lastKeyInfoAttempt = Date()
+        var r = URLRequest(url: url)
+        r.timeoutInterval = 8
+        r.setValue("Bearer " + key, forHTTPHeaderField: "Authorization")
+        session.dataTask(with: r) { [weak self] data, resp, err in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.keyInfoBusy = false
+                let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+                guard err == nil, code == 200, let data,
+                      let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
+                self.applyKeyInfoJSON(obj)
+            }
+        }.resume()
+    }
+
+    func applyKeyInfoJSON(_ obj: [String: Any]) {
+        let info = (obj["info"] as? [String: Any]) ?? obj
+        let spend = num(info["spend"])
+        let maxB = num(info["max_budget"])
+        let rpm = Int(num(info["rpm_limit"]))
+        let tpm = Int(num(info["tpm_limit"]))
+        let uid = (info["user_id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let alias = (info["key_alias"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let dur = (info["budget_duration"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let uid, !uid.isEmpty { Config.resolvedUserID = uid }
+        keyInfo = KeyBudgetInfo(
+            spend: spend,
+            maxBudget: maxB > 0 ? maxB : nil,
+            budgetDuration: (dur?.isEmpty == false) ? dur : nil,
+            budgetResetAt: date(info["budget_reset_at"]),
+            rpmLimit: rpm > 0 ? rpm : nil,
+            tpmLimit: tpm > 0 ? tpm : nil,
+            userId: (uid?.isEmpty == false) ? uid : nil,
+            keyAlias: (alias?.isEmpty == false) ? alias : nil
+        )
     }
 
     private func authKey() -> String? {
@@ -604,7 +723,7 @@ final class LiteLLMSource {
                 // step, so many simultaneous clients never re-sync in lockstep against a
                 // loaded proxy; the reachability probe can escalate a step early once
                 // the proxy starts answering again.
-                let authErr = err.contains("auth rejected")
+                let authErr = err.contains("auth rejected") || err.contains("permission denied")
                 self.recoverStreak = 0
                 if self.fastErrorStreak >= 2 {
                     self.reconnecting = true
@@ -641,7 +760,15 @@ final class LiteLLMSource {
                 }
                 self.lastSuccess = Date()
                 self.fastErrorStreak = 0
-                self.nextFastAttempt = .distantPast
+                let activeNow = self.isInteractive
+                    || CommandLine.arguments.contains("--once")
+                    || self.reqs.values.contains { now.timeIntervalSince($0.end) < Config.rateWindow }
+                if activeNow {
+                    self.nextFastAttempt = .distantPast
+                } else {
+                    self.nextFastAttempt = Date().addingTimeInterval(
+                        Config.idlePollInterval * (0.85 + Double.random(in: 0...0.30)))
+                }
             }
             if !self.firstFastTraced {
                 self.firstFastTraced = true
@@ -749,12 +876,16 @@ final class LiteLLMSource {
     private func fetchOne(page: Int, from: Date, to: Date, key: String, timeout: TimeInterval, useFastSession: Bool = false,
                           done: @escaping (Result<(obj: [String: Any], rows: [[String: Any]]), FetchFailure>) -> Void) -> URLSessionTask? {
         var comps = URLComponents(string: Config.baseURL + "/spend/logs/ui")
-        comps?.queryItems = [
+        var items = [
             URLQueryItem(name: "start_date", value: query.string(from: from)),
             URLQueryItem(name: "end_date", value: query.string(from: to)),
             URLQueryItem(name: "page", value: String(page)),
             URLQueryItem(name: "page_size", value: "100"),
         ]
+        if let uid = Config.scopedUserID {
+            items.append(URLQueryItem(name: "user_id", value: uid))
+        }
+        comps?.queryItems = items
         guard let url = comps?.url else { done(.failure(FetchFailure(message: "Bad base URL"))); return nil }
         var r = URLRequest(url: url)
         r.timeoutInterval = timeout          // fast: 20s (matches the fast session); deep pages: 60s
@@ -773,9 +904,13 @@ final class LiteLLMSource {
                   let rows = obj["data"] as? [[String: Any]] else {
                 let detail: String
                 if let err { detail = err.localizedDescription }
-                else if code == 401 || code == 403 {
-                    detail = "auth rejected (HTTP \(code)) — check LITELLM_API_KEY in \(Config.envFile)"
+                else if code == 401 {
+                    detail = "auth rejected (HTTP 401) — check LITELLM_API_KEY in \(Config.envFile)"
                     Config.invalidateKeyCache()   // re-read the file next poll; a fixed key recovers in ≤1s
+                }
+                else if code == 403 {
+                    detail = "permission denied (HTTP 403) — virtual key needs get_spend_routes permission"
+                    Config.invalidateKeyCache()
                 }
                 else if code == 404 { detail = "endpoint not found (HTTP 404) — check baseURL" }
                 else if code == 200 { detail = (data?.isEmpty == false) ? "unparseable response (HTTP 200, body not JSON)" : "empty response body (HTTP 200)" }
@@ -2385,11 +2520,15 @@ final class HistoryStore {
     private func fetchHistoryPage(_ page: Int, key: String,
                                   done: @escaping (Result<(obj: [String: Any], results: [[String: Any]], unchanged: Bool), HistoryFailure>) -> Void) {
         var comps = URLComponents(string: Config.baseURL + "/user/daily/activity")
-        comps?.queryItems = [
+        var items = [
             URLQueryItem(name: "start_date", value: Self.dayKey.string(from: Date().addingTimeInterval(-800 * 86400))),
             URLQueryItem(name: "end_date", value: Self.dayKey.string(from: Date().addingTimeInterval(86400))),
             URLQueryItem(name: "page", value: String(page)),
         ]
+        if let uid = Config.scopedUserID {
+            items.append(URLQueryItem(name: "user_id", value: uid))
+        }
+        comps?.queryItems = items
         guard let url = comps?.url else { done(.failure(HistoryFailure(message: "bad history URL"))); return }
         var r = URLRequest(url: url)
         r.setValue("Bearer " + key, forHTTPHeaderField: "Authorization")
@@ -3317,52 +3456,144 @@ final class SpikeNotifier: NSObject, UNUserNotificationCenterDelegate {
 // MARK: - Popover UI (dark obsidian redesign, v2.0)
 
 /// Popover color themes. `ember` is the original dark-obsidian + amber look;
-/// `litellm` follows LiteLLM's brand (LiteLLM Blue #0117BE on white/dark navy) and
-/// its admin UI's table-first data layout. Persisted under Config.themeKey.
+/// `litellm` ("LiteLLM Dark") and `litellmLight` ("LiteLLM Light") pair LiteLLM Blue
+/// (#0117BE) with shadcn/ui dark-slate or white surfaces and a table-first data layout.
+/// Persisted under Config.themeKey.
 enum TBTheme: String, CaseIterable {
-    case ember, litellm
-    var displayName: String { self == .ember ? "Ember (default)" : "LiteLLM" }
+    case ember
+    case litellm
+    case litellmLight = "litellm-light"
+
+    var displayName: String {
+        switch self {
+        case .ember: return "Ember (default)"
+        case .litellm: return "LiteLLM Dark"
+        case .litellmLight: return "LiteLLM Light"
+        }
+    }
     static var stored: TBTheme {
         if let env = ProcessInfo.processInfo.environment["TOKENBURN_THEME"], let t = TBTheme(rawValue: env) { return t }
-        return TBTheme(rawValue: UserDefaults.standard.string(forKey: Config.themeKey) ?? "") ?? .ember
+        return TBTheme(rawValue: Config.defaults.string(forKey: Config.themeKey) ?? "") ?? .ember
     }
 }
 
 /// Design tokens for the popover. Ember mirrors the dashboard's dark obsidian theme
 /// (#09090b/#111114/#17171c surfaces, #ffb340 amber, #34d399 emerald, #fb7185 rose);
-/// LiteLLM swaps the surfaces to deep navy and the brand accent to LiteLLM Blue.
-/// Views read tokens at build time, so a theme change rebuilds the popover content.
-/// `amber`/`rose` stay semantic (warning/error) in every theme; brand uses go
-/// through the `accent*` tokens.
+/// LiteLLM Dark uses neutral dark slate (#090b10/#111420) and LiteLLM Light uses clean
+/// white/slate (#f1f5f9/#ffffff) with LiteLLM Blue (#0117BE). Honors macOS Increase
+/// Contrast and Reduce Transparency accessibility flags.
 private enum TB {
     static var theme: TBTheme = TBTheme.stored
-    static var isLiteLLM: Bool { theme == .litellm }
+    static var isLiteLLM: Bool { theme == .litellm || theme == .litellmLight }
+    static var isLight: Bool { theme == .litellmLight }
+    static var highContrast: Bool { NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast }
+    static var reduceTransparency: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency }
+
     private static func hex(_ v: UInt32, _ a: CGFloat = 1) -> NSColor {
         NSColor(srgbRed: CGFloat((v >> 16) & 0xff) / 255, green: CGFloat((v >> 8) & 0xff) / 255,
                 blue: CGFloat(v & 0xff) / 255, alpha: a)
     }
-    static var panel: NSColor { isLiteLLM ? hex(0x0b0e1c) : hex(0x111114) }
-    static var card: NSColor { isLiteLLM ? hex(0x121733) : hex(0x17171c) }
-    static var line: NSColor { isLiteLLM ? hex(0x8a9bff, 0.14) : NSColor.white.withAlphaComponent(0.08) }
-    static var ink: NSColor { isLiteLLM ? hex(0xf5f7ff) : hex(0xf4f4f5) }
-    static var muted: NSColor { isLiteLLM ? hex(0x8f97b8) : hex(0x8f8f98) }
-    // Semantic colors, identical in every theme.
-    static let amber = NSColor(srgbRed: 1.0, green: 0xb3/255.0, blue: 0x40/255.0, alpha: 1)
-    static let emerald = NSColor(srgbRed: 0x34/255.0, green: 0xd3/255.0, blue: 0x99/255.0, alpha: 1)
-    static let rose = NSColor(srgbRed: 0xfb/255.0, green: 0x71/255.0, blue: 0x85/255.0, alpha: 1)
+    static var panel: NSColor {
+        switch theme {
+        case .ember: return hex(0x111114)
+        case .litellm: return hex(0x090b10)
+        case .litellmLight: return hex(0xf1f5f9)
+        }
+    }
+    static var card: NSColor {
+        switch theme {
+        case .ember: return hex(0x17171c)
+        case .litellm: return hex(0x111420)
+        case .litellmLight: return hex(0xffffff)
+        }
+    }
+    static var line: NSColor {
+        if highContrast {
+            return isLight ? hex(0x0f172a, 0.28) : NSColor.white.withAlphaComponent(0.26)
+        }
+        switch theme {
+        case .ember: return NSColor.white.withAlphaComponent(0.08)
+        case .litellm: return hex(0x94a3b8, 0.16)
+        case .litellmLight: return hex(0x0f172a, 0.12)
+        }
+    }
+    static var ink: NSColor {
+        switch theme {
+        case .ember: return hex(0xf4f4f5)
+        case .litellm: return hex(0xf8fafc)
+        case .litellmLight: return hex(0x0f172a)
+        }
+    }
+    static var muted: NSColor {
+        if highContrast {
+            return isLight ? hex(0x334155) : hex(0xcbd5e1)
+        }
+        switch theme {
+        case .ember: return hex(0x8f8f98)
+        case .litellm: return hex(0x94a3b8)
+        case .litellmLight: return hex(0x475569)
+        }
+    }
+    // Semantic colors (dark-on-light variants keep WCAG AA contrast in LiteLLM Light).
+    static var amber: NSColor { isLight ? hex(0xb45309) : NSColor(srgbRed: 1.0, green: 0xb3/255.0, blue: 0x40/255.0, alpha: 1) }
+    static var emerald: NSColor { isLight ? hex(0x059669) : NSColor(srgbRed: 0x34/255.0, green: 0xd3/255.0, blue: 0x99/255.0, alpha: 1) }
+    static var rose: NSColor { isLight ? hex(0xdc2626) : NSColor(srgbRed: 0xfb/255.0, green: 0x71/255.0, blue: 0x85/255.0, alpha: 1) }
     // Brand accent: filled controls (accent/accentInk/hover/press) and accent-colored
-    // text/marks on dark surfaces (accentText, brighter so it clears contrast).
+    // text/marks on surfaces (accentText clears WCAG AA on both dark and light cards).
     static var accent: NSColor { isLiteLLM ? hex(0x0117be) : amber }
     static var accentInk: NSColor { isLiteLLM ? hex(0xffffff) : hex(0x241703) }
     static var accentHover: NSColor { isLiteLLM ? hex(0x1a32e0) : hex(0xffc262) }
     static var accentPress: NSColor { isLiteLLM ? hex(0x0010a0) : hex(0xe69c2c) }
-    static var accentText: NSColor { isLiteLLM ? hex(0x7d8cff) : amber }
+    static var accentBorder: NSColor {
+        switch theme {
+        case .ember: return line
+        case .litellm: return hex(0x4d63ff, 0.42)
+        case .litellmLight: return hex(0x0117be)
+        }
+    }
+    static var accentText: NSColor {
+        switch theme {
+        case .ember: return amber
+        case .litellm: return hex(0x8594ff)
+        case .litellmLight: return hex(0x0117be)
+        }
+    }
     /// Second chart series (local / direct traffic).
-    static var localSeries: NSColor { isLiteLLM ? hex(0x38bdf8) : emerald }
-    static var overlay: NSColor { isLiteLLM ? hex(0x0b0e1c, 0.92) : hex(0x111114, 0.86) }
-    static var idleDot: NSColor { NSColor.white.withAlphaComponent(0.25) }
-    static var hoverFill: NSColor { isLiteLLM ? hex(0x7d8cff, 0.12) : NSColor.white.withAlphaComponent(0.07) }
-    static var pressedFill: NSColor { isLiteLLM ? hex(0x7d8cff, 0.20) : NSColor.white.withAlphaComponent(0.12) }
+    static var localSeries: NSColor {
+        switch theme {
+        case .ember: return emerald
+        case .litellm: return hex(0x38bdf8)
+        case .litellmLight: return hex(0x0284c7)
+        }
+    }
+    static var overlay: NSColor {
+        let aEmber: CGFloat = reduceTransparency ? 1.0 : 0.86
+        let aLite: CGFloat = reduceTransparency ? 1.0 : 0.94
+        switch theme {
+        case .ember: return hex(0x111114, aEmber)
+        case .litellm: return hex(0x090b10, aLite)
+        case .litellmLight: return hex(0xf8fafc, reduceTransparency ? 1.0 : 0.96)
+        }
+    }
+    static var idleDot: NSColor {
+        if isLight { return hex(0x64748b) }
+        if isLiteLLM || highContrast { return NSColor.white.withAlphaComponent(0.48) }
+        return NSColor.white.withAlphaComponent(0.25)
+    }
+    static var hoverFill: NSColor {
+        switch theme {
+        case .ember: return NSColor.white.withAlphaComponent(0.07)
+        case .litellm: return hex(0x8594ff, 0.12)
+        case .litellmLight: return hex(0x0117be, 0.08)
+        }
+    }
+    static var pressedFill: NSColor {
+        switch theme {
+        case .ember: return NSColor.white.withAlphaComponent(0.12)
+        case .litellm: return hex(0x8594ff, 0.20)
+        case .litellmLight: return hex(0x0117be, 0.15)
+        }
+    }
     static func mono(_ size: CGFloat, _ weight: NSFont.Weight = .regular) -> NSFont {
         NSFont.monospacedDigitSystemFont(ofSize: size, weight: weight)
     }
@@ -3429,16 +3660,18 @@ final class BoltView: NSView {
     }
 }
 
-/// "🚅 LiteLLM" pill shown next to the brand in the LiteLLM theme: LiteLLM Blue fill,
-/// white wordmark text (brand rule: white on blue). Text only, never the logo asset.
+/// Compatibility qualifier pill ("for LiteLLM") shown in LiteLLM themes: outlined
+/// tinted badge (never an official logo lockup) with an explicit staticText AX role.
 final class LiteLLMBadgeView: NSView {
     init() {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         wantsLayer = true
-        layer?.cornerRadius = 5
-        layer?.backgroundColor = TB.accent.cgColor
-        let l = TB.label("LiteLLM", size: 10.5, color: .white, weight: .bold)
+        layer?.cornerRadius = 6
+        layer?.borderWidth = 1
+        layer?.borderColor = TB.accentText.withAlphaComponent(0.38).cgColor
+        layer?.backgroundColor = TB.accent.withAlphaComponent(TB.isLight ? 0.10 : 0.22).cgColor
+        let l = TB.label("for LiteLLM", size: 10, color: TB.accentText, weight: .semibold)
         addSubview(l)
         NSLayoutConstraint.activate([
             l.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
@@ -3447,8 +3680,9 @@ final class LiteLLMBadgeView: NSView {
             heightAnchor.constraint(equalToConstant: 17),
         ])
         setAccessibilityElement(true)
-        setAccessibilityLabel("Built for LiteLLM")
-        toolTip = "Built for the LiteLLM proxy"
+        setAccessibilityRole(.staticText)
+        setAccessibilityLabel("Compatible with LiteLLM")
+        toolTip = "Independent companion compatible with the LiteLLM proxy"
     }
     required init?(coder: NSCoder) { fatalError("unsupported") }
 }
@@ -3667,8 +3901,11 @@ final class SegmentedPeriodBar: NSView {
             let active = order[i] == selected
             if active {
                 b.setColors(fill: TB.accent, hoverFill: TB.accentHover, pressedFill: TB.accentPress, ink: TB.accentInk)
+                b.layer?.borderWidth = TB.isLiteLLM ? 1 : 0
+                b.layer?.borderColor = TB.accentBorder.cgColor
             } else {
                 b.setColors(fill: .clear, hoverFill: TB.hoverFill, pressedFill: TB.pressedFill, ink: TB.muted)
+                b.layer?.borderWidth = 0
             }
         }
     }
@@ -3682,7 +3919,7 @@ class CardView: NSView {
         stack = NSStackView()
         super.init(frame: .zero)
         wantsLayer = true
-        layer?.cornerRadius = 10
+        layer?.cornerRadius = TB.isLiteLLM ? 8 : 10
         layer?.borderWidth = 1
         layer?.borderColor = TB.line.cgColor
         layer?.backgroundColor = TB.card.cgColor
@@ -3750,7 +3987,7 @@ final class SparkChartView: NSView {
             let x = CGFloat(i) * slot + (slot - barW) / 2
             guard total > 0, maxTotal > 0 else {
                 let tick = NSRect(x: x, y: 0, width: max(2, barW), height: 2)
-                NSColor.white.withAlphaComponent(0.10).setFill()
+                (TB.isLight ? NSColor.black.withAlphaComponent(0.12) : NSColor.white.withAlphaComponent(0.10)).setFill()
                 NSBezierPath(roundedRect: tick, xRadius: 1, yRadius: 1).fill()
                 continue
             }
@@ -3772,11 +4009,130 @@ final class SparkChartView: NSView {
     }
 }
 
+/// CoreGraphics progress bar inside BudgetStripView so the fill width always tracks
+/// the live bounds width without depending on subview layout pass ordering.
+final class BudgetProgressBarView: NSView {
+    var fraction: Double = 0 { didSet { needsDisplay = true } }
+    var barColor: NSColor = TB.accentText { didSet { needsDisplay = true } }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let r = bounds.height / 2
+        TB.line.setFill()
+        NSBezierPath(roundedRect: bounds, xRadius: r, yRadius: r).fill()
+        guard fraction > 0, bounds.width > 0 else { return }
+        let fillW = min(bounds.width, max(bounds.height, bounds.width * CGFloat(fraction)))
+        barColor.setFill()
+        NSBezierPath(roundedRect: NSRect(x: 0, y: 0, width: fillW, height: bounds.height),
+                     xRadius: r, yRadius: r).fill()
+    }
+}
+
+/// Collapsible virtual-key budget burn-down & RPM/TPM headroom strip inside SummaryCardView.
+/// Hidden when the active key exposes neither `max_budget` nor rate limits, so unconstrained
+/// keys and default fixtures keep zero extra height.
+final class BudgetStripView: NSView {
+    private(set) var leftLabel: NSTextField!
+    private(set) var rightLabel: NSTextField!
+    private(set) var fraction: Double = 0
+    private let divider = NSView()
+    private let bar = BudgetProgressBarView()
+    private var barHeight: NSLayoutConstraint!
+
+    init() {
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        divider.wantsLayer = true
+        divider.layer?.backgroundColor = TB.line.cgColor
+        divider.translatesAutoresizingMaskIntoConstraints = false
+        divider.heightAnchor.constraint(equalToConstant: 1).isActive = true
+
+        leftLabel = TB.label("", size: 10.5, color: TB.ink, weight: .semibold, mono: true)
+        leftLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+        rightLabel = TB.label("", size: 10, color: TB.muted, mono: true)
+        rightLabel.alignment = .right
+        rightLabel.lineBreakMode = .byTruncatingTail
+        rightLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        let row = NSStackView(views: [leftLabel, TB.spacer(), rightLabel])
+        row.orientation = .horizontal
+        row.alignment = .centerY
+        row.spacing = 8
+
+        bar.translatesAutoresizingMaskIntoConstraints = false
+        barHeight = bar.heightAnchor.constraint(equalToConstant: 5)
+        barHeight.isActive = true
+
+        let outer = NSStackView(views: [divider, row, bar])
+        outer.orientation = .vertical
+        outer.alignment = .width
+        outer.spacing = 6
+        outer.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(outer)
+        NSLayoutConstraint.activate([
+            divider.widthAnchor.constraint(equalTo: outer.widthAnchor),
+            row.widthAnchor.constraint(equalTo: outer.widthAnchor),
+            bar.widthAnchor.constraint(equalTo: outer.widthAnchor),
+            outer.leadingAnchor.constraint(equalTo: leadingAnchor),
+            outer.trailingAnchor.constraint(equalTo: trailingAnchor),
+            outer.topAnchor.constraint(equalTo: topAnchor, constant: 2),
+            outer.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+        isHidden = true
+    }
+    required init?(coder: NSCoder) { fatalError("unsupported") }
+
+    func configure(budget: KeyBudgetInfo?, liveRPM: Double, liveTPM: Double, now: Date = Date()) {
+        guard let b = budget, b.hasDisplayableQuota else {
+            isHidden = true
+            return
+        }
+        isHidden = false
+        if let maxB = b.maxBudget, maxB > 0 {
+            let durTag = b.budgetDuration.map { " (\($0))" } ?? ""
+            let prefix = TB.isLiteLLM ? "Budget\(durTag)" : "BUDGET\(durTag.uppercased())"
+            leftLabel.stringValue = "\(prefix) \(compactMoney(b.spend)) / \(compactMoney(maxB))"
+            fraction = min(1.0, max(0.0, b.spend / maxB))
+            bar.fraction = fraction
+            bar.barColor = fraction >= 0.90 ? TB.rose : (fraction >= 0.75 ? TB.amber : TB.accentText)
+            bar.isHidden = false
+            barHeight.constant = 5
+        } else {
+            leftLabel.stringValue = TB.isLiteLLM ? "Key limits" : "KEY LIMITS"
+            fraction = 0
+            bar.fraction = 0
+            bar.isHidden = true
+            barHeight.constant = 0
+        }
+        var rightParts: [String] = []
+        if let reset = b.budgetResetAt {
+            let rem = max(0, Int(reset.timeIntervalSince(now)))
+            if rem >= 86400 {
+                rightParts.append("\(rem / 86400)d \((rem % 86400) / 3600)h")
+            } else if rem >= 3600 {
+                rightParts.append("\(rem / 3600)h \((rem % 3600) / 60)m")
+            } else if rem > 0 {
+                rightParts.append("\(max(1, rem / 60))m")
+            }
+        }
+        if let rpm = b.rpmLimit, rpm > 0 {
+            rightParts.append("\(Int(liveRPM.rounded()))/\(rpm) RPM")
+        }
+        if let tpm = b.tpmLimit, tpm > 0 {
+            let cur = fmt(liveTPM).replacingOccurrences(of: ".0", with: "")
+            let lim = fmt(Double(tpm)).replacingOccurrences(of: ".0", with: "")
+            rightParts.append("\(cur)/\(lim) TPM")
+        }
+        rightLabel.stringValue = rightParts.joined(separator: " · ")
+        rightLabel.isHidden = rightParts.isEmpty
+    }
+}
+
 /// The burn summary card: period micro-label, hero token total, right-aligned compact
 /// metrics (spend · requests · local), the CoreGraphics bar chart, and a bottom row
-/// (date range + peak/top detail).
+/// (date range + peak/top detail), plus an optional virtual-key budget strip.
 final class SummaryCardView: CardView {
     let chart = SparkChartView()
+    let budgetStrip = BudgetStripView()
     private(set) var micro: NSTextField!
     private(set) var hero: NSTextField!
     private(set) var metricLabels: [NSTextField] = []
@@ -3818,12 +4174,14 @@ final class SummaryCardView: CardView {
         stack.addArrangedSubview(topRow)
         stack.addArrangedSubview(chart)
         stack.addArrangedSubview(bottomRow)
+        stack.addArrangedSubview(budgetStrip)
     }
 
     required init?(coder: NSCoder) { fatalError("unsupported") }
 
     func update(microText: String, heroText: String, metrics: [(String, NSColor?)],
-                chart: HistoryStore.Chart, rangeText: String, detailText: String) {
+                chart: HistoryStore.Chart, rangeText: String, detailText: String,
+                keyBudget: KeyBudgetInfo? = nil, liveRPM: Double = 0, liveTPM: Double = 0) {
         micro.stringValue = TB.isLiteLLM ? TB.sentenceCase(microText) : microText
         hero.stringValue = heroText
         for (i, l) in metricLabels.enumerated() {
@@ -3839,6 +4197,7 @@ final class SummaryCardView: CardView {
         rangeLabel.stringValue = rangeText
         detailLabel.stringValue = detailText
         detailLabel.isHidden = detailText.isEmpty
+        budgetStrip.configure(budget: keyBudget, liveRPM: liveRPM, liveTPM: liveTPM)
     }
 }
 
@@ -4045,14 +4404,14 @@ final class ModelBarRowView: NSView {
     init() {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
-        heightAnchor.constraint(equalToConstant: 22).isActive = true
+        heightAnchor.constraint(equalToConstant: TB.isLiteLLM ? 26 : 22).isActive = true
         fill.wantsLayer = true
         fill.layer?.backgroundColor = TB.accentText.withAlphaComponent(TB.isLiteLLM ? 0.16 : 0.10).cgColor
         fill.layer?.cornerRadius = 4
         addSubview(fill)
         if TB.isLiteLLM {
-            // LiteLLM table style: hairline row divider + a thin usage bar under the name.
-            fill.layer?.backgroundColor = TB.accentText.withAlphaComponent(0.6).cgColor
+            // LiteLLM table style: hairline row divider + a thin usage bar with clear descender gap.
+            fill.layer?.backgroundColor = TB.accentText.withAlphaComponent(TB.isLight ? 0.55 : 0.65).cgColor
             fill.layer?.cornerRadius = 1
             divider.wantsLayer = true
             divider.layer?.backgroundColor = TB.line.cgColor
@@ -4072,16 +4431,19 @@ final class ModelBarRowView: NSView {
         addSubview(nameLabel)
         addSubview(tokenLabel)
         addSubview(spendLabel)
+        let yOffset: CGFloat = TB.isLiteLLM ? -1.5 : 0
+        let tokW: CGFloat = TB.isLiteLLM ? 60 : 58
+        let spendW: CGFloat = TB.isLiteLLM ? 64 : 62
         NSLayoutConstraint.activate([
             nameLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
-            nameLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
+            nameLabel.centerYAnchor.constraint(equalTo: centerYAnchor, constant: yOffset),
             nameLabel.trailingAnchor.constraint(lessThanOrEqualTo: tokenLabel.leadingAnchor, constant: -8),
-            tokenLabel.widthAnchor.constraint(equalToConstant: 58),
+            tokenLabel.widthAnchor.constraint(equalToConstant: tokW),
             tokenLabel.trailingAnchor.constraint(equalTo: spendLabel.leadingAnchor, constant: -10),
-            tokenLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
-            spendLabel.widthAnchor.constraint(equalToConstant: 62),
+            tokenLabel.centerYAnchor.constraint(equalTo: centerYAnchor, constant: yOffset),
+            spendLabel.widthAnchor.constraint(equalToConstant: spendW),
             spendLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
-            spendLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
+            spendLabel.centerYAnchor.constraint(equalTo: centerYAnchor, constant: yOffset),
         ])
     }
     required init?(coder: NSCoder) { fatalError("unsupported") }
@@ -4100,7 +4462,7 @@ final class ModelBarRowView: NSView {
     override func layout() {
         super.layout()
         if TB.isLiteLLM {
-            let track = max(0, bounds.width - 20 - 140)   // name column only (tokens 58 + spend 62 + gaps)
+            let track = max(0, bounds.width - 20 - 144)   // name column only (tokens 60 + spend 64 + gaps)
             fill.frame = NSRect(x: 10, y: 2, width: max(2, track * CGFloat(fillFraction)), height: 2)
             divider.frame = NSRect(x: 0, y: bounds.height - 1, width: bounds.width, height: 1)
             return
@@ -4122,27 +4484,29 @@ final class ModelsCardView: CardView {
         columnLabel = TB.micro("TOKENS · SPEND")
         columnLabel.alignment = .right
         if TB.isLiteLLM {
-            // Table header with columns aligned to ModelBarRowView (58pt tokens, 62pt spend).
-            headerLabel.stringValue = "MODEL"
+            // Table header with columns aligned to ModelBarRowView (60pt tokens, 64pt spend).
+            headerLabel.stringValue = "Model"
+            headerLabel.font = TB.sans(10.5, .medium)
             columnLabel.isHidden = true
-            let tok = TB.micro("TOKENS"); tok.alignment = .right
-            let spend = TB.micro("SPEND"); spend.alignment = .right
+            let tok = TB.label("Tokens", size: 10.5, color: TB.muted, weight: .medium); tok.alignment = .right
+            let spend = TB.label("Spend", size: 10.5, color: TB.muted, weight: .medium); spend.alignment = .right
             let title = TB.label("Top models", size: 12, color: TB.ink, weight: .semibold)
             let titleRow = NSStackView(views: [title, TB.spacer()])
             titleRow.orientation = .horizontal
             stack.addArrangedSubview(titleRow)
+            titleRow.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
             let cols = NSStackView(views: [headerLabel, TB.spacer(), tok, spend])
             cols.orientation = .horizontal
             cols.alignment = .centerY
             cols.spacing = 10
             cols.edgeInsets = NSEdgeInsets(top: 0, left: 10, bottom: 0, right: 10)
             NSLayoutConstraint.activate([
-                tok.widthAnchor.constraint(equalToConstant: 58),
-                spend.widthAnchor.constraint(equalToConstant: 62),
+                tok.widthAnchor.constraint(equalToConstant: 60),
+                spend.widthAnchor.constraint(equalToConstant: 64),
             ])
             stack.addArrangedSubview(cols)
             cols.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
-            stack.spacing = 4
+            stack.spacing = 3
             return
         }
         let headerRow = NSStackView(views: [headerLabel, TB.spacer(), columnLabel])
@@ -4165,7 +4529,7 @@ final class ModelsCardView: CardView {
         let maxTokens = models.map { $0.tokens }.max() ?? 0
         for (i, m) in models.enumerated() {
             rows[i].update(name: AppDelegate.shortModelName(m.name), tokens: bigFmt(m.tokens),
-                           spend: m.spend > 0 ? money(m.spend) : "local",
+                           spend: m.spend > 0 ? compactMoney(m.spend) : "local",
                            local: m.spend <= 0,
                            fill: maxTokens > 0 ? m.tokens / maxTokens : 0)
         }
@@ -4282,6 +4646,9 @@ struct PopoverDisplay {
     var launchAtLogin: Bool = false
     var warningDeep: String? = nil
     var warningBase: String? = nil
+    var keyBudget: KeyBudgetInfo? = nil
+    var liveRPM: Double = 0
+    var liveTPM: Double = 0
 }
 
 /// Content of the TokenBurn status popover: a fixed-width (384pt) dark obsidian panel
@@ -4343,7 +4710,10 @@ final class PopoverViewController: NSViewController {
                            metrics: display.metrics,
                            chart: display.chart,
                            rangeText: display.rangeText,
-                           detailText: display.detailText)
+                           detailText: display.detailText,
+                           keyBudget: display.keyBudget,
+                           liveRPM: display.liveRPM,
+                           liveTPM: display.liveTPM)
         openApps.update(display.openApps)
         modelsCard.update(display.models)
         statusStrip.update(text: display.statusText,
@@ -4420,16 +4790,16 @@ final class PopoverViewController: NSViewController {
 
     private func makeRootView() -> NSVisualEffectView {
         let effect = NSVisualEffectView(frame: NSRect(x: 0, y: 0, width: Self.width, height: 120))
-        effect.material = .hudWindow
+        effect.material = TB.isLight ? .popover : .hudWindow
         effect.blendingMode = .behindWindow
         effect.state = .active
-        effect.appearance = NSAppearance(named: .darkAqua)
+        effect.appearance = NSAppearance(named: TB.isLight ? .aqua : .darkAqua)
 
         let overlay = NSView()
         overlay.wantsLayer = true
         overlay.translatesAutoresizingMaskIntoConstraints = false
         overlay.layer?.backgroundColor = TB.overlay.cgColor
-        overlay.layer?.cornerRadius = 10
+        overlay.layer?.cornerRadius = TB.isLiteLLM ? 8 : 10
         overlay.layer?.borderWidth = 1
         overlay.layer?.borderColor = TB.line.cgColor
         effect.addSubview(overlay)
@@ -4504,18 +4874,21 @@ final class PopoverViewController: NSViewController {
         dashboardButton = PillButton(title: "Open Dashboard…",
                                      fill: TB.accent, ink: TB.accentInk,
                                      hoverFill: TB.accentHover, pressedFill: TB.accentPress,
-                                     corner: 8, height: 30, keyHint: "⌘D",
-                                     hintColor: TB.accentInk.withAlphaComponent(0.70),
+                                     corner: TB.isLiteLLM ? 7 : 8, height: 30, keyHint: "⌘D",
+                                     hintColor: TB.accentInk.withAlphaComponent(0.75),
                                      axLabel: "Open Dashboard…")
+        if TB.isLiteLLM {
+            dashboardButton.layer?.borderColor = TB.accentBorder.cgColor
+        }
         dashboardButton.onPress = { [weak self] in self?.onDashboard?() }
         refreshButton = PillButton(title: "Refresh", fill: TB.card, ink: TB.ink,
                                    hoverFill: TB.hoverFill, pressedFill: TB.pressedFill,
-                                   corner: 8, height: 30, keyHint: "⌘R",
+                                   corner: TB.isLiteLLM ? 7 : 8, height: 30, keyHint: "⌘R",
                                    axLabel: "Refresh Now")
         refreshButton.onPress = { [weak self] in self?.onRefresh?() }
         copyButton = PillButton(title: "Copy", fill: TB.card, ink: TB.ink,
                                 hoverFill: TB.hoverFill, pressedFill: TB.pressedFill,
-                                corner: 8, height: 30, keyHint: "⌘C",
+                                corner: TB.isLiteLLM ? 7 : 8, height: 30, keyHint: "⌘C",
                                 axLabel: "Copy Summary")
         copyButton.onPress = { [weak self] in self?.onCopy?() }
         let primary = NSStackView(views: [dashboardButton, refreshButton, copyButton])
@@ -4524,45 +4897,61 @@ final class PopoverViewController: NSViewController {
         primary.spacing = 6
         stack.addArrangedSubview(primary)
 
-        exportButton = PillButton(title: "Export CSV…", fill: TB.card, ink: TB.ink,
+        if TB.isLiteLLM {
+            let sep = NSView()
+            sep.wantsLayer = true
+            sep.layer?.backgroundColor = TB.line.cgColor
+            sep.translatesAutoresizingMaskIntoConstraints = false
+            sep.heightAnchor.constraint(equalToConstant: 1).isActive = true
+            stack.addArrangedSubview(sep)
+        }
+        let utilFill: NSColor = TB.isLiteLLM ? .clear : TB.card
+        let utilH: CGFloat = TB.isLiteLLM ? 22 : 24
+        let utilC: CGFloat = TB.isLiteLLM ? 6 : 7
+        exportButton = PillButton(title: "Export CSV…", fill: utilFill, ink: TB.ink,
                                   hoverFill: TB.hoverFill, pressedFill: TB.pressedFill,
-                                  corner: 7, height: 24, axLabel: "Export CSV…")
+                                  corner: utilC, height: utilH, axLabel: "Export CSV…")
         exportButton.onPress = { [weak self] in self?.onExport?() }
-        historyButton = PillButton(title: "History File", fill: TB.card, ink: TB.ink,
+        historyButton = PillButton(title: "History File", fill: utilFill, ink: TB.ink,
                                    hoverFill: TB.hoverFill, pressedFill: TB.pressedFill,
-                                   corner: 7, height: 24, axLabel: "Open History File")
+                                   corner: utilC, height: utilH, axLabel: "Open History File")
         historyButton.onPress = { [weak self] in self?.onHistory?() }
-        prefsButton = PillButton(title: "Prefs…", fill: TB.card, ink: TB.ink,
+        prefsButton = PillButton(title: "Prefs…", fill: utilFill, ink: TB.ink,
                                  hoverFill: TB.hoverFill, pressedFill: TB.pressedFill,
-                                 corner: 7, height: 24, keyHint: "⌘,",
+                                 corner: utilC, height: utilH, keyHint: "⌘,",
                                  axLabel: "Preferences…")
         prefsButton.onPress = { [weak self] in self?.onPrefs?() }
-        notifButton = PillButton(title: "Notifications…", fill: TB.card, ink: TB.ink,
+        notifButton = PillButton(title: "Notifications…", fill: utilFill, ink: TB.ink,
                                  hoverFill: TB.hoverFill, pressedFill: TB.pressedFill,
-                                 corner: 7, height: 24, axLabel: "Notification Settings…")
+                                 corner: utilC, height: utilH, axLabel: "Notification Settings…")
         notifButton.onPress = { [weak self] in self?.onNotif?() }
         let row1 = NSStackView(views: [exportButton, historyButton, prefsButton, notifButton])
         row1.orientation = .horizontal
         row1.distribution = .fillProportionally
-        row1.spacing = 6
+        row1.spacing = TB.isLiteLLM ? 4 : 6
         stack.addArrangedSubview(row1)
 
-        spikeToggle = PillButton(title: "Spike Alerts", fill: TB.card, ink: TB.ink,
+        spikeToggle = PillButton(title: "Spike Alerts", fill: utilFill, ink: TB.ink,
                                  hoverFill: TB.hoverFill, pressedFill: TB.pressedFill,
-                                 corner: 7, height: 24, showsCheck: true,
+                                 corner: utilC, height: utilH, showsCheck: true,
                                  axLabel: "Burn-spike alerts")
         spikeToggle.onPress = { [weak self] in self?.onSpikeToggle?() }
-        loginToggle = PillButton(title: "Launch at Login", fill: TB.card, ink: TB.ink,
+        loginToggle = PillButton(title: "Launch at Login", fill: utilFill, ink: TB.ink,
                                  hoverFill: TB.hoverFill, pressedFill: TB.pressedFill,
-                                 corner: 7, height: 24, showsCheck: true,
+                                 corner: utilC, height: utilH, showsCheck: true,
                                  axLabel: "Launch at Login")
         loginToggle.onPress = { [weak self] in self?.onLoginToggle?() }
-        quitButton = PillButton(title: "Quit", fill: TB.card, ink: TB.muted,
+        quitButton = PillButton(title: "Quit", fill: utilFill, ink: TB.muted,
                                 hoverFill: TB.rose.withAlphaComponent(0.12),
                                 pressedFill: TB.rose.withAlphaComponent(0.20),
-                                corner: 7, height: 24, keyHint: "⌘Q", hoverInk: TB.rose,
+                                corner: utilC, height: utilH, keyHint: "⌘Q", hoverInk: TB.rose,
                                 axLabel: "Quit TokenBurn")
         quitButton.onPress = { [weak self] in self?.onQuit?() }
+        if TB.isLiteLLM {
+            for b in [exportButton!, historyButton!, prefsButton!, notifButton!, spikeToggle!, loginToggle!, quitButton!] {
+                b.layer?.borderWidth = 0
+            }
+        }
         let row2 = NSStackView(views: [spikeToggle, loginToggle, TB.spacer(), quitButton])
         row2.orientation = .horizontal
         row2.alignment = .centerY
@@ -4580,7 +4969,7 @@ final class PopoverController: NSObject, NSPopoverDelegate {
         let p = NSPopover()
         p.behavior = .transient
         p.animates = true
-        p.appearance = NSAppearance(named: .darkAqua)
+        p.appearance = NSAppearance(named: TB.isLight ? .aqua : .darkAqua)
         return p
     }()
     private(set) var content = PopoverViewController()
@@ -4591,6 +4980,7 @@ final class PopoverController: NSObject, NSPopoverDelegate {
     /// content controller (actions and size callback re-wired).
     func rebuildContent() {
         let wasOpen = popover.isShown
+        popover.appearance = NSAppearance(named: TB.isLight ? .aqua : .darkAqua)
         content = PopoverViewController()
         popover.contentViewController = content
         wireActions()
@@ -4773,7 +5163,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Dark obsidian popover shown from the status item (v2.0 — replaces the v1 NSMenu).
     lazy var popoverController = PopoverController(app: self)
     /// True while the popover is open — the 1s tick refreshes its content in place.
-    var popoverOpen = false
+    var popoverOpen = false {
+        didSet {
+            litellm.isInteractive = popoverOpen
+            if popoverOpen { litellm.wakeFastPoll() }
+        }
+    }
+    private var lastToolTip = ""
+    private var lastAXValue = ""
     /// Convenience accessor for QA fixtures.
     var popoverContent: PopoverViewController? { popoverController.content }
     /// Non-modal preferences window; retained while open, cleared on close.
@@ -4786,6 +5183,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// NSWorkspace wake-observer registration token, kept so the observer can be torn
     /// down cleanly at terminate instead of leaking the registration.
     private var wakeObserver: NSObjectProtocol?
+    private var a11yObserver: NSObjectProtocol?
     private enum BarState { case offline, waiting, streaming, average, idle }
     private var barState: BarState = .idle
     private var pendingState: BarState?
@@ -5000,18 +5398,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         src.schedule(deadline: .now(), repeating: 1.0, leeway: .milliseconds(200))
         src.setEventHandler { [weak self] in
             guard let self else { return }
-            let activity = ProcessInfo.processInfo.beginActivity(options: .userInitiated, reason: "TokenBurn 1s updates")
-            self.refresh()
-            ProcessInfo.processInfo.endActivity(activity)
+            if self.popoverOpen {
+                let activity = ProcessInfo.processInfo.beginActivity(options: .userInitiated, reason: "TokenBurn open-popover updates")
+                self.refresh()
+                ProcessInfo.processInfo.endActivity(activity)
+            } else {
+                self.refresh()
+            }
         }
         src.resume()
         uiTimer = src
+        item.button?.setAccessibilityLabel("TokenBurn")
         // Wake-from-sleep: zero the EMA (a pre-sleep rate must never replay as "live"),
         // force a poll so fresh data lands ASAP, and hold the calm idle state until fresh
         // logs arrive (the 30s waking window covers slow proxy reconnects). The returned
         // token is kept and removed at terminate.
         wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
             self?.handleWake()
+        }
+        a11yObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            guard let self else { return }
+            self.popoverController.rebuildContent()
+            self.popoverController.content.update(self.popoverDisplay(self.liveRates(window: self.windowSpan())))
         }
         // Built-in dashboard: loopback-only HTTP server for the local web view.
         // Never started in CLI modes (--once diagnostics, --export-csv export).
@@ -5028,6 +5438,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let wakeObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver)
             self.wakeObserver = nil
+        }
+        if let a11yObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(a11yObserver)
+            self.a11yObserver = nil
         }
         history.save(synchronous: true)   // terminate-time save must not race process exit
     }
@@ -5117,7 +5531,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 || UserDefaults.standard.bool(forKey: Config.spikeAlertsKey),
             launchAtLogin: SMAppService.mainApp.status == .enabled,
             warningDeep: litellm.deepIssue,
-            warningBase: Config.baseURLWarning)
+            warningBase: Config.baseURLWarning,
+            keyBudget: litellm.keyInfo,
+            liveRPM: rates.totals.all.requests / window.span * 60,
+            liveTPM: rates.totals.all.tokens / window.span * 60)
     }
 
     /// The popover period's Top-Models rollup — the same (revision, period) memoization
@@ -5230,7 +5647,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// usage is tracked ("local-db": local telemetry DBs; "proxy+local": both proxy and
     /// direct/local streams; "proxy": usage only visible through the LiteLLM proxy;
     /// "cloud-only": usage never surfaces locally; "local": on-device inference).
-    private static let openAppSpecs: [OpenAppSpec] = [
+        private static let defaultOpenAppSpecs: [OpenAppSpec] = [
         .init(bundleID: "com.google.antigravity", name: "Antigravity", linked: ["Antigravity"], mode: "local-db"),
         .init(bundleID: "com.electron.factory", name: "Factory", linked: ["Factory Droid", "Factory (Direct)"], mode: "proxy+local"),
         .init(bundleID: "com.anysphere.sand", name: "Grok Bot", linked: [], mode: "cloud-only"),
@@ -5240,6 +5657,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         .init(bundleID: "com.anthropic.claudefordesktop", name: "Claude", linked: ["Claude Code", "Claude"], mode: "proxy+local"),
         .init(bundleID: "com.ollama.ollama", name: "Ollama", linked: ["Ollama"], mode: "local"),
     ]
+    private static var userAppsCache: (path: String, mtime: Date?, specs: [OpenAppSpec])?
+
+    /// Resolves built-in watched apps merged with optional user JSON overrides at
+    /// `~/Library/Application Support/TokenBurn/apps.json` or `~/.config/tokenburn/apps.json`.
+    /// Entries with matching `bundleID` replace built-in entries; `"disabled": true` hides one.
+    private static var openAppSpecs: [OpenAppSpec] {
+        let candidates = [
+            NSHomeDirectory() + "/Library/Application Support/TokenBurn/apps.json",
+            NSHomeDirectory() + "/.config/tokenburn/apps.json",
+        ]
+        guard let path = candidates.first(where: { FileManager.default.fileExists(atPath: $0) }) else {
+            return defaultOpenAppSpecs
+        }
+        let mtime = (try? FileManager.default.attributesOfItem(atPath: path))?[.modificationDate] as? Date
+        if let c = userAppsCache, c.path == path, c.mtime == mtime { return c.specs }
+        guard let data = try? Data(contentsOf: URL(fileURLWithPath: path)),
+              let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
+            return defaultOpenAppSpecs
+        }
+        var merged = defaultOpenAppSpecs
+        for item in arr {
+            guard let bid = item["bundleID"] as? String, !bid.isEmpty else { continue }
+            if item["disabled"] as? Bool == true {
+                merged.removeAll { $0.bundleID == bid }
+                continue
+            }
+            guard let name = item["name"] as? String, !name.isEmpty else { continue }
+            let linked = item["linked"] as? [String] ?? []
+            let mode = item["mode"] as? String ?? "proxy"
+            let spec = OpenAppSpec(bundleID: bid, name: name, linked: linked, mode: mode)
+            if let idx = merged.firstIndex(where: { $0.bundleID == bid }) {
+                merged[idx] = spec
+            } else {
+                merged.append(spec)
+            }
+        }
+        userAppsCache = (path, mtime, merged)
+        return merged
+    }
 
     /// Which AI apps are open on this Mac and what each is burning. Pure reads of
     /// NSWorkspace state, the live window and the persisted day record — no
@@ -5446,10 +5902,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let logRecency = window.logAge.map { "newest log \(Int($0))s ago" } ?? "no completed logs yet"
         let averageSpan = barState == .average ? 300 : Int(span.rounded())
         let basis = window.hasRecentLogs ? " · \(averageSpan)s window" : ""
-        item.button?.toolTip = "TokenBurn · LiteLLM output tok/s\(basis)\(costPart) · \(logRecency)"
-        item.button?.setAccessibilityLabel("TokenBurn")
+        let tip = "TokenBurn · LiteLLM output tok/s\(basis)\(costPart) · \(logRecency)"
+        if tip != lastToolTip {
+            lastToolTip = tip
+            item.button?.toolTip = tip
+        }
         let connection = offline && barState != .offline ? ", proxy offline" : ""
-        item.button?.setAccessibilityValue(spoken + connection + (window.delayed ? ", \(logRecency)" : ""))
+        let axVal = spoken + connection + (window.delayed ? ", \(logRecency)" : "")
+        if axVal != lastAXValue {
+            lastAXValue = axVal
+            item.button?.setAccessibilityValue(axVal)
+        }
         // While the popover is open, its content updates IN PLACE each tick: the card
         // structures are built once and re-fed (no add/remove/reorder), so the popover
         // can reflow height only when a period switch changes what is visible.
@@ -5467,7 +5930,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func statusLine(_ window: RateWindow, withHost: Bool) -> String {
         if window.warmingUp { return "Waking up · waiting for fresh logs" }
         let error = litellm.lastError
-        if litellm.reconnecting, error?.contains("auth rejected") != true {
+        if litellm.reconnecting, error?.contains("auth rejected") != true, error?.contains("permission denied") != true {
             if litellm.recoverStreak > 0 {
                 return "Reconnecting · confirming recovery \(litellm.recoverStreak)/\(Config.recoverStreakNeeded)"
             }
@@ -5652,7 +6115,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let newTheme = TBTheme.stored
             if newTheme != TB.theme {
                 TB.theme = newTheme
+                self.lastStatusTitle = ""   // force status-bar bolt color to refresh on next tick
                 self.popoverController.rebuildContent()
+                _ = self.refresh()
                 self.popoverController.content.update(self.popoverDisplay(self.liveRates(window: self.windowSpan())))
             }
             self.litellm.forcePoll()
@@ -5761,6 +6226,7 @@ final class PrefsEditor: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     private var envFileField: NSTextField!
     private var statusField: NSTextField!
     private var themePopup: NSPopUpButton!
+    private var scopePopup: NSPopUpButton!
     private var saveButton: NSButton!
     private var testButton: NSButton!
     private var probing = false
@@ -5773,13 +6239,13 @@ final class PrefsEditor: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     deinit { probeSession.finishTasksAndInvalidate() }
 
     func run() {
-        let baseURLLabel = TB.label("LiteLLM Base URL:", size: 12, color: TB.ink)
+        let baseURLLabel = TB.label("LiteLLM Base URL:", size: 12, color: .labelColor)
         baseURLField = NSTextField(string: Config.defaults.string(forKey: "baseURL") ?? "")
         baseURLField.placeholderString = "LiteLLM base URL (default: \(Config.defaultBaseURL))"
         baseURLField.delegate = self
         baseURLField.widthAnchor.constraint(greaterThanOrEqualToConstant: 290).isActive = true
         baseURLField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        let envLabel = TB.label("Env File (API Key):", size: 12, color: TB.ink)
+        let envLabel = TB.label("Env File (API Key):", size: 12, color: .labelColor)
         envFileField = NSTextField(string: Config.defaults.string(forKey: "envFile") ?? "")
         envFileField.placeholderString = "Env file with LITELLM_API_KEY (default: ~/.hermes/.env)"
         envFileField.delegate = self
@@ -5787,11 +6253,16 @@ final class PrefsEditor: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         envFileField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let choose = NSButton(title: "Choose…", target: self, action: #selector(chooseEnvFile))
         choose.bezelStyle = .rounded
-        let themeLabel = TB.label("Theme:", size: 12, color: TB.ink)
+        let themeLabel = TB.label("Theme:", size: 12, color: .labelColor)
         themePopup = NSPopUpButton(frame: .zero, pullsDown: false)
         themePopup.addItems(withTitles: TBTheme.allCases.map { $0.displayName })
         themePopup.selectItem(at: TBTheme.allCases.firstIndex(of: TBTheme.stored) ?? 0)
         themePopup.setAccessibilityLabel("Popover theme")
+        let scopeLabel = TB.label("Proxy Scope:", size: 12, color: .labelColor)
+        scopePopup = NSPopUpButton(frame: .zero, pullsDown: false)
+        scopePopup.addItems(withTitles: Config.ProxyScope.allCases.map { $0.displayName })
+        scopePopup.selectItem(at: Config.ProxyScope.allCases.firstIndex(of: Config.ProxyScope.stored) ?? 0)
+        scopePopup.setAccessibilityLabel("Proxy log scope")
         statusField = NSTextField(labelWithString: "")
         statusField.usesSingleLineMode = false
         statusField.lineBreakMode = .byWordWrapping
@@ -5827,6 +6298,7 @@ final class PrefsEditor: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             fieldRow(baseURLLabel, [baseURLField]),
             fieldRow(envLabel, [envFileField, choose]),
             fieldRow(themeLabel, [themePopup, TB.spacer()]),
+            fieldRow(scopeLabel, [scopePopup, TB.spacer()]),
             statusField,
             buttonRow,
         ])
@@ -5844,11 +6316,10 @@ final class PrefsEditor: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             stack.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -14),
         ])
 
-        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 540, height: 200),
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 540, height: 220),
                           styleMask: [.titled, .closable],
                           backing: .buffered, defer: false)
         window.title = "TokenBurn Preferences"
-        window.appearance = NSAppearance(named: .darkAqua)
         window.contentView = content
         window.delegate = self
         let fit = content.fittingSize
@@ -5922,6 +6393,7 @@ final class PrefsEditor: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         baseURLField.stringValue = Config.defaults.string(forKey: "baseURL") ?? ""
         envFileField.stringValue = Config.defaults.string(forKey: "envFile") ?? ""
         themePopup.selectItem(at: TBTheme.allCases.firstIndex(of: TBTheme.stored) ?? 0)
+        scopePopup.selectItem(at: Config.ProxyScope.allCases.firstIndex(of: Config.ProxyScope.stored) ?? 0)
         refreshStatus()
     }
 
@@ -6009,8 +6481,10 @@ final class PrefsEditor: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
         if let err {
             statusField.stringValue = "Test failed: \(err.localizedDescription)"
-        } else if code == 401 || code == 403 {
-            statusField.stringValue = "Auth rejected (HTTP \(code)) — the key was not accepted (sk-***)"
+        } else if code == 401 {
+            statusField.stringValue = "Auth rejected (HTTP 401) — the key was not accepted (sk-***)"
+        } else if code == 403 {
+            statusField.stringValue = "Permission denied (HTTP 403) — virtual key needs get_spend_routes permission (sk-***)"
         } else if code == 404 {
             statusField.stringValue = "Endpoint not found (HTTP 404) — check the base URL."
         } else if code == 200 {
@@ -6038,6 +6512,10 @@ final class PrefsEditor: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         let themeIdx = themePopup.indexOfSelectedItem
         if TBTheme.allCases.indices.contains(themeIdx) {
             Config.defaults.set(TBTheme.allCases[themeIdx].rawValue, forKey: Config.themeKey)
+        }
+        let scopeIdx = scopePopup.indexOfSelectedItem
+        if Config.ProxyScope.allCases.indices.contains(scopeIdx) {
+            Config.defaults.set(Config.ProxyScope.allCases[scopeIdx].rawValue, forKey: Config.scopeKey)
         }
         Config.invalidateKeyCache()   // new file → re-read immediately
         onApply?()
@@ -6201,7 +6679,7 @@ final class DashboardServer {
             .first.map(String.init) ?? raw
         switch path {
         case "/", "/index.html":
-            let page = TBTheme.stored == .litellm ? Self.dashboardHTMLLiteLLM : Self.dashboardHTML
+            let page = Self.page(for: TBTheme.stored)
             conn.send(Data(page.utf8), contentType: "text/html; charset=utf-8",
                       status: "200 OK", cacheControl: nil, headOnly: headOnly)
         case "/api/stats":
@@ -6232,7 +6710,7 @@ final class DashboardServer {
     /// One accepted connection: buffers the request head, routes the target, replies,
     /// closes. All callbacks run on the server queue.
     private final class Conn {
-        enum Head { case incomplete, reject, target(String, Bool) }
+        enum Head { case incomplete, reject, badHost, target(String, Bool) }
 
         private var fd: Int32
         private let queue: DispatchQueue
@@ -6274,6 +6752,10 @@ final class DashboardServer {
                     case .target(let path, let headOnly):
                         routed = true
                         onRequest(self, path, headOnly)
+                    case .badHost:
+                        routed = true
+                        send(Data("Forbidden (invalid Host header)\n".utf8),
+                             contentType: "text/plain; charset=utf-8", status: "403 Forbidden", cacheControl: "no-store")
                     case .reject:
                         close()
                     case .incomplete:
@@ -6284,9 +6766,18 @@ final class DashboardServer {
                 // Peer FINed its side. A complete request head must still be answered
                 // even when the read ended (browsers half-close after sending); only
                 // close unanswered when no head parsed.
-                if !routed, case .target(let path, let headOnly) = Self.head(in: buffer) {
-                    routed = true
-                    onRequest(self, path, headOnly)
+                if !routed {
+                    switch Self.head(in: buffer) {
+                    case .target(let path, let headOnly):
+                        routed = true
+                        onRequest(self, path, headOnly)
+                    case .badHost:
+                        routed = true
+                        send(Data("Forbidden (invalid Host header)\n".utf8),
+                             contentType: "text/plain; charset=utf-8", status: "403 Forbidden", cacheControl: "no-store")
+                    default:
+                        close()
+                    }
                 } else {
                     close()
                 }
@@ -6295,21 +6786,54 @@ final class DashboardServer {
             }
         }
 
+        private static func isLoopbackHost(_ raw: String) -> Bool {
+            let trimmed = raw.trimmingCharacters(in: .whitespaces).lowercased()
+            guard !trimmed.isEmpty else { return false }
+            let hostOnly: String
+            if trimmed.hasPrefix("[") {
+                guard let close = trimmed.firstIndex(of: "]") else { return false }
+                hostOnly = String(trimmed[...close])
+                let rest = trimmed[trimmed.index(after: close)...]
+                if !rest.isEmpty {
+                    guard rest.hasPrefix(":"), rest.dropFirst().allSatisfy(\.isNumber), rest.count > 1 else { return false }
+                }
+            } else if let colon = trimmed.firstIndex(of: ":") {
+                hostOnly = String(trimmed[..<colon])
+                let port = trimmed[trimmed.index(after: colon)...]
+                guard !port.isEmpty, port.allSatisfy(\.isNumber) else { return false }
+            } else {
+                hostOnly = trimmed
+            }
+            return hostOnly == "127.0.0.1" || hostOnly == "localhost" || hostOnly == "[::1]"
+        }
+
         private static func head(in data: Data) -> Head {
             guard let end = data.range(of: Data("\r\n\r\n".utf8)) else { return .incomplete }
             let headText = String(decoding: data[..<end.lowerBound], as: UTF8.self)
-            let line = headText.components(separatedBy: "\r\n").first ?? ""
+            let lines = headText.components(separatedBy: "\r\n")
+            let line = lines.first ?? ""
             let parts = line.split(separator: " ")
             guard parts.count >= 2, parts[1].hasPrefix("/") else { return .reject }
-            if parts[0] == "GET" { return .target(String(parts[1]), false) }
-            if parts[0] == "HEAD" { return .target(String(parts[1]), true) }
-            return .reject
+            guard parts[0] == "GET" || parts[0] == "HEAD" else { return .reject }
+            // DNS-rebinding defense: require a loopback Host header.
+            var hostHeader: String?
+            for h in lines.dropFirst() {
+                if h.lowercased().hasPrefix("host:") {
+                    hostHeader = String(h.dropFirst(5))
+                    break
+                }
+            }
+            guard let hostHeader, isLoopbackHost(hostHeader) else { return .badHost }
+            return .target(String(parts[1]), parts[0] == "HEAD")
         }
 
         func send(_ body: Data, contentType: String, status: String, cacheControl: String?,
                   disposition: String? = nil, headOnly: Bool = false) {
             guard !closed else { return }
-            var head = "HTTP/1.1 \(status)\r\nContent-Type: \(contentType)\r\nContent-Length: \(body.count)\r\nConnection: close\r\n"
+            var head = "HTTP/1.1 \(status)\r\nContent-Type: \(contentType)\r\nContent-Length: \(body.count)\r\n"
+            head += "X-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\n"
+            head += "Content-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'\r\n"
+            head += "Connection: close\r\n"
             if let cacheControl { head += "Cache-Control: \(cacheControl)\r\n" }
             if let disposition { head += "Content-Disposition: \(disposition)\r\n" }
             head += "\r\n"
@@ -6444,25 +6968,61 @@ final class DashboardServer {
         return actualSpend > 0 ? max(estimated, actualSpend) : estimated
     }
 
-    /// LiteLLM-theme variant of the dashboard page: same markup and JS, with the amber
-    /// brand accent remapped to LiteLLM Blue on deep navy, the local series to sky, and
-    /// a "🚅 LiteLLM" badge beside the title. Derived once from dashboardHTML so the two
-    /// pages can never drift apart structurally.
+    static func page(for theme: TBTheme) -> String {
+        switch theme {
+        case .ember: return dashboardHTML
+        case .litellm: return dashboardHTMLLiteLLM
+        case .litellmLight: return dashboardHTMLLiteLLMLight
+        }
+    }
+
+    /// LiteLLM Dark variant of the dashboard page: neutral dark slate + LiteLLM Blue,
+    /// sky-blue Local chart series, preserved --emerald for live indicators/savings, and
+    /// a "for LiteLLM" compatibility badge.
     static let dashboardHTMLLiteLLM: String = {
         let override = """
-        :root { --bg:#070a17; --panel:#0e1330; --panel2:#151b40; --line:rgba(138,155,255,0.14);
-          --ink:#f5f7ff; --muted:#8f97b8; --amber:#7d8cff; --amber-dim:#0117be; --emerald:#34d399; }
-        nav.periods button.on { background:#0117be; border-color:#0117be; color:#ffffff; }
-        .badge.open { background: rgba(125,140,255,.14); }
-        .llm { font: 600 11px -apple-system, BlinkMacSystemFont, sans-serif; color:#fff; background:#0117be;
-          border-radius:6px; padding:3px 8px; margin-left:8px; }
+        :root { --bg:#090b10; --panel:#111420; --panel2:#181c2c; --line:rgba(148,163,184,0.16);
+          --ink:#f8fafc; --muted:#94a3b8; --amber:#8594ff; --amber-dim:#0117be; --emerald:#34d399; }
+        nav.periods button.on { background:#0117be; border-color:#4d63ff; color:#ffffff; }
+        .badge.open { background: rgba(133,148,255,.14); }
+        .bar { background:#1a1f33; }
+        #tooltip { background:#181c2c; }
+        .llm { font: 600 11px -apple-system, BlinkMacSystemFont, sans-serif; color:#8594ff;
+          background:rgba(1,23,190,0.22); border:1px solid rgba(133,148,255,0.38);
+          border-radius:6px; padding:2px 8px; margin-left:8px; }
         </style>
         """
         return dashboardHTML
-            .replacingOccurrences(of: "</style>", with: override)
-            .replacingOccurrences(of: "<h1>TokenBurn</h1>", with: "<h1>TokenBurn</h1><span class=\"llm\">🚅 LiteLLM</span>")
-            .replacingOccurrences(of: "#ffb340", with: "#7d8cff")
+            .replacingOccurrences(of: "#ffb340", with: "#8594ff")
             .replacingOccurrences(of: "#34d399", with: "#38bdf8")
+            .replacingOccurrences(of: "</style>", with: override)
+            .replacingOccurrences(of: "<h1>TokenBurn</h1>", with: "<h1>TokenBurn</h1><span class=\"llm\">for LiteLLM</span>")
+    }()
+
+    /// LiteLLM Light variant of the dashboard page: white cards on light slate (#f8fafc)
+    /// with LiteLLM Blue (#0117be) primary controls, matching LiteLLM's default admin UI.
+    static let dashboardHTMLLiteLLMLight: String = {
+        let override = """
+        :root { --bg:#f8fafc; --panel:#ffffff; --panel2:#f1f5f9; --line:rgba(15,23,42,0.12);
+          --ink:#0f172a; --muted:#475569; --amber:#0117be; --amber-dim:#3b52ff; --emerald:#059669; --rose:#dc2626; }
+        nav.periods button.on { background:#0117be; border-color:#0117be; color:#ffffff; }
+        td { border-bottom: 1px solid rgba(15,23,42,0.06); }
+        .badge.live { background: rgba(5,150,105,.12); color: #059669; }
+        .badge.open { background: rgba(1,23,190,.10); color: #0117be; }
+        .badge.local { background: rgba(15,23,42,.06); color: #475569; }
+        .bar { background:#e2e8f0; }
+        #tooltip { background:#ffffff; box-shadow: 0 6px 24px rgba(15,23,42,.14); }
+        .llm { font: 600 11px -apple-system, BlinkMacSystemFont, sans-serif; color:#0117be;
+          background:rgba(1,23,190,0.08); border:1px solid rgba(1,23,190,0.30);
+          border-radius:6px; padding:2px 8px; margin-left:8px; }
+        </style>
+        """
+        return dashboardHTML
+            .replacingOccurrences(of: "#ffb340", with: "#0117be")
+            .replacingOccurrences(of: "#34d399", with: "#0284c7")
+            .replacingOccurrences(of: "#8f8f98", with: "#475569")
+            .replacingOccurrences(of: "</style>", with: override)
+            .replacingOccurrences(of: "<h1>TokenBurn</h1>", with: "<h1>TokenBurn</h1><span class=\"llm\">for LiteLLM</span>")
     }()
 
     /// Self-contained dashboard page: dark-amber obsidian theme, inline CSS and JS,
@@ -6583,6 +7143,21 @@ final class DashboardServer {
     }
     #tooltip b { color: var(--amber); }
     footer { color: var(--muted); font-size: 12px; border-top: 1px solid var(--line); padding-top: 12px; margin-top: 4px; font-family: var(--mono); }
+    @media (max-width: 640px) {
+      body { padding: 14px 12px 26px; }
+      header { gap: 8px; }
+      .pill { white-space: normal; word-break: break-word; max-width: 100%; font-size: 11.5px; padding: 4px 10px; }
+      #exportbtn { margin-left: 0; font-size: 12px; padding: 4px 10px; }
+      nav.periods { gap: 5px; }
+      nav.periods button { padding: 4px 9px; font-size: 12px; }
+      .chip { max-width: 100%; flex-wrap: wrap; }
+      section.kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+      .kpi { padding: 10px 11px; }
+      .kpi .label { white-space: normal; font-size: 10px; }
+      .kpi .value { font-size: 17px; }
+      section.card { padding: 12px; }
+      .search { width: 100%; max-width: 160px; }
+    }
     </style>
     </head>
     <body>
@@ -7001,7 +7576,16 @@ extension AppDelegate {
             ranges[span.rawValue] = dashboardRangeStats(span)
         }
         let openApps = openAppsSnapshot(window: window, rates: rates)
-        let payload: [String: Any] = ["live": live, "liveApps": liveApps, "openApps": openApps, "ranges": ranges]
+        var payload: [String: Any] = ["live": live, "liveApps": liveApps, "openApps": openApps, "ranges": ranges]
+        if let kb = litellm.keyInfo, kb.hasDisplayableQuota {
+            var kdict: [String: Any] = ["spend": kb.spend]
+            if let m = kb.maxBudget { kdict["maxBudget"] = m }
+            if let d = kb.budgetDuration { kdict["duration"] = d }
+            if let r = kb.budgetResetAt { kdict["resetAtEpoch"] = r.timeIntervalSince1970 }
+            if let rpm = kb.rpmLimit { kdict["rpmLimit"] = rpm }
+            if let tpm = kb.tpmLimit { kdict["tpmLimit"] = tpm }
+            payload["keyBudget"] = kdict
+        }
         guard JSONSerialization.isValidJSONObject(payload),
               let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]),
               let text = String(data: data, encoding: .utf8) else { return "{}" }
@@ -7147,6 +7731,11 @@ private func renderPopoverFixture(to path: String) -> Bool {
         ["name": "Grok Bot", "running": true, "trackingMode": "cloud-only"],
         ["name": "Vilya", "running": true, "trackingMode": "proxy"],
     ]
+    let sampleBudget: KeyBudgetInfo? = ProcessInfo.processInfo.environment["TOKENBURN_RENDER_BUDGET"] == "1"
+        ? KeyBudgetInfo(spend: 184.20, maxBudget: 500.0, budgetDuration: "7d",
+                        budgetResetAt: Date().addingTimeInterval(6 * 86400 + 19 * 3600),
+                        rpmLimit: 240, tpmLimit: 2_000_000)
+        : nil
     let display = PopoverDisplay(
         rateText: "\u{26A1}\u{FE0E} 38 tok/s · $0.0022/hr",
         period: .week,
@@ -7161,17 +7750,22 @@ private func renderPopoverFixture(to path: String) -> Bool {
         statusText: "LiteLLM · polled 0s ago",
         statusState: .healthy,
         spikeAlertsOn: true,
-        launchAtLogin: true)
+        launchAtLogin: true,
+        keyBudget: sampleBudget,
+        liveRPM: 24,
+        liveTPM: 142_000)
     let vc = PopoverViewController()
     vc.update(display)
     vc.view.wantsLayer = true
-    vc.view.layer?.cornerRadius = 10
+    vc.view.layer?.cornerRadius = TB.isLiteLLM ? 8 : 10
     vc.view.layer?.masksToBounds = true
     let size = vc.preferredContentSize
     let pad: CGFloat = 24
     let backdrop = NSView(frame: NSRect(x: 0, y: 0, width: size.width + 2 * pad, height: size.height + 2 * pad))
     backdrop.wantsLayer = true
-    backdrop.layer?.backgroundColor = NSColor(srgbRed: 0.04, green: 0.04, blue: 0.05, alpha: 1).cgColor
+    backdrop.layer?.backgroundColor = (TB.isLight
+        ? NSColor(srgbRed: 0.88, green: 0.91, blue: 0.94, alpha: 1)
+        : NSColor(srgbRed: 0.04, green: 0.04, blue: 0.05, alpha: 1)).cgColor
     vc.view.frame = NSRect(x: pad, y: pad, width: size.width, height: size.height)
     backdrop.addSubview(vc.view)
     let win = NSWindow(contentRect: backdrop.frame, styleMask: .borderless, backing: .buffered, defer: false)
@@ -7181,14 +7775,14 @@ private func renderPopoverFixture(to path: String) -> Bool {
     guard let rep = backdrop.bitmapImageRepForCachingDisplay(in: backdrop.bounds) else { return false }
     backdrop.cacheDisplay(in: backdrop.bounds, to: rep)
     guard let png = rep.representation(using: .png, properties: [:]) else { return false }
-    return (try? png.write(to: URL(fileURLWithPath: path))) != nil
+    return (try? png.write(to: URL(fileURLWithPath: path), options: .atomic)) != nil
 }
 
 if let renderPath = ProcessInfo.processInfo.environment["TOKENBURN_RENDER"] {
     _ = NSApplication.shared
     NSApp.setActivationPolicy(.prohibited)
     if renderPath.hasSuffix(".html") {   // dashboard page for the current theme (static, no data)
-        let page = TB.isLiteLLM ? DashboardServer.dashboardHTMLLiteLLM : DashboardServer.dashboardHTML
+        let page = DashboardServer.page(for: TB.theme)
         let ok = (try? page.write(toFile: renderPath, atomically: true, encoding: .utf8)) != nil
         print(ok ? "wrote \(TB.theme.rawValue) dashboard -> \(renderPath)" : "write failed")
         exit(ok ? 0 : 1)

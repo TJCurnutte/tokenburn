@@ -5,21 +5,21 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
   <title>TokenBurn — LiteLLM token usage and burn rate in your Mac menu bar</title>
-  <meta name="description" content="TokenBurn shows your LiteLLM token usage live in the macOS menu bar: live tok/s and $/hr in the status bar, and one menu with tokens burned per day, week, month, or year — click to cycle, sparkline included. Free and open source.">
+  <meta name="description" content="TokenBurn shows your LiteLLM token usage live in the macOS menu bar: live tok/s and $/hr in the status bar, and a dark popover with 1D/1W/1M/1Y burn charts, virtual-key budgets, open apps, and top models. Free and open source (MIT).">
   <link rel="canonical" href="https://tokenburn.neural-forge.io/">
   <link rel="alternate" type="text/markdown" href="https://tokenburn.neural-forge.io/index.md" title="TokenBurn (markdown for agents)">
   <link rel="llms" href="https://tokenburn.neural-forge.io/llms.txt" title="TokenBurn for language models">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="TokenBurn">
   <meta property="og:title" content="TokenBurn — LiteLLM token usage and burn rate in your Mac menu bar">
-  <meta property="og:description" content="TokenBurn shows your LiteLLM token usage live in the macOS menu bar: live tok/s and $/hr in the status bar, and one menu with tokens burned per day, week, month, or year — click to cycle, sparkline included. Free and open source.">
+  <meta property="og:description" content="TokenBurn shows your LiteLLM token usage live in the macOS menu bar: live tok/s and $/hr in the status bar, and a dark popover with 1D/1W/1M/1Y burn charts, virtual-key budgets, open apps, and top models. Free and open source (MIT).">
   <meta property="og:url" content="https://tokenburn.neural-forge.io/">
   <meta property="og:image" content="https://tokenburn.neural-forge.io/og.png">
   <meta property="og:image:width" content="1600">
   <meta property="og:image:height" content="900">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="TokenBurn — LiteLLM token usage and burn rate in your Mac menu bar">
-  <meta name="twitter:description" content="TokenBurn shows your LiteLLM token usage live in the macOS menu bar: live tok/s and $/hr in the status bar, and one menu with tokens burned per day, week, month, or year — click to cycle, sparkline included. Free and open source.">
+  <meta name="twitter:description" content="TokenBurn shows your LiteLLM token usage live in the macOS menu bar: live tok/s and $/hr in the status bar, and a dark popover with 1D/1W/1M/1Y burn charts, virtual-key budgets, open apps, and top models. Free and open source (MIT).">
   <meta name="twitter:image" content="https://tokenburn.neural-forge.io/og.png">
   <meta name="theme-color" content="#0d0c0b">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
@@ -34,7 +34,7 @@
   <script type="application/ld+json">
   [
     {"@context":"https://schema.org","@type":"WebSite","name":"TokenBurn","url":"https://tokenburn.neural-forge.io/"},
-    {"@context":"https://schema.org","@type":"SoftwareApplication","name":"TokenBurn","operatingSystem":"macOS 13 or later","applicationCategory":"UtilitiesApplication","softwareVersion":"2.1","dateModified":"2026-12-12","screenshot":"https://tokenburn.neural-forge.io/app-menu.png","codeRepository":"https://github.com/TJCurnutte/tokenburn","featureList":["Live output tok/s and color-coded $/hr in the macOS menu bar","Dark obsidian NSPopover with 1D/1W/1M/1Y segmented switcher and CoreGraphics stacked bar chart","Open & Live strip showing running AI apps (Antigravity, Factory, Grok Bot, Vilya, Codex, Claude)","Top 5 most used models per period with proportional share bars","Built-in local HTTP dashboard (127.0.0.1:48321) with Direct API list price vs. actual burned and CSV export","Hourly $/hr and sustained-loop spike alerts naming the culprit app and model","Optional LiteLLM theme: LiteLLM Blue controls, table-style top models, and a matching dashboard"],"url":"https://tokenburn.neural-forge.io/","downloadUrl":"https://tokenburn.neural-forge.io/downloads/TokenBurn.zip","description":"TokenBurn shows your LiteLLM token usage live in the macOS menu bar: live tok/s and $/hr in the status bar, and one menu with tokens burned per day, week, month, or year — click to cycle, sparkline included. Free and open source.","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"author":{"@type":"Person","name":"Travis Curnutte"},"sameAs":["https://github.com/TJCurnutte/tokenburn"]},
+    {"@context":"https://schema.org","@type":"SoftwareApplication","name":"TokenBurn","operatingSystem":"macOS 13 or later","applicationCategory":"UtilitiesApplication","softwareVersion":"2.2","dateModified":"2026-12-14","license":"https://opensource.org/licenses/MIT","screenshot":"https://tokenburn.neural-forge.io/app-menu.png","codeRepository":"https://github.com/TJCurnutte/tokenburn","featureList":["Live output tok/s and color-coded $/hr in the macOS menu bar","Dark obsidian NSPopover with 1D/1W/1M/1Y segmented switcher and CoreGraphics stacked bar chart","Virtual-key budget burn-down bar, RPM/TPM headroom, and Mine/All scoping via /key/info","Open & Live strip showing running AI apps (Antigravity, Factory, Grok Bot, Vilya, Cursor, Codex, Claude, Ollama)","Top 5 most used models per period with proportional share bars or table columns","Built-in local HTTP dashboard (127.0.0.1:48321) with Direct API list price vs. actual burned and CSV export","Hourly $/hr and sustained-loop spike alerts naming the culprit app and model","Optional LiteLLM-inspired Dark & Light themes with matching dashboard"],"url":"https://tokenburn.neural-forge.io/","downloadUrl":"https://tokenburn.neural-forge.io/downloads/TokenBurn.zip","description":"TokenBurn shows your LiteLLM token usage live in the macOS menu bar: live tok/s and $/hr in the status bar, and a popover with 1D/1W/1M/1Y burn charts, virtual-key budgets, open apps, and top models. Free and open source (MIT).","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"author":{"@type":"Person","name":"Travis Curnutte"},"sameAs":["https://github.com/TJCurnutte/tokenburn"]},
     {"@context":"https://schema.org","@type":"FAQPage","mainEntity":[
       {"@type":"Question","name":"What is TokenBurn?","acceptedAnswer":{"@type":"Answer","text":"A free, open-source macOS menu bar app that shows your LiteLLM and local AI app token usage live: tok/s and $/hr in the status bar, plus a dark popover with burn charts, open apps, and top models."}},
       {"@type":"Question","name":"How do I monitor LiteLLM token usage on macOS?","acceptedAnswer":{"@type":"Answer","text":"Install TokenBurn, point it at your LiteLLM proxy URL, and choose the file holding your LITELLM_API_KEY. Your burn rate appears in the menu bar right away."}},
@@ -238,7 +238,7 @@
             </div>
           </div>
         </div>
-        <figcaption><span>Interactive demo · click the pill or switch 1D/1W/1M/1Y</span><span>v2.1</span></figcaption>
+        <figcaption><span>Interactive demo · click the pill or switch 1D/1W/1M/1Y</span><span>v2.2</span></figcaption>
       </figure>
     </section>
 
@@ -261,46 +261,59 @@
 
           <dl class="bento">
             <div class="card">
-              <span class="card-icon" aria-hidden="true">
-                <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M13 2 4.6 13.4h5.1L9 22l8.6-11.4h-5.1L13 2Z"/></svg>
-              </span>
-              <dt>Live tok/s and $/hr</dt>
-              <dd>The status pill shows generated tokens per second and what that rate costs per hour — updated every second, color-coded by burn rate.</dd>
-              <ul class="tiers" aria-label="Burn tier colors">
-                <li class="t-calm"><span class="dot" aria-hidden="true"></span>&lt; $1/hr</li>
-                <li class="t-warm"><span class="dot" aria-hidden="true"></span>$1–$5/hr</li>
-                <li class="t-hot"><span class="dot" aria-hidden="true"></span>$5+/hr</li>
-              </ul>
+              <dt>
+                <span class="card-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M13 2 4.6 13.4h5.1L9 22l8.6-11.4h-5.1L13 2Z"/></svg>
+                </span>
+                Live tok/s and $/hr
+              </dt>
+              <dd>The status pill shows generated tokens per second and what that rate costs per hour — updated every second, color-coded by burn rate.
+                <ul class="tiers" aria-label="Burn tier colors">
+                  <li class="t-calm"><span class="dot" aria-hidden="true"></span>&lt; $1/hr</li>
+                  <li class="t-warm"><span class="dot" aria-hidden="true"></span>$1–$5/hr</li>
+                  <li class="t-hot"><span class="dot" aria-hidden="true"></span>$5+/hr</li>
+                </ul>
+              </dd>
             </div>
             <div class="card">
-              <span class="card-icon" aria-hidden="true">
-                <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M12 2c2.8 3.2 5.5 5.9 5.5 9.5a5.5 5.5 0 1 1-11 0C6.5 7.9 9.2 5.2 12 2Z"/></svg>
-              </span>
-              <dt>Open apps &amp; top models</dt>
-              <dd>Switch 1D, 1W, 1M, or 1Y in place with a stacked CoreGraphics chart, live open AI apps (Antigravity, Factory, Codex), and Top 5 models.</dd>
+              <dt>
+                <span class="card-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M12 2c2.8 3.2 5.5 5.9 5.5 9.5a5.5 5.5 0 1 1-11 0C6.5 7.9 9.2 5.2 12 2Z"/></svg>
+                </span>
+                Budgets, apps &amp; top models
+              </dt>
+              <dd>Switch 1D, 1W, 1M, or 1Y in place with stacked burn bars, live <code>/key/info</code> budget &amp; RPM/TPM headroom, open AI apps, and Top 5 models.</dd>
             </div>
             <div class="card">
-              <span class="card-icon" aria-hidden="true">
-                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 16.5 8.5 10l4 4.5L20 6"/><path d="M14.5 6H20v5.5"/></svg>
-              </span>
-              <dt>Built-in local dashboard</dt>
+              <dt>
+                <span class="card-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 16.5 8.5 10l4 4.5L20 6"/><path d="M14.5 6H20v5.5"/></svg>
+                </span>
+                Built-in local dashboard
+              </dt>
               <dd>Press ⌘D to open the loopback dashboard at 127.0.0.1:48321 — dual-axis charts, all apps and models, Direct vs. Actual spend, and CSV export.</dd>
             </div>
             <div class="card">
-              <span class="card-icon" aria-hidden="true">
-                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>
-              </span>
-              <dt>Local &amp; private</dt>
-              <dd>Zero external dependencies. Reads your LiteLLM proxy plus local agent telemetry without double-counting, keeping history on your Mac.</dd>
+              <dt>
+                <span class="card-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>
+                </span>
+                Local &amp; private
+              </dt>
+              <dd>Zero external dependencies (MIT License). Reads your configured LiteLLM proxy plus on-device agent telemetry without double-counting.</dd>
             </div>
             <div class="card wide">
-              <span class="card-icon" aria-hidden="true">
-                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 0 0 16Z" fill="currentColor"/></svg>
-              </span>
-              <dt>LiteLLM theme</dt>
-              <dd>Prefs → Theme → LiteLLM gives you LiteLLM Blue controls on deep navy, a table-style Top models card, and a matching ⌘D dashboard. Burn-tier heat colors stay the same.</dd>
-              <img src="app-menu-litellm.png" width="508" height="720" loading="lazy"
-                   alt="TokenBurn popover in the LiteLLM theme with a LiteLLM Blue period switcher, LiteLLM badge, and table-style Top models card">
+              <dt>
+                <span class="card-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 0 0 16Z" fill="currentColor"/></svg>
+                </span>
+                LiteLLM-inspired Dark &amp; Light themes
+              </dt>
+              <dd>Open <strong>Prefs… (⌘,) → Theme</strong> for <strong>LiteLLM Dark</strong> or <strong>LiteLLM Light</strong> → <strong>Save</strong>: <code>#0117BE</code> primary controls, a table-style Top models card (<code>Model</code> / <code>Tokens</code> / <code>Spend</code>), <code>Mine / All</code> scoping, and a matching ⌘D dashboard.</dd>
+              <dd class="card-media">
+                <img src="app-menu-litellm.png" width="508" height="720" loading="lazy"
+                     alt="TokenBurn popover in the LiteLLM Dark theme with a blue period switcher, 'for LiteLLM' compatibility badge, and table-style Top models card">
+              </dd>
             </div>
           </dl>
         </div>
@@ -365,12 +378,12 @@
       <div>
         <ol class="steps">
           <li>Unzip the download, move <strong>TokenBurn</strong> to Applications, and open it.</li>
-          <li>Choose <strong>Preferences…</strong> from the menu bar. Enter your proxy URL and select the file with your <code>LITELLM_API_KEY</code>.</li>
-          <li>Click <strong>Test Connection</strong>, then save.</li>
+          <li>Click the menu bar pill → <strong>Prefs… (⌘,)</strong>. Enter your proxy URL and select the file with your <code>LITELLM_API_KEY</code>.</li>
+          <li>Click <strong>Test Connection</strong>, then <strong>Save</strong>.</li>
         </ol>
         <details class="checksum">
           <summary>Download notes and checksum</summary>
-          <p>Version 2.1 is not notarized. If macOS blocks the first launch, review the warning in System Settings → Privacy & Security.</p>
+          <p>Version 2.2 is not notarized. If macOS blocks the first launch, review the warning in System Settings → Privacy & Security.</p>
           <p><a href="downloads/TokenBurn.zip.sha256" download>Download SHA-256 checksum</a></p>
           <code id="sha-line">63bb7c950af8c27b257dc4c3d95aa90a28d3730e51d665481b8c0bfa789ad514</code>
         </details>
@@ -380,7 +393,10 @@
 
   <footer class="site-footer">
     <div class="shell footer-inner">
-      <p>Made by Travis Curnutte · Neural Forge</p>
+      <div>
+        <p>Made by Travis Curnutte · Neural Forge · <a href="https://github.com/TJCurnutte/tokenburn/blob/main/LICENSE">MIT License</a></p>
+        <p class="footer-disclaimer">TokenBurn is an independent open-source project and is not affiliated with or endorsed by BerriAI, Inc. LiteLLM is a trademark of BerriAI, Inc.</p>
+      </div>
       <div class="footer-links">
         <a href="https://github.com/TJCurnutte/tokenburn">★ Star the repo</a>
         <a id="donate" href="https://donate.stripe.com/4gM4gAf3J6SR1kjdB08k800" rel="noopener">Support TokenBurn</a>
