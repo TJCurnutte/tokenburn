@@ -3711,6 +3711,9 @@ final class PillButton: NSView {
     private var pressed = false { didSet { syncLayer() } }
     private var tracking: NSTrackingArea?
     private let checkWidth: NSLayoutConstraint
+    private let iconView = NSImageView()
+    /// SF Symbol name when this pill is an icon button (label hidden); nil for text pills.
+    private(set) var symbolName: String?
 
     init(title: String,
          fill: NSColor,
@@ -3723,6 +3726,8 @@ final class PillButton: NSView {
          hintColor: NSColor? = nil,
          showsCheck: Bool = false,
          hoverInk: NSColor? = nil,
+         symbol: String? = nil,
+         iconWidth: CGFloat? = nil,
          axLabel: String? = nil) {
         self.fill = fill
         self.hoverFill = hoverFill
@@ -3764,7 +3769,28 @@ final class PillButton: NSView {
         ])
         setTitle(title, hint: keyHint)
         self.axLabel = axLabel ?? title
+        if let symbol {
+            label.isHidden = true
+            iconView.translatesAutoresizingMaskIntoConstraints = false
+            iconView.imageScaling = .scaleProportionallyDown
+            addSubview(iconView)
+            NSLayoutConstraint.activate([
+                iconView.centerXAnchor.constraint(equalTo: centerXAnchor),
+                iconView.centerYAnchor.constraint(equalTo: centerYAnchor),
+                iconView.widthAnchor.constraint(equalToConstant: 16),
+                iconView.heightAnchor.constraint(equalToConstant: 16),
+            ])
+            if let iconWidth { widthAnchor.constraint(equalToConstant: iconWidth).isActive = true }
+            setSymbol(symbol)
+        }
         syncLayer()
+    }
+
+    func setSymbol(_ name: String) {
+        symbolName = name
+        let cfg = NSImage.SymbolConfiguration(pointSize: 13, weight: .semibold)
+        iconView.image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(cfg)
+        renderTitle()
     }
 
     required init?(coder: NSCoder) { fatalError("unsupported") }
@@ -3800,6 +3826,7 @@ final class PillButton: NSView {
 
     private func renderTitle() {
         let ink = hoverInkColor != nil && (hover || pressed) ? hoverInkColor! : inkColor
+        if symbolName != nil { iconView.contentTintColor = ink; return }
         let t = NSMutableAttributedString(string: title, attributes: [
             .font: label.font ?? TB.sans(12),
             .foregroundColor: ink,
@@ -4269,12 +4296,13 @@ final class AppChipView: NSView {
         } else if todayTokens > 0 {
             readoutText = bigFmt(todayTokens)
         } else if mode == "cloud-only" {
-            readoutText = "cloud"
+            readoutText = ""   // usage never surfaces locally; the tooltip says "tracking: cloud-only"
         } else {
             readoutText = ""
         }
         readout.stringValue = readoutText
         readout.isHidden = readoutText.isEmpty
+        readout.textColor = streaming ? TB.emerald : TB.muted
         dotColor = streaming ? TB.emerald : (running || todayTokens > 0 ? TB.accentText : TB.idleDot)
         dot.layer?.backgroundColor = dotColor.cgColor
         var tip = nameText
@@ -4289,7 +4317,22 @@ final class AppChipView: NSView {
     var desiredWidth: CGFloat {
         let nameW = ceil(name.attributedStringValue.size().width)
         let readW = readoutText.isEmpty ? 0 : ceil(readout.attributedStringValue.size().width) + 6
-        return 10 + 7 + 6 + nameW + readW + 10
+        return (dot.isHidden ? 0 : 13) + 10 + nameW + readW + 10
+    }
+
+    /// The trailing "+N" chip: the chips that did not fit on the single row, listed in the tooltip.
+    func configureOverflow(count: Int, names: [String]) {
+        nameText = "+\(count)"
+        readoutText = ""
+        isStreaming = false
+        isActiveToday = false
+        name.stringValue = nameText
+        name.textColor = TB.muted
+        readout.isHidden = true
+        dot.isHidden = true
+        toolTip = names.isEmpty ? nil : "Also open: " + names.joined(separator: ", ")
+        widthPin.constant = desiredWidth
+        widthPin.isActive = true
     }
 }
 
@@ -4331,6 +4374,10 @@ final class OpenAppsView: NSView {
     required init?(coder: NSCoder) { fatalError("unsupported") }
 
     var isEmpty: Bool { chips.isEmpty }
+    /// Rows currently laid out (the strip is single-row by design).
+    var rowCount: Int { rowStacks.count }
+    /// The "+N" chip text when chips were folded away, else nil.
+    var overflowText: String? { overflowChip.superview == nil ? nil : overflowChip.nameText }
 
     func update(_ apps: [[String: Any]]) {
         var visible = apps.filter {
@@ -4358,6 +4405,10 @@ final class OpenAppsView: NSView {
         relayout(width: width)
     }
 
+    private let overflowChip = AppChipView()
+
+    /// One row only: as many chips as fit, then a "+N" chip for the rest (their names live
+    /// in its tooltip). No orphan second row, no popover height jumping as apps open.
     private func relayout(width: CGFloat) {
         guard width > 0 else { return }
         let sig = "\(Int(width))|" + chips.map { "\($0.nameText):\($0.readoutText)" }.joined(separator: ",")
@@ -4369,23 +4420,30 @@ final class OpenAppsView: NSView {
             row.removeFromSuperview()
         }
         rowStacks.removeAll()
+        for c in chips { c.removeFromSuperview() }
+        overflowChip.removeFromSuperview()
         guard !chips.isEmpty else { return }
-        var curRow: NSStackView?
-        var x: CGFloat = 0
-        for c in chips {
-            let w = min(c.desiredWidth, width)
-            if curRow == nil || (x > 0 && x + w > width) {
-                let r = NSStackView()
-                r.orientation = .horizontal
-                r.alignment = .centerY
-                r.spacing = Self.gap
-                rowsStack.addArrangedSubview(r)
-                rowStacks.append(r)
-                curRow = r
-                x = 0
+        let widths = chips.map { min($0.desiredWidth, width) }
+        func total(_ k: Int) -> CGFloat {
+            var t = widths.prefix(k).reduce(0, +) + Self.gap * CGFloat(max(0, k - 1))
+            if k < chips.count {
+                overflowChip.configureOverflow(count: chips.count - k, names: [])
+                t += Self.gap + overflowChip.desiredWidth
             }
-            curRow?.addArrangedSubview(c)
-            x += w + Self.gap
+            return t
+        }
+        var k = chips.count
+        while k > 1 && total(k) > width { k -= 1 }
+        let row = NSStackView()
+        row.orientation = .horizontal
+        row.alignment = .centerY
+        row.spacing = Self.gap
+        rowsStack.addArrangedSubview(row)
+        rowStacks.append(row)
+        for c in chips.prefix(k) { row.addArrangedSubview(c) }
+        if k < chips.count {
+            overflowChip.configureOverflow(count: chips.count - k, names: chips.suffix(from: k).map { $0.nameText })
+            row.addArrangedSubview(overflowChip)
         }
     }
 }
@@ -4544,6 +4602,19 @@ final class StatusStripView: NSView {
     private(set) var label: NSTextField!
     private(set) var state: State = .healthy
     private let dot = NSView()
+    private lazy var heightC: NSLayoutConstraint = heightAnchor.constraint(equalToConstant: 18)
+
+    /// Pins a small accessory (the Refresh icon) to the trailing edge of the status line.
+    func attachTrailing(_ v: NSView) {
+        v.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(v)
+        heightC.constant = 24
+        NSLayoutConstraint.activate([
+            v.trailingAnchor.constraint(equalTo: trailingAnchor),
+            v.centerYAnchor.constraint(equalTo: centerYAnchor),
+            label.trailingAnchor.constraint(lessThanOrEqualTo: v.leadingAnchor, constant: -8),
+        ])
+    }
 
     init() {
         super.init(frame: .zero)
@@ -4566,7 +4637,7 @@ final class StatusStripView: NSView {
             label.leadingAnchor.constraint(equalTo: dot.trailingAnchor, constant: 7),
             label.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor),
             label.centerYAnchor.constraint(equalTo: centerYAnchor),
-            heightAnchor.constraint(equalToConstant: 18),
+            heightC,
         ])
     }
     required init?(coder: NSCoder) { fatalError("unsupported") }
@@ -4651,6 +4722,13 @@ struct PopoverDisplay {
     var liveTPM: Double = 0
 }
 
+/// Target object for closure-backed NSMenu items (the popover's "more" menu).
+final class MenuItemAction: NSObject {
+    private let run: () -> Void
+    init(_ run: @escaping () -> Void) { self.run = run }
+    @objc func fire() { run() }
+}
+
 /// Content of the TokenBurn status popover: a fixed-width (384pt) dark obsidian panel
 /// with a live summary card, open-apps strip, top-models card, status strip and
 /// controls. Self-sizing: every update recomputes preferredContentSize so the popover
@@ -4672,24 +4750,16 @@ final class PopoverViewController: NSViewController {
     private(set) var dashboardButton: PillButton!
     private(set) var refreshButton: PillButton!
     private(set) var copyButton: PillButton!
-    private(set) var exportButton: PillButton!
-    private(set) var historyButton: PillButton!
     private(set) var prefsButton: PillButton!
-    private(set) var notifButton: PillButton!
-    private(set) var spikeToggle: PillButton!
-    private(set) var loginToggle: PillButton!
-    private(set) var quitButton: PillButton!
+    private(set) var moreButton: PillButton!
+    private var menuActions: [MenuItemAction] = []
 
     var onPeriod: ((HistoryStore.Span) -> Void)?
     var onDashboard: (() -> Void)?
     var onRefresh: (() -> Void)?
     var onCopy: (() -> Void)?
     var onExport: (() -> Void)?
-    var onHistory: (() -> Void)?
     var onPrefs: (() -> Void)?
-    var onNotif: (() -> Void)?
-    var onSpikeToggle: (() -> Void)?
-    var onLoginToggle: (() -> Void)?
     var onQuit: (() -> Void)?
 
     var onSizeChange: ((NSSize) -> Void)?
@@ -4721,21 +4791,15 @@ final class PopoverViewController: NSViewController {
                            tooltip: display.statusTooltip)
         deepWarning.update(display.warningDeep ?? "", rose: false)
         baseWarning.update(display.warningBase ?? "", rose: true)
-        syncToggles(spikeOn: display.spikeAlertsOn, loginOn: display.launchAtLogin)
         relayout()
     }
 
-    func syncToggles(spikeOn: Bool, loginOn: Bool) {
-        spikeToggle?.setChecked(spikeOn)
-        loginToggle?.setChecked(loginOn)
-    }
-
     func flashRefreshing() {
-        flash(refreshButton, to: "Refreshing…", backTo: "Refresh", hint: "⌘R")
+        flashSymbol(refreshButton, to: "hourglass", back: "arrow.clockwise")
     }
 
     func flashCopied() {
-        flash(copyButton, to: "Copied!", backTo: "Copy", hint: "⌘C")
+        flashSymbol(copyButton, to: "checkmark", back: "doc.on.doc")
     }
 
     /// Identity signature of the rendered structure: card containers plus model rows.
@@ -4747,10 +4811,10 @@ final class PopoverViewController: NSViewController {
         return ids
     }
 
-    private func flash(_ button: PillButton, to: String, backTo: String, hint: String) {
-        button.setTitle(to, hint: hint)
+    private func flashSymbol(_ button: PillButton, to: String, back: String) {
+        button.setSymbol(to)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) { [weak button] in
-            button?.setTitle(backTo, hint: hint)
+            button?.setSymbol(back)
         }
     }
 
@@ -4863,6 +4927,14 @@ final class PopoverViewController: NSViewController {
 
     private func buildStatus() {
         statusStrip = StatusStripView()
+        refreshButton = PillButton(title: "Refresh", fill: .clear, ink: TB.muted,
+                                   hoverFill: TB.hoverFill, pressedFill: TB.pressedFill,
+                                   corner: 6, height: 22, hoverInk: TB.ink,
+                                   symbol: "arrow.clockwise", iconWidth: 28,
+                                   axLabel: "Refresh Now")
+        refreshButton.toolTip = "Refresh now  ⌘R"
+        refreshButton.onPress = { [weak self] in self?.onRefresh?() }
+        statusStrip.attachTrailing(refreshButton)
         stack.addArrangedSubview(statusStrip)
         deepWarning = WarningBannerView()
         stack.addArrangedSubview(deepWarning)
@@ -4871,92 +4943,64 @@ final class PopoverViewController: NSViewController {
     }
 
     private func buildFooter() {
+        let c: CGFloat = TB.isLiteLLM ? 7 : 8
         dashboardButton = PillButton(title: "Open Dashboard…",
                                      fill: TB.accent, ink: TB.accentInk,
                                      hoverFill: TB.accentHover, pressedFill: TB.accentPress,
-                                     corner: TB.isLiteLLM ? 7 : 8, height: 30, keyHint: "⌘D",
+                                     corner: c, height: 32, keyHint: "⌘D",
                                      hintColor: TB.accentInk.withAlphaComponent(0.75),
                                      axLabel: "Open Dashboard…")
-        if TB.isLiteLLM {
-            dashboardButton.layer?.borderColor = TB.accentBorder.cgColor
-        }
+        if TB.isLiteLLM { dashboardButton.layer?.borderColor = TB.accentBorder.cgColor }
+        dashboardButton.setContentHuggingPriority(.init(1), for: .horizontal)
         dashboardButton.onPress = { [weak self] in self?.onDashboard?() }
-        refreshButton = PillButton(title: "Refresh", fill: TB.card, ink: TB.ink,
-                                   hoverFill: TB.hoverFill, pressedFill: TB.pressedFill,
-                                   corner: TB.isLiteLLM ? 7 : 8, height: 30, keyHint: "⌘R",
-                                   axLabel: "Refresh Now")
-        refreshButton.onPress = { [weak self] in self?.onRefresh?() }
         copyButton = PillButton(title: "Copy", fill: TB.card, ink: TB.ink,
                                 hoverFill: TB.hoverFill, pressedFill: TB.pressedFill,
-                                corner: TB.isLiteLLM ? 7 : 8, height: 30, keyHint: "⌘C",
+                                corner: c, height: 32, symbol: "doc.on.doc", iconWidth: 34,
                                 axLabel: "Copy Summary")
+        copyButton.toolTip = "Copy usage summary  ⌘C"
         copyButton.onPress = { [weak self] in self?.onCopy?() }
-        let primary = NSStackView(views: [dashboardButton, refreshButton, copyButton])
-        primary.orientation = .horizontal
-        primary.distribution = .fillProportionally
-        primary.spacing = 6
-        stack.addArrangedSubview(primary)
-
-        if TB.isLiteLLM {
-            let sep = NSView()
-            sep.wantsLayer = true
-            sep.layer?.backgroundColor = TB.line.cgColor
-            sep.translatesAutoresizingMaskIntoConstraints = false
-            sep.heightAnchor.constraint(equalToConstant: 1).isActive = true
-            stack.addArrangedSubview(sep)
-        }
-        let utilFill: NSColor = TB.isLiteLLM ? .clear : TB.card
-        let utilH: CGFloat = TB.isLiteLLM ? 22 : 24
-        let utilC: CGFloat = TB.isLiteLLM ? 6 : 7
-        exportButton = PillButton(title: "Export CSV…", fill: utilFill, ink: TB.ink,
-                                  hoverFill: TB.hoverFill, pressedFill: TB.pressedFill,
-                                  corner: utilC, height: utilH, axLabel: "Export CSV…")
-        exportButton.onPress = { [weak self] in self?.onExport?() }
-        historyButton = PillButton(title: "History File", fill: utilFill, ink: TB.ink,
-                                   hoverFill: TB.hoverFill, pressedFill: TB.pressedFill,
-                                   corner: utilC, height: utilH, axLabel: "Open History File")
-        historyButton.onPress = { [weak self] in self?.onHistory?() }
-        prefsButton = PillButton(title: "Prefs…", fill: utilFill, ink: TB.ink,
+        prefsButton = PillButton(title: "Prefs…", fill: TB.card, ink: TB.ink,
                                  hoverFill: TB.hoverFill, pressedFill: TB.pressedFill,
-                                 corner: utilC, height: utilH, keyHint: "⌘,",
+                                 corner: c, height: 32, symbol: "gearshape", iconWidth: 34,
                                  axLabel: "Preferences…")
+        prefsButton.toolTip = "Preferences…  ⌘,"
         prefsButton.onPress = { [weak self] in self?.onPrefs?() }
-        notifButton = PillButton(title: "Notifications…", fill: utilFill, ink: TB.ink,
-                                 hoverFill: TB.hoverFill, pressedFill: TB.pressedFill,
-                                 corner: utilC, height: utilH, axLabel: "Notification Settings…")
-        notifButton.onPress = { [weak self] in self?.onNotif?() }
-        let row1 = NSStackView(views: [exportButton, historyButton, prefsButton, notifButton])
-        row1.orientation = .horizontal
-        row1.distribution = .fillProportionally
-        row1.spacing = TB.isLiteLLM ? 4 : 6
-        stack.addArrangedSubview(row1)
+        moreButton = PillButton(title: "More", fill: TB.card, ink: TB.ink,
+                                hoverFill: TB.hoverFill, pressedFill: TB.pressedFill,
+                                corner: c, height: 32, symbol: "ellipsis", iconWidth: 34,
+                                axLabel: "More actions")
+        moreButton.toolTip = "More actions"
+        moreButton.onPress = { [weak self] in self?.showMoreMenu() }
+        let bar = NSStackView(views: [dashboardButton, copyButton, prefsButton, moreButton])
+        bar.orientation = .horizontal
+        bar.alignment = .centerY
+        bar.distribution = .fill
+        bar.spacing = 6
+        stack.addArrangedSubview(bar)
+    }
 
-        spikeToggle = PillButton(title: "Spike Alerts", fill: utilFill, ink: TB.ink,
-                                 hoverFill: TB.hoverFill, pressedFill: TB.pressedFill,
-                                 corner: utilC, height: utilH, showsCheck: true,
-                                 axLabel: "Burn-spike alerts")
-        spikeToggle.onPress = { [weak self] in self?.onSpikeToggle?() }
-        loginToggle = PillButton(title: "Launch at Login", fill: utilFill, ink: TB.ink,
-                                 hoverFill: TB.hoverFill, pressedFill: TB.pressedFill,
-                                 corner: utilC, height: utilH, showsCheck: true,
-                                 axLabel: "Launch at Login")
-        loginToggle.onPress = { [weak self] in self?.onLoginToggle?() }
-        quitButton = PillButton(title: "Quit", fill: utilFill, ink: TB.muted,
-                                hoverFill: TB.rose.withAlphaComponent(0.12),
-                                pressedFill: TB.rose.withAlphaComponent(0.20),
-                                corner: utilC, height: utilH, keyHint: "⌘Q", hoverInk: TB.rose,
-                                axLabel: "Quit TokenBurn")
-        quitButton.onPress = { [weak self] in self?.onQuit?() }
-        if TB.isLiteLLM {
-            for b in [exportButton!, historyButton!, prefsButton!, notifButton!, spikeToggle!, loginToggle!, quitButton!] {
-                b.layer?.borderWidth = 0
-            }
+    /// The "⋯" overflow menu: Export CSV… and Quit (⌘Q still works from the keyboard).
+    /// History file, Notifications, Spike alerts and Launch at login live in Prefs…
+    func makeMoreMenu() -> NSMenu {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        menuActions.removeAll()
+        func add(_ title: String, key: String = "", _ run: @escaping () -> Void) {
+            let action = MenuItemAction(run)
+            menuActions.append(action)
+            let item = NSMenuItem(title: title, action: #selector(MenuItemAction.fire), keyEquivalent: key)
+            item.target = action
+            menu.addItem(item)
         }
-        let row2 = NSStackView(views: [spikeToggle, loginToggle, TB.spacer(), quitButton])
-        row2.orientation = .horizontal
-        row2.alignment = .centerY
-        row2.spacing = 5
-        stack.addArrangedSubview(row2)
+        add("Export CSV…") { [weak self] in self?.onExport?() }
+        menu.addItem(.separator())
+        add("Quit TokenBurn", key: "q") { [weak self] in self?.onQuit?() }
+        return menu
+    }
+
+    private func showMoreMenu() {
+        let menu = makeMoreMenu()
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: moreButton.bounds.height + 4), in: moreButton)
     }
 }
 
@@ -5114,11 +5158,7 @@ final class PopoverController: NSObject, NSPopoverDelegate {
         content.onRefresh = { [weak self] in self?.app?.refreshNow() }
         content.onCopy = { [weak self] in self?.app?.copySummary() }
         content.onExport = { [weak self] in self?.app?.exportCSV() }
-        content.onHistory = { [weak self] in self?.app?.openHistoryFile() }
         content.onPrefs = { [weak self] in self?.app?.editConfig() }
-        content.onNotif = { [weak self] in self?.app?.openNotificationSettings() }
-        content.onSpikeToggle = { [weak self] in self?.app?.toggleSpikeAlerts() }
-        content.onLoginToggle = { [weak self] in self?.app?.toggleLogin() }
         content.onQuit = { NSApp.terminate(nil) }
     }
 }
@@ -6123,6 +6163,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.litellm.forcePoll()
         }
         editor.onClose = { [weak self] in self?.prefsEditor = nil }
+        editor.onLaunchAtLogin = { [weak self] on in self?.setLaunchAtLogin(on) }
+        editor.onOpenNotifications = { [weak self] in self?.openNotificationSettings() }
+        editor.onRevealHistory = { [weak self] in self?.openHistoryFile() }
         prefsEditor = editor
         editor.run()
     }
@@ -6165,36 +6208,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let url = URL(string: pane) { NSWorkspace.shared.open(url) }
     }
 
-    @objc func toggleLogin() {
-        var failed: String?
+    /// Prefs → "Launch at login": registers / unregisters the login item (idempotent).
+    func setLaunchAtLogin(_ on: Bool) {
         do {
-            if SMAppService.mainApp.status == .enabled {
-                try SMAppService.mainApp.unregister()
-            } else {
+            if on, SMAppService.mainApp.status != .enabled {
                 try SMAppService.mainApp.register()
+            } else if !on, SMAppService.mainApp.status == .enabled {
+                try SMAppService.mainApp.unregister()
             }
         } catch {
-            failed = error.localizedDescription
             let a = NSAlert()
             a.messageText = "Could not change Launch at Login"
             a.informativeText = error.localizedDescription
             a.runModal()
         }
-        if failed == nil {
-            popoverController.content.syncToggles(spikeOn: UserDefaults.standard.object(forKey: Config.spikeAlertsKey) == nil
-                || UserDefaults.standard.bool(forKey: Config.spikeAlertsKey),
-                loginOn: SMAppService.mainApp.status == .enabled)
-        }
-    }
-
-    /// Burn-spike alert toggle (default ON), persisted in UserDefaults as "spikeAlerts".
-    /// Toggles in place — the popover stays open and the check dot flips.
-    @objc func toggleSpikeAlerts() {
-        let on = UserDefaults.standard.object(forKey: Config.spikeAlertsKey) == nil
-            ? true : UserDefaults.standard.bool(forKey: Config.spikeAlertsKey)
-        UserDefaults.standard.set(!on, forKey: Config.spikeAlertsKey)
-        popoverController.content.syncToggles(spikeOn: !on,
-            loginOn: SMAppService.mainApp.status == .enabled)
     }
 
     /// Notification click (default action): activate the app, then open the popover.
@@ -6220,7 +6247,13 @@ final class PrefsEditor: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     var onApply: (() -> Void)?
     /// Called on the main thread when the window closes (Save, Cancel, or ⌘W).
     var onClose: (() -> Void)?
+    /// Prefs now owns the toggles that used to crowd the popover footer.
+    var onLaunchAtLogin: ((Bool) -> Void)?
+    var onOpenNotifications: (() -> Void)?
+    var onRevealHistory: (() -> Void)?
 
+    private var spikeCheck: NSButton!
+    private var loginCheck: NSButton!
     private var window: NSWindow!
     private var baseURLField: NSTextField!
     private var envFileField: NSTextField!
@@ -6238,7 +6271,7 @@ final class PrefsEditor: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     }()
     deinit { probeSession.finishTasksAndInvalidate() }
 
-    func run() {
+    func run(show: Bool = true) {
         let baseURLLabel = TB.label("LiteLLM Base URL:", size: 12, color: .labelColor)
         baseURLField = NSTextField(string: Config.defaults.string(forKey: "baseURL") ?? "")
         baseURLField.placeholderString = "LiteLLM base URL (default: \(Config.defaultBaseURL))"
@@ -6263,6 +6296,17 @@ final class PrefsEditor: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         scopePopup.addItems(withTitles: Config.ProxyScope.allCases.map { $0.displayName })
         scopePopup.selectItem(at: Config.ProxyScope.allCases.firstIndex(of: Config.ProxyScope.stored) ?? 0)
         scopePopup.setAccessibilityLabel("Proxy log scope")
+        let alertsLabel = TB.label("Alerts:", size: 12, color: .labelColor)
+        spikeCheck = NSButton(checkboxWithTitle: "Burn-spike alerts", target: nil, action: nil)
+        spikeCheck.state = Self.currentSpikeAlerts ? .on : .off
+        let notifButton = NSButton(title: "Notification Settings…", target: self, action: #selector(openNotifs))
+        notifButton.bezelStyle = .rounded
+        let startupLabel = TB.label("Startup:", size: 12, color: .labelColor)
+        loginCheck = NSButton(checkboxWithTitle: "Launch TokenBurn at login", target: nil, action: nil)
+        loginCheck.state = SMAppService.mainApp.status == .enabled ? .on : .off
+        let dataLabel = TB.label("Data:", size: 12, color: .labelColor)
+        let historyButton = NSButton(title: "Reveal History File", target: self, action: #selector(revealHistory))
+        historyButton.bezelStyle = .rounded
         statusField = NSTextField(labelWithString: "")
         statusField.usesSingleLineMode = false
         statusField.lineBreakMode = .byWordWrapping
@@ -6299,6 +6343,9 @@ final class PrefsEditor: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             fieldRow(envLabel, [envFileField, choose]),
             fieldRow(themeLabel, [themePopup, TB.spacer()]),
             fieldRow(scopeLabel, [scopePopup, TB.spacer()]),
+            fieldRow(alertsLabel, [spikeCheck, TB.spacer(), notifButton]),
+            fieldRow(startupLabel, [loginCheck, TB.spacer()]),
+            fieldRow(dataLabel, [historyButton, TB.spacer()]),
             statusField,
             buttonRow,
         ])
@@ -6327,10 +6374,31 @@ final class PrefsEditor: NSObject, NSTextFieldDelegate, NSWindowDelegate {
                                      height: max(150, ceil(fit.height) + 28)))
         window.center()
         window.initialFirstResponder = baseURLField
-        NSApp.activate(ignoringOtherApps: true)
-        window.makeKeyAndOrderFront(nil)
+        if show {
+            NSApp.activate(ignoringOtherApps: true)
+            window.makeKeyAndOrderFront(nil)
+        }
         refreshStatus()
     }
+
+    /// Design-QA: renders the (never-shown) Prefs window to a PNG.
+    func snapshot(to path: String) -> Bool {
+        run(show: false)
+        guard let view = window.contentView else { return false }
+        view.layoutSubtreeIfNeeded()
+        guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return false }
+        view.cacheDisplay(in: view.bounds, to: rep)
+        guard let png = rep.representation(using: .png, properties: [:]) else { return false }
+        return (try? png.write(to: URL(fileURLWithPath: path), options: .atomic)) != nil
+    }
+
+    static var currentSpikeAlerts: Bool {
+        UserDefaults.standard.object(forKey: Config.spikeAlertsKey) == nil
+            || UserDefaults.standard.bool(forKey: Config.spikeAlertsKey)
+    }
+
+    @objc private func openNotifs() { onOpenNotifications?() }
+    @objc private func revealHistory() { onRevealHistory?() }
 
     // MARK: staged state
 
@@ -6394,6 +6462,8 @@ final class PrefsEditor: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         envFileField.stringValue = Config.defaults.string(forKey: "envFile") ?? ""
         themePopup.selectItem(at: TBTheme.allCases.firstIndex(of: TBTheme.stored) ?? 0)
         scopePopup.selectItem(at: Config.ProxyScope.allCases.firstIndex(of: Config.ProxyScope.stored) ?? 0)
+        spikeCheck.state = Self.currentSpikeAlerts ? .on : .off
+        loginCheck.state = SMAppService.mainApp.status == .enabled ? .on : .off
         refreshStatus()
     }
 
@@ -6517,6 +6587,8 @@ final class PrefsEditor: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         if Config.ProxyScope.allCases.indices.contains(scopeIdx) {
             Config.defaults.set(Config.ProxyScope.allCases[scopeIdx].rawValue, forKey: Config.scopeKey)
         }
+        Config.defaults.set(spikeCheck.state == .on, forKey: Config.spikeAlertsKey)
+        onLaunchAtLogin?(loginCheck.state == .on)
         Config.invalidateKeyCache()   // new file → re-read immediately
         onApply?()
     }
@@ -7785,6 +7857,11 @@ if let renderPath = ProcessInfo.processInfo.environment["TOKENBURN_RENDER"] {
         let page = DashboardServer.page(for: TB.theme)
         let ok = (try? page.write(toFile: renderPath, atomically: true, encoding: .utf8)) != nil
         print(ok ? "wrote \(TB.theme.rawValue) dashboard -> \(renderPath)" : "write failed")
+        exit(ok ? 0 : 1)
+    }
+    if renderPath.hasSuffix("prefs.png") {   // Preferences window (never shown on screen)
+        let ok = PrefsEditor().snapshot(to: renderPath)
+        print(ok ? "rendered prefs window -> \(renderPath)" : "render failed")
         exit(ok ? 0 : 1)
     }
     let ok = renderPopoverFixture(to: renderPath)

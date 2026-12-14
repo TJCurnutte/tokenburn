@@ -149,24 +149,24 @@ withApp { app in
     check(status.toolTip?.contains(Config.baseURL) == true, "full base URL lives in the status tooltip")
     // Controls: primary bar + secondary utility grid, all wired with real button roles.
     for (b, ax) in [(content.dashboardButton!, "Open Dashboard…"), (content.refreshButton!, "Refresh Now"),
-                    (content.copyButton!, "Copy Summary"), (content.exportButton!, "Export CSV…"),
-                    (content.historyButton!, "Open History File"), (content.prefsButton!, "Preferences…"),
-                    (content.notifButton!, "Notification Settings…"), (content.spikeToggle!, "Burn-spike alerts"),
-                    (content.loginToggle!, "Launch at Login"), (content.quitButton!, "Quit TokenBurn")] {
+                    (content.copyButton!, "Copy Summary"), (content.prefsButton!, "Preferences…"),
+                    (content.moreButton!, "More actions")] {
         check(b.onPress != nil, "control \(ax) wired")
         check(b.accessibilityLabel() == ax, "control \(ax) has the right accessibility label")
         check(b.accessibilityRole() == .button, "control \(ax) is a VoiceOver button")
     }
     check(content.dashboardButton.title == "Open Dashboard…" && content.dashboardButton.keyHint == "⌘D",
           "primary Open Dashboard pill")
-    check(content.refreshButton.title == "Refresh" && content.refreshButton.keyHint == "⌘R", "primary Refresh pill")
-    check(content.copyButton.title == "Copy" && content.copyButton.keyHint == "⌘C", "primary Copy pill")
-    check(content.spikeToggle.isChecked, "burn-spike alerts default ON")
+    check(content.refreshButton.symbolName == "arrow.clockwise", "Refresh is an icon on the status line")
+    check(content.copyButton.symbolName == "doc.on.doc" && content.prefsButton.symbolName == "gearshape"
+          && content.moreButton.symbolName == "ellipsis", "Copy / Prefs / More are icon buttons")
+    let moreTitles = content.makeMoreMenu().items.map { $0.title }
+    check(moreTitles == ["Export CSV…", "", "Quit TokenBurn"], "More menu holds only Export CSV… and Quit (\(moreTitles))")
     // Flashes acknowledge in place, without closing the popover.
     content.flashRefreshing()
-    check(content.refreshButton.title == "Refreshing…", "refresh flashes in place")
+    check(content.refreshButton.symbolName == "hourglass", "refresh flashes in place")
     content.flashCopied()
-    check(content.copyButton.title == "Copied!", "copy flashes in place")
+    check(content.copyButton.symbolName == "checkmark", "copy flashes in place")
     check(rates.summary.contains("217 tok/s out · 217 tok/s burn"), "copy uses the raw window")
 }
 withApp { app in
@@ -1295,8 +1295,22 @@ do {
         check(vc.preferredContentSize.height >= 120, "PopoverViewController builds cleanly in theme \(t.rawValue)")
     }
     TB.theme = savedTheme
+
+    // v2.3: the Open & live strip is one row; chips that do not fit fold into a "+N" chip.
+    let strip23 = OpenAppsView()
+    let manyApps: [[String: Any]] = (0..<8).map {
+        ["name": "App\($0)", "running": true, "todayTokens": Double(1_000_000 * ($0 + 1)), "trackingMode": "proxy"]
+    }
+    strip23.update(manyApps)
+    strip23.prepare(width: 408)
+    check(strip23.chips.count == 8, "open-apps strip keeps every chip in its model")
+    check(strip23.rowCount == 1, "open-apps strip never wraps to a second row")
+    check((strip23.overflowText ?? "").hasPrefix("+"), "overflow chip folds the chips that do not fit")
+    strip23.update(Array(manyApps.prefix(2)))
+    strip23.prepare(width: 408)
+    check(strip23.overflowText == nil && strip23.rowCount == 1, "no +N chip when everything fits")
 }
-print("PASS: v2.2 — /key/info budget bar, Host guard, badge AX, T/P formatting & 3 themes verified")
+print("PASS: v2.2/v2.3 — budget bar, Host guard, badge AX, T/P formatting, 3 themes, single-row chips verified")
 '''
 
 
