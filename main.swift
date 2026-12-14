@@ -1,4 +1,5 @@
 import AppKit
+import WebKit
 import ServiceManagement
 import SQLite3
 import UserNotifications
@@ -5029,10 +5030,18 @@ final class PopoverViewController: NSViewController {
                                 axLabel: "Copy Summary")
         copyButton.toolTip = "Copy usage summary  ⌘C"
         copyButton.onPress = { [weak self] in self?.onCopy?() }
+        let islandGlyph = NSImage(size: NSSize(width: 26, height: 12), flipped: false) { rect in
+            let pill = NSBezierPath(roundedRect: rect.insetBy(dx: 0.75, dy: 0.75), xRadius: 5.25, yRadius: 5.25)
+            TB.ink.withAlphaComponent(0.90).setFill(); pill.fill()
+            TB.emerald.setFill()
+            NSBezierPath(ovalIn: NSRect(x: 4.5, y: 4.0, width: 4.0, height: 4.0)).fill()
+            return true
+        }
         islandButton = PillButton(title: "Island", fill: TB.card, ink: TB.ink,
                                   hoverFill: TB.hoverFill, pressedFill: TB.pressedFill,
-                                  corner: c, height: 32, symbol: "rectangle.topthird.inset.filled", iconWidth: 34,
+                                  corner: c, height: 32, symbol: "rectangle.topthird.inset.filled", iconWidth: 46,
                                   axLabel: "Toggle Dynamic Island")
+        islandButton.subviews.compactMap { $0 as? NSImageView }.first?.image = islandGlyph
         islandButton.toolTip = "Toggle Dynamic Island"
         islandButton.onPress = { [weak self] in self?.onToggleIsland?() }
         prefsButton = PillButton(title: "Prefs…", fill: TB.card, ink: TB.ink,
@@ -5280,6 +5289,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Dark obsidian popover shown from the status item (v2.0 — replaces the v1 NSMenu).
     lazy var popoverController = PopoverController(app: self)
     lazy var island = NotchIslandController(app: self)
+    private lazy var dashboardWindow = DashboardWindowController()
     /// True while the popover is open — the 1s tick refreshes its content in place.
     var popoverOpen = false {
         didSet {
@@ -6167,10 +6177,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// starting the loopback server first if it has not bound a port yet.
     @objc func openDashboard() {
         if let url = dashboard.url {
-            NSWorkspace.shared.open(url)
+            dashboardWindow.show(url: url)
             return
         }
-        dashboard.start(onReady: { url in NSWorkspace.shared.open(url) })
+        dashboard.start(onReady: { [weak self] url in self?.dashboardWindow.show(url: url) })
         // If nothing binds within 2s, surface it instead of a silent no-op.
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
             guard let self, self.dashboard.url == nil else { return }
@@ -6233,6 +6243,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// retained by the AppDelegate while its window is open and non-modal, so it stays
     /// live after the popover that opened it is dismissed.
     func setUIMode(_ mode: String) {
+        if mode == "browser", let url = dashboard.url {
+            NSWorkspace.shared.open(url)
+            return
+        }
         let on = (mode == "island")
         Config.defaults.set(on, forKey: Config.notchKey)
         island.sync()
@@ -6889,7 +6903,7 @@ final class DashboardServer {
                 }
             }
         case let path where path.hasPrefix("/api/mode"):
-            let mode = raw.contains("set=island") ? "island" : raw.contains("set=pill") ? "pill" : ""
+            let mode = raw.contains("set=island") ? "island" : raw.contains("set=pill") ? "pill" : raw.contains("set=browser") ? "browser" : ""
             if !mode.isEmpty { modeHandler?(mode) }
             conn.send(Data("{\"ok\":true,\"mode\":\"\(mode)\"}\n".utf8),
                       contentType: "application/json; charset=utf-8",
@@ -7275,13 +7289,13 @@ final class DashboardServer {
     .pill.t-hot { color: var(--rose); }
     .pill.t-off { color: #c0563f; }
     #islandbtn { margin-left: auto; }
-    #islandbtn, #pillbtn, #exportbtn {
+    #islandbtn, #pillbtn, #browserbtn, #exportbtn {
       text-decoration: none; color: var(--ink); font-family: inherit;
       border: 1px solid var(--line); background: var(--panel); border-radius: 999px;
       padding: 5px 13px; font-size: 12.5px; font-weight: 600; cursor: pointer;
       transition: background 0.16s ease, border-color 0.16s ease, transform 0.16s ease;
     }
-    #islandbtn:hover, #pillbtn:hover, #exportbtn:hover { background: var(--panel2); }
+    #islandbtn:hover, #pillbtn:hover, #browserbtn:hover, #exportbtn:hover { background: var(--panel2); }
     .dotwrap { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; font-family: var(--mono); }
     .dot, .cdot { width: 7px; height: 7px; border-radius: 50%; background: #3f3f46; flex: none; }
     .dot { background: var(--emerald); animation: pulse 2.4s infinite; }
@@ -7360,7 +7374,7 @@ final class DashboardServer {
       body { padding: 14px 12px 26px; }
       header { gap: 8px; }
       .pill { white-space: normal; word-break: break-word; max-width: 100%; font-size: 11.5px; padding: 4px 10px; }
-      #islandbtn, #pillbtn, #exportbtn { margin-left: 0; font-size: 12px; padding: 4px 10px; }
+      #islandbtn, #pillbtn, #browserbtn, #exportbtn { margin-left: 0; font-size: 12px; padding: 4px 10px; }
       nav.periods { gap: 5px; }
       nav.periods button { padding: 4px 9px; font-size: 12px; }
       .chip { max-width: 100%; flex-wrap: wrap; }
@@ -7386,7 +7400,7 @@ final class DashboardServer {
         <h1>TokenBurn</h1>
       </div>
       <div id="pill" class="pill t-low">connecting…</div>
-      <button id="islandbtn" type="button" style="cursor:pointer">Dynamic Island</button><button id="pillbtn" type="button" style="cursor:pointer">Menu Bar Pill</button><a id="exportbtn" href="/api/export.csv" download>Export CSV</a>
+      <button id="islandbtn" type="button" style="cursor:pointer">Dynamic Island</button><button id="pillbtn" type="button" style="cursor:pointer">Menu Bar Pill</button><button id="browserbtn" type="button" style="cursor:pointer">Browser</button><a id="exportbtn" href="/api/export.csv" download>Export CSV</a>
       <div class="dotwrap"><span class="dot"></span><span id="refreshinfo">Live · 3s</span></div>
     </header>
     <nav class="periods" id="periods">
@@ -7780,6 +7794,7 @@ final class DashboardServer {
       var ib = $('islandbtn'), pb = $('pillbtn');
       if (ib) ib.onclick = function () { fetch('/api/mode?set=island'); };
       if (pb) pb.onclick = function () { fetch('/api/mode?set=pill'); };
+      var bb = $('browserbtn'); if (bb) bb.onclick = function () { fetch('/api/mode?set=browser'); };
       $('appsearch').addEventListener('input', function () { if (data) renderApps(range()); });
       $('modelsearch').addEventListener('input', function () { if (data) renderModels(range()); });
       function poll() {
@@ -7962,6 +7977,43 @@ struct IslandState: Equatable {
     var apps: [AppRow] = []
     var streaming = false
     var sparkline: [Double] = []
+}
+
+/// Native macOS window hosting the local TokenBurn dashboard via WKWebView so users
+/// get a real app experience without browser tab clutter ("Open in Browser" remains 1 click away).
+final class DashboardWindowController: NSObject, NSWindowDelegate {
+    private var window: NSWindow?
+    private var webView: WKWebView?
+
+    func show(url: URL) {
+        if let w = window {
+            if webView?.url != url { webView?.load(URLRequest(url: url)) }
+            NSApp.activate(ignoringOtherApps: true)
+            w.makeKeyAndOrderFront(nil)
+            return
+        }
+        let cfg = WKWebViewConfiguration()
+        let wv = WKWebView(frame: NSRect(x: 0, y: 0, width: 1160, height: 780), configuration: cfg)
+        wv.autoresizingMask = [.width, .height]
+        wv.load(URLRequest(url: url))
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1160, height: 780),
+                         styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                         backing: .buffered, defer: false)
+        w.title = "TokenBurn"
+        w.minSize = NSSize(width: 780, height: 540)
+        w.center()
+        w.isReleasedWhenClosed = false
+        w.delegate = self
+        w.contentView = wv
+        self.window = w
+        self.webView = wv
+        NSApp.activate(ignoringOtherApps: true)
+        w.makeKeyAndOrderFront(nil)
+    }
+
+    func close() {
+        window?.orderOut(nil)
+    }
 }
 
 /// Vilya-style single-row frosted capsule: glowing status orb + live tok/s & $/hr +
