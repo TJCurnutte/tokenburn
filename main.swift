@@ -7948,7 +7948,6 @@ final class NotchIslandView: NSView {
     var onHide: (() -> Void)?
     var onHover: ((Bool) -> Void)?
 
-    private let blur = NSVisualEffectView()
     private var hoveredAction: Int = -1
 
     override var isFlipped: Bool { true }
@@ -7958,21 +7957,8 @@ final class NotchIslandView: NSView {
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
-        blur.material = .hudWindow
-        blur.blendingMode = .behindWindow
-        blur.state = .active
-        blur.wantsLayer = true
-        // In offscreen/layer-backed views, NSVisualEffectView can occlude sibling draw(_:); keep blur only on live windows.
-        if ProcessInfo.processInfo.environment["TOKENBURN_RENDER"] == nil { addSubview(blur, positioned: .below, relativeTo: nil) }
     }
     required init?(coder: NSCoder) { fatalError("unsupported") }
-
-    override func layout() {
-        super.layout()
-        blur.frame = bounds
-        blur.layer?.cornerRadius = notchWidth > 0 ? 18 : bounds.height / 2
-        blur.layer?.masksToBounds = true
-    }
 
     override func updateTrackingAreas() {
         trackingAreas.forEach(removeTrackingArea)
@@ -8143,14 +8129,35 @@ final class NotchIslandController {
         p.level = .statusBar
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         p.isMovable = false; p.hidesOnDeactivate = false
+        let container = NSVisualEffectView()
+        container.material = .hudWindow
+        container.blendingMode = .behindWindow
+        container.state = .active
+        container.wantsLayer = true
+        container.layer?.cornerRadius = g.notchW > 0 ? 18 : 19
+        container.layer?.masksToBounds = true
+        view.autoresizingMask = [.width, .height]
+        container.addSubview(view)
+
         view.onClick = { [weak self] in self?.app?.openDashboard() }
-        view.onPopover = { [weak self] in self?.app?.togglePopover(nil) }
+        view.onPopover = { [weak self] in
+            guard let self, let app = self.app else { return }
+            let pop = app.popoverController.popover
+            if pop.isShown { pop.performClose(nil) }
+            else {
+                let rates = app.refresh(openingPopover: true)
+                app.popoverController.content.update(app.popoverDisplay(rates))
+                pop.show(relativeTo: self.view.bounds, of: self.view, preferredEdge: .minY)
+            }
+        }
         view.onHide = { [weak self] in Config.defaults.set(false, forKey: Config.notchKey); self?.hide() }
         view.onHover = { [weak self] on in self?.setExpanded(on) }
-        p.contentView = view
+        p.contentView = container
         panel = p
         layout(animated: false)
         p.orderFrontRegardless()
+        app?.popoverController.popover.performClose(nil)
+        app?.item.isVisible = false
         let t = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.tick() }
         RunLoop.main.add(t, forMode: .common)
         timer = t
@@ -8160,6 +8167,7 @@ final class NotchIslandController {
     private func hide() {
         timer?.invalidate(); timer = nil
         panel?.orderOut(nil); panel = nil
+        app?.item.isVisible = true
     }
 
     private func setExpanded(_ on: Bool) {
@@ -8171,6 +8179,7 @@ final class NotchIslandController {
     private func layout(animated: Bool = true) {
         guard let p = panel, let g = geometry() else { return }
         view.topInset = g.inset; view.notchWidth = g.notchW; view.expanded = expanded
+        view.frame = NSRect(origin: .zero, size: NotchIslandView.size(expanded: expanded, notchWidth: g.notchW, topInset: g.inset))
         let size = NotchIslandView.size(expanded: expanded, notchWidth: g.notchW, topInset: g.inset)
         let f = g.screen.frame
         let y = g.notchW > 0 ? f.maxY - size.height : g.screen.visibleFrame.maxY - size.height - 6
