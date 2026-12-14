@@ -7846,30 +7846,6 @@ extension AppDelegate {
     }
 }
 
-// --export-csv <path>: headless CSV export of the all-time daily history. Reads
-// history.json directly without starting pollers or timers, then exits,
-// so it works while the menu-bar app is live and never races its writer. Output is
-// UTF-8 with a leading BOM; see HistoryStore.csvDocument() for the column contract.
-if let csvIdx = CommandLine.arguments.firstIndex(of: "--export-csv") {
-    let args = CommandLine.arguments
-    guard csvIdx + 1 < args.count else {
-        FileHandle.standardError.write(Data("--export-csv requires a path argument\n".utf8))
-        exit(2)
-    }
-    let store = HistoryStore()
-    if let readErr = store.lastReadError {
-        FileHandle.standardError.write(Data("--export-csv: \(readErr)\n".utf8))
-        exit(1)
-    }
-    do {
-        try store.csvDocument().write(toFile: args[csvIdx + 1], atomically: true, encoding: .utf8)
-    } catch {
-        FileHandle.standardError.write(Data("--export-csv failed: \(error.localizedDescription)\n".utf8))
-        exit(1)
-    }
-    exit(0)
-}
-
 // MARK: - v2.4 prototype: Dynamic Island / notch pill
 
 /// Snapshot the island renders. Built from the same PopoverDisplay the popover uses.
@@ -8086,6 +8062,31 @@ final class NotchIslandController {
                            model: d.models.first?.name,
                            streaming: live != nil)
     }
+}
+
+
+// --export-csv <path>: headless CSV export of the all-time daily history. Reads
+// history.json directly without starting pollers or timers, then exits,
+// so it works while the menu-bar app is live and never races its writer. Output is
+// UTF-8 with a leading BOM; see HistoryStore.csvDocument() for the column contract.
+if let csvIdx = CommandLine.arguments.firstIndex(of: "--export-csv") {
+    let args = CommandLine.arguments
+    guard csvIdx + 1 < args.count else {
+        FileHandle.standardError.write(Data("--export-csv requires a path argument\n".utf8))
+        exit(2)
+    }
+    let store = HistoryStore()
+    if let readErr = store.lastReadError {
+        FileHandle.standardError.write(Data("--export-csv: \(readErr)\n".utf8))
+        exit(1)
+    }
+    do {
+        try store.csvDocument().write(toFile: args[csvIdx + 1], atomically: true, encoding: .utf8)
+    } catch {
+        FileHandle.standardError.write(Data("--export-csv failed: \(error.localizedDescription)\n".utf8))
+        exit(1)
+    }
+    exit(0)
 }
 
 // MARK: - Offscreen popover render (TOKENBURN_RENDER=/path.png)
