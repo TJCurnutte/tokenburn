@@ -6889,7 +6889,7 @@ final class DashboardServer {
                 }
             }
         case let path where path.hasPrefix("/api/mode"):
-            let mode = path.contains("set=island") ? "island" : path.contains("set=pill") ? "pill" : ""
+            let mode = raw.contains("set=island") ? "island" : raw.contains("set=pill") ? "pill" : ""
             if !mode.isEmpty { modeHandler?(mode) }
             conn.send(Data("{\"ok\":true,\"mode\":\"\(mode)\"}\n".utf8),
                       contentType: "application/json; charset=utf-8",
