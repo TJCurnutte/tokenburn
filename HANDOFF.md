@@ -1,6 +1,6 @@
 # HANDOFF — TokenBurn `litellm-theme` branch (2026-12-13, antigravity)
 
-**State:** committed on `litellm-theme`, NOT merged, NOT built into ~/Applications, NOT released. Ember stays the default.
+**State:** SHIPPED as v2.1 (2026-12-13): merged to main, `./build.sh --release`, pushed, site deployed via `vercel deploy --prod` (site is NOT git-connected; deploy manually). Ember stays the default.
 
 ## What changed (main.swift)
 - `TBTheme` (ember | litellm), persisted at UserDefaults `theme`; `TOKENBURN_THEME` env overrides.
@@ -14,5 +14,4 @@
   `.html` path writes the themed dashboard page.
 
 ## Next
-- Travis decides: merge + `./build.sh --release` + site update, or iterate.
 - Not yet done: live click-through of the Prefs theme switch in the installed app.
