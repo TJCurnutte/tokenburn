@@ -7,7 +7,24 @@ import UserNotifications
 // MARK: - Config
 
 enum Config {
-    static let defaults = UserDefaults.standard
+    static var homeDir: String {
+        let env = ProcessInfo.processInfo.environment["TOKENBURN_HOME"] ?? ""
+        return env.isEmpty ? NSHomeDirectory() : env
+    }
+    static var appSupportDir: URL {
+        if let env = ProcessInfo.processInfo.environment["TOKENBURN_HOME"], !env.isEmpty {
+            return URL(fileURLWithPath: env, isDirectory: true)
+                .appendingPathComponent("Library/Application Support", isDirectory: true)
+        }
+        return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+    }
+    static let defaults: UserDefaults = {
+        if let suite = ProcessInfo.processInfo.environment["TOKENBURN_DEFAULTS_SUITE"], !suite.isEmpty,
+           let ud = UserDefaults(suiteName: suite) {
+            return ud
+        }
+        return UserDefaults.standard
+    }()
     /// Persisted summary period (HistoryStore.Span raw value).
     static let historyRangeKey = "historyRange"
     /// Persisted burn-spike alert toggle.
@@ -60,22 +77,55 @@ enum Config {
         else { return "baseURL override \"\(s)\" is not http/https — using default proxy" }
         return nil
     }
+    private static let directProviderHosts: Set<String> = [
+        "api.openai.com", "api.anthropic.com", "generativelanguage.googleapis.com",
+        "api.x.ai", "openrouter.ai", "api.deepseek.com"
+    ]
+    private static func claudeSettingsProxyURL() -> String? {
+        let path = homeDir + "/.claude/settings.json"
+        guard let data = FileManager.default.contents(atPath: path),
+              let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let env = obj["env"] as? [String: Any],
+              let base = env["ANTHROPIC_BASE_URL"] as? String, !base.isEmpty else { return nil }
+        return base
+    }
+    private static func normalizeProxyCandidate(_ raw: String) -> String? {
+        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !s.isEmpty else { return nil }
+        while s.hasSuffix("/") { s.removeLast() }
+        if s.hasSuffix("/v1") { s = String(s.dropLast(3)) }
+        guard let comps = URLComponents(string: s),
+              let scheme = comps.scheme?.lowercased(), scheme == "http" || scheme == "https",
+              let host = comps.host?.lowercased(), !host.isEmpty,
+              !directProviderHosts.contains(host) else { return nil }
+        return s
+    }
     static var baseURL: String {
         let explicit = (defaults.string(forKey: "baseURL") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let envFallback = envValue(["LITELLM_BASE_URL", "LITELLM_PROXY_URL"], from: envFile)
             ?? ProcessInfo.processInfo.environment["LITELLM_BASE_URL"]
             ?? ProcessInfo.processInfo.environment["LITELLM_PROXY_URL"]
             ?? ""
-        let candidate = !explicit.isEmpty ? explicit : (!envFallback.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            ? envFallback.trimmingCharacters(in: .whitespacesAndNewlines) : defaultBaseURL)
-        // Constrain the scheme: a tampered defaults entry must not redirect requests to
-        // file:// or custom-scheme handlers that could replay the Bearer key.
-        var trimmed = candidate
-        while trimmed.hasSuffix("/") { trimmed.removeLast() }   // "//spend/logs/ui" would 404
-        let comps = URLComponents(string: trimmed)
-        let ok = (comps?.scheme?.lowercased() == "http" || comps?.scheme?.lowercased() == "https")
-                 && !(comps?.host ?? "").isEmpty
-        return ok ? trimmed : defaultBaseURL
+        if !explicit.isEmpty || !envFallback.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let candidate = !explicit.isEmpty ? explicit : envFallback.trimmingCharacters(in: .whitespacesAndNewlines)
+            var trimmed = candidate
+            while trimmed.hasSuffix("/") { trimmed.removeLast() }
+            let comps = URLComponents(string: trimmed)
+            let ok = (comps?.scheme?.lowercased() == "http" || comps?.scheme?.lowercased() == "https")
+                     && !(comps?.host ?? "").isEmpty
+            return ok ? trimmed : defaultBaseURL
+        }
+        // Auto-discover local/team proxy from OPENAI_BASE_URL / ANTHROPIC_BASE_URL or ~/.claude/settings.json
+        let proxyCandidates = [
+            envValue(["OPENAI_BASE_URL", "ANTHROPIC_BASE_URL"], from: envFile),
+            ProcessInfo.processInfo.environment["OPENAI_BASE_URL"],
+            ProcessInfo.processInfo.environment["ANTHROPIC_BASE_URL"],
+            claudeSettingsProxyURL()
+        ]
+        for raw in proxyCandidates {
+            if let r = raw, let norm = normalizeProxyCandidate(r) { return norm }
+        }
+        return defaultBaseURL
     }
 
     /// Validates a user-entered base URL. Returns the canonical string to store
@@ -104,6 +154,7 @@ enum Config {
     /// helper never prints, logs, or stores it.
     static func keyFromFile(_ path: String) -> String? {
         return envValue(["LITELLM_API_KEY"], from: path)
+            ?? envValue(["LITELLM_MASTER_KEY"], from: path)
     }
 
     /// Reads the first matching `KEY=VALUE` entry from an env file, tolerating UTF-8 BOM,
@@ -138,11 +189,12 @@ enum Config {
     static var envFile: String {
         let s = defaults.string(forKey: "envFile") ?? ""
         if !s.isEmpty { return (s as NSString).expandingTildeInPath }
-        let home = NSHomeDirectory()
+        let home = homeDir
         let candidates = [
             home + "/.config/tokenburn/.env",
             home + "/.litellm/.env",
             home + "/.config/litellm/.env",
+            home + "/litellm/.env",
             home + "/.env",
             home + "/.hermes/.env"
         ]
@@ -258,11 +310,13 @@ enum Config {
             if let cached = cachedKey, cached.mtime == mtime, cached.size == size { return cached.value }
             let resolved = keyFromFile(envFile)
                 ?? ProcessInfo.processInfo.environment["LITELLM_API_KEY"]
+                ?? ProcessInfo.processInfo.environment["LITELLM_MASTER_KEY"]
                 ?? ProcessInfo.processInfo.environment["OPENAI_API_KEY"]
             cachedKey = (resolved, mtime, size)
             return resolved
         }
         return ProcessInfo.processInfo.environment["LITELLM_API_KEY"]
+            ?? ProcessInfo.processInfo.environment["LITELLM_MASTER_KEY"]
             ?? ProcessInfo.processInfo.environment["OPENAI_API_KEY"]
     }
 
@@ -284,6 +338,103 @@ enum Config {
         let s = ua.lowercased().hasPrefix(marker) ? String(ua.dropFirst(marker.count)) : ua
         let cut = s.firstIndex(of: "/") ?? s.firstIndex(of: " ") ?? s.endIndex
         return String(s[..<cut])
+    }
+}
+
+// MARK: - Lightweight Launch Auto-Updater
+
+enum AutoUpdater {
+    private static let manifestURL = URL(string: "https://tokenburn.neural-forge.io/downloads/version.json")!
+
+    static func checkOnLaunchIfNeeded() {
+        let env = ProcessInfo.processInfo.environment
+        if env["TOKENBURN_NO_AUTOUPDATE"] == "1" || env["TOKENBURN_HOME"] != nil { return }
+        if CommandLine.arguments.contains("--once") || CommandLine.arguments.contains("--once-fast")
+            || CommandLine.arguments.contains("--export-csv") { return }
+        let bundlePath = Bundle.main.bundlePath
+        guard bundlePath.hasSuffix(".app"), FileManager.default.isWritableFile(atPath: (bundlePath as NSString).deletingLastPathComponent) else { return }
+
+        let curVer = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0"
+        let curBuild = Int((Bundle.main.infoDictionary?["CFBundleVersion"] as? String) ?? "0") ?? 0
+
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 2.5) {
+            var req = URLRequest(url: manifestURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 6)
+            req.setValue("TokenBurn/\(curVer)", forHTTPHeaderField: "User-Agent")
+            URLSession.shared.dataTask(with: req) { data, resp, _ in
+                guard let http = resp as? HTTPURLResponse, http.statusCode == 200, let data,
+                      let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+                      let remoteVer = obj["version"] as? String,
+                      let remoteBuild = obj["build"] as? Int,
+                      let remoteSHA = obj["sha256"] as? String,
+                      let urlStr = obj["url"] as? String,
+                      let zipURL = URL(string: urlStr),
+                      remoteBuild > curBuild || (remoteVer != curVer && remoteBuild >= curBuild) else { return }
+
+                self.downloadAndInstall(zipURL: zipURL, expectedSHA: remoteSHA.lowercased(), bundlePath: bundlePath)
+            }.resume()
+        }
+    }
+
+    private static func downloadAndInstall(zipURL: URL, expectedSHA: String, bundlePath: String) {
+        let req = URLRequest(url: zipURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
+        URLSession.shared.downloadTask(with: req) { tmpFile, resp, _ in
+            guard let http = resp as? HTTPURLResponse, http.statusCode == 200, let tmpFile else { return }
+            let fm = FileManager.default
+            let workDir = fm.temporaryDirectory.appendingPathComponent("tokenburn-update-\(UUID().uuidString)", isDirectory: true)
+            defer { try? fm.removeItem(at: workDir) }
+            do {
+                try fm.createDirectory(at: workDir, withIntermediateDirectories: true)
+                let localZip = workDir.appendingPathComponent("TokenBurn.zip")
+                try fm.moveItem(at: tmpFile, to: localZip)
+
+                let shaProc = Process()
+                shaProc.executableURL = URL(fileURLWithPath: "/usr/bin/shasum")
+                shaProc.arguments = ["-a", "256", localZip.path]
+                let shaPipe = Pipe()
+                shaProc.standardOutput = shaPipe
+                try shaProc.run(); shaProc.waitUntilExit()
+                guard shaProc.terminationStatus == 0 else { return }
+                let shaOut = String(data: shaPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+                let actualSHA = shaOut.split(separator: " ").first.map(String.init)?.lowercased() ?? ""
+                guard !actualSHA.isEmpty, actualSHA == expectedSHA else { return }
+
+                let unzipProc = Process()
+                unzipProc.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
+                unzipProc.arguments = ["-xk", localZip.path, workDir.path]
+                try unzipProc.run(); unzipProc.waitUntilExit()
+                guard unzipProc.terminationStatus == 0 else { return }
+
+                let newApp = workDir.appendingPathComponent("TokenBurn.app")
+                guard fm.fileExists(atPath: newApp.path) else { return }
+
+                let csProc = Process()
+                csProc.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
+                csProc.arguments = ["--verify", "--deep", "--strict", newApp.path]
+                try csProc.run(); csProc.waitUntilExit()
+                guard csProc.terminationStatus == 0 else { return }
+
+                let bakPath = bundlePath + ".bak"
+                try? fm.removeItem(atPath: bakPath)
+                try fm.moveItem(atPath: bundlePath, toPath: bakPath)
+                do {
+                    try fm.moveItem(atPath: newApp.path, toPath: bundlePath)
+                    try? fm.removeItem(atPath: bakPath)
+                } catch {
+                    try? fm.moveItem(atPath: bakPath, toPath: bundlePath)
+                    return
+                }
+
+                DispatchQueue.main.async {
+                    let relaunch = Process()
+                    relaunch.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+                    relaunch.arguments = ["-n", bundlePath]
+                    try? relaunch.run()
+                    exit(0)
+                }
+            } catch {
+                return
+            }
+        }.resume()
     }
 }
 
@@ -1161,7 +1312,7 @@ private enum SQLiteProbe {
 /// skipped at parse time).
 final class AntigravitySource {
     static let sourceName = "Antigravity"
-    private static let dir = NSHomeDirectory() + "/.gemini/antigravity/conversations"
+    private static var dir: String { Config.homeDir + "/.gemini/antigravity/conversations" }
     private static let scanWindow: TimeInterval = 365 * 86400   // retain a full year of history
     private static let sqliteChunk = 400                        // idx placeholders per gen_metadata query
 
@@ -1206,10 +1357,10 @@ final class AntigravitySource {
     /// CLI modes must not persist state: an uncredited scan that advanced the on-disk
     /// watermark would hide real usage from the live app.
     private let passive = CommandLine.arguments.contains("--once")
+        || CommandLine.arguments.contains("--once-fast")
         || CommandLine.arguments.contains("--export-csv")
     private var watermarkURL: URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("TokenBurn/antigravity-seen.json")
+        Config.appSupportDir.appendingPathComponent("TokenBurn/antigravity-seen.json")
     }
 
     init() {
@@ -1676,23 +1827,22 @@ final class LocalAgentsSource {
     private var customModelNames: [String: String] = [:]
     private var factorySettingsClean: (mtime: Date, size: Int)?
 
-    init(factorySettingsPath: String = NSHomeDirectory() + "/.factory/settings.json",
-         factorySessionsDir: String = NSHomeDirectory() + "/.factory/sessions",
-         codexDBPath: String = NSHomeDirectory() + "/.codex/state_5.sqlite",
-         claudeSettingsPath: String = NSHomeDirectory() + "/.claude/settings.json",
-         claudeProjectsDir: String = NSHomeDirectory() + "/.claude/projects",
+    init(factorySettingsPath: String = Config.homeDir + "/.factory/settings.json",
+         factorySessionsDir: String = Config.homeDir + "/.factory/sessions",
+         codexDBPath: String? = nil,
+         claudeSettingsPath: String = Config.homeDir + "/.claude/settings.json",
+         claudeProjectsDir: String = Config.homeDir + "/.claude/projects",
          watermarkURL: URL? = nil,
          allowPersist: Bool = false) {
         self.factorySettingsPath = factorySettingsPath
         self.factorySessionsDir = factorySessionsDir
-        self.codexDBPath = codexDBPath
+        self.codexDBPath = codexDBPath ?? Self.discoverCodexDB(in: Config.homeDir + "/.codex")
         self.claudeSettingsPath = claudeSettingsPath
         self.claudeProjectsDir = claudeProjectsDir
         self.watermarkURL = watermarkURL
-            ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-                .appendingPathComponent("TokenBurn/local-agents-seen.json")
+            ?? Config.appSupportDir.appendingPathComponent("TokenBurn/local-agents-seen.json")
         self.passive = allowPersist ? false
-            : (CommandLine.arguments.contains("--once") || CommandLine.arguments.contains("--export-csv"))
+            : (CommandLine.arguments.contains("--once") || CommandLine.arguments.contains("--once-fast") || CommandLine.arguments.contains("--export-csv"))
         if let data = try? Data(contentsOf: self.watermarkURL),
            let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
             watermark = obj
@@ -1805,8 +1955,14 @@ final class LocalAgentsSource {
                 if let c = clean[path], c.mtime == mtime, c.size == size { continue }
                 guard let data = FileManager.default.contents(atPath: path),
                       let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-                      let usage = obj["tokenUsage"] as? [String: Any],
-                      let byModel = usage["byModel"] as? [String: Any] else { continue }
+                      let usage = obj["tokenUsage"] as? [String: Any] else { continue }
+                var byModel = (usage["byModel"] as? [String: Any]) ?? [:]
+                if byModel.isEmpty,
+                   usage.keys.contains(where: { $0 == "inputTokens" || $0 == "outputTokens" }) {
+                    let topModel = (obj["model"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "factory"
+                    byModel = [topModel: usage]
+                }
+                guard !byModel.isEmpty else { continue }
                 clean[path] = (mtime: mtime, size: size)
                 let now = Date()
                 for (modelKey, raw) in byModel {
@@ -1850,7 +2006,50 @@ final class LocalAgentsSource {
         return fresh
     }
 
-    // --- Codex (local threads SQLite) --------------------------------------------
+    // --- Codex (local threads SQLite + rollout_path token_count) -----------------
+
+    private static func discoverCodexDB(in dir: String) -> String {
+        if let files = try? FileManager.default.contentsOfDirectory(atPath: dir) {
+            var best: (ver: Int, path: String)?
+            for f in files where f.hasPrefix("state_") && f.hasSuffix(".sqlite") {
+                let mid = String(f.dropFirst("state_".count).dropLast(".sqlite".count))
+                if let v = Int(mid) {
+                    let p = dir + "/" + f
+                    if best == nil || v > best!.ver { best = (v, p) }
+                }
+            }
+            if let b = best { return b.path }
+        }
+        return dir + "/state_5.sqlite"
+    }
+
+    /// Reads the latest `token_count` `total_token_usage` from the tail (32 KB) of a Codex rollout JSONL.
+    private static func readCodexRolloutUsage(at path: String) -> (prompt: Double, cached: Double, completion: Double)? {
+        guard !path.isEmpty, let fh = FileHandle(forReadingAtPath: path) else { return nil }
+        defer { try? fh.close() }
+        let fileSize = fh.seekToEndOfFile()
+        let tailBytes: UInt64 = 32_768
+        if fileSize > tailBytes { fh.seek(toFileOffset: fileSize - tailBytes) }
+        else { fh.seek(toFileOffset: 0) }
+        let data = fh.readDataToEndOfFile()
+        guard let text = String(data: data, encoding: .utf8) else { return nil }
+        for rawLine in text.split(separator: "\n").reversed() {
+            guard rawLine.contains("token_count"),
+                  let lineData = rawLine.data(using: .utf8),
+                  let obj = (try? JSONSerialization.jsonObject(with: lineData)) as? [String: Any],
+                  let payload = obj["payload"] as? [String: Any],
+                  (payload["type"] as? String) == "token_count",
+                  let info = payload["info"] as? [String: Any],
+                  let total = info["total_token_usage"] as? [String: Any] else { continue }
+            let inp = Self.num(total["input_tokens"])
+            let cached = Self.num(total["cached_input_tokens"])
+            let cw = Self.num(total["cache_write_input_tokens"])
+            let out = Self.num(total["output_tokens"]) + Self.num(total["reasoning_output_tokens"])
+            let prompt = inp + cached + cw
+            if prompt + out > 0 { return (prompt, cached, out) }
+        }
+        return nil
+    }
 
     private func scanCodex() -> ScanBatch {
         var batch = ScanBatch()
@@ -1874,12 +2073,18 @@ final class LocalAgentsSource {
         sqlite3_busy_timeout(db, 100)
         defer { sqlite3_close(db) }
         var stmt: OpaquePointer?
-        guard sqlite3_prepare_v2(db, "SELECT id, model, tokens_used, updated_at, created_at FROM threads WHERE tokens_used > 0", -1, &stmt, nil) == SQLITE_OK else {
+        var hasRollout = true
+        if sqlite3_prepare_v2(db, "SELECT id, model, tokens_used, updated_at, created_at, rollout_path FROM threads WHERE tokens_used > 0", -1, &stmt, nil) != SQLITE_OK {
             sqlite3_finalize(stmt)
-            let rc = sqlite3_errcode(db)
-            if rc == SQLITE_READONLY || rc == SQLITE_BUSY || rc == SQLITE_CANTOPEN { SQLiteProbe.initShm(codexDBPath) }
-            batch.failed += 1
-            return batch
+            stmt = nil
+            hasRollout = false
+            guard sqlite3_prepare_v2(db, "SELECT id, model, tokens_used, updated_at, created_at FROM threads WHERE tokens_used > 0", -1, &stmt, nil) == SQLITE_OK else {
+                sqlite3_finalize(stmt)
+                let rc = sqlite3_errcode(db)
+                if rc == SQLITE_READONLY || rc == SQLITE_BUSY || rc == SQLITE_CANTOPEN { SQLiteProbe.initShm(codexDBPath) }
+                batch.failed += 1
+                return batch
+            }
         }
         defer { sqlite3_finalize(stmt) }
         while true {
@@ -1903,8 +2108,28 @@ final class LocalAgentsSource {
                 let span = isInitial && end.timeIntervalSince(created) > 60
                     ? min(6 * 3600, end.timeIntervalSince(created)) : 1
                 let start = end.addingTimeInterval(-span)
+
+                let rolloutPath = hasRollout ? (Self.columnText(stmt, 5) ?? "") : ""
+                let promptTok: Double
+                let cachedTok: Double
+                let compTok: Double
+                if let ru = Self.readCodexRolloutUsage(at: rolloutPath) {
+                    let rKey = "codex-io:\(id)"
+                    let prevIO = triple(rKey)
+                    let dp = max(0, ru.prompt - prevIO[0])
+                    let dc = min(dp, max(0, ru.cached - prevIO[1]))
+                    let dcomp = max(0, ru.completion - prevIO[2])
+                    watermark[rKey] = [ru.prompt, ru.cached, ru.completion]
+                    if dp + dcomp > 0 {
+                        promptTok = dp; cachedTok = dc; compTok = dcomp
+                    } else {
+                        promptTok = delta * 0.92; cachedTok = 0; compTok = delta * 0.08
+                    }
+                } else {
+                    promptTok = delta * 0.92; cachedTok = 0; compTok = delta * 0.08
+                }
                 batch.reqs.append(Req(start: start, end: end, genStart: start,
-                                      prompt: delta, completion: 0, cached: 0, spend: 0,
+                                      prompt: promptTok, completion: compTok, cached: cachedTok, spend: 0,
                                       source: Self.codexSourceName,
                                       model: model.isEmpty ? "codex" : model))
             } else if rc == SQLITE_DONE {
@@ -1938,44 +2163,51 @@ final class LocalAgentsSource {
     private func scanClaudeCode() -> ScanBatch {
         var batch = ScanBatch()
         if claudeUsesProxy() { return batch }
-        guard let dirs = try? FileManager.default.contentsOfDirectory(atPath: claudeProjectsDir) else { return batch }
+        let baseURL = URL(fileURLWithPath: claudeProjectsDir, isDirectory: true)
+        guard let enumerator = FileManager.default.enumerator(
+            at: baseURL,
+            includingPropertiesForKeys: [.isRegularFileKey, .contentModificationDateKey, .fileSizeKey],
+            options: [.skipsHiddenFiles]
+        ) else { return batch }
         let now = Date()
-        for dirName in dirs.sorted() {
-            let dirPath = claudeProjectsDir + "/" + dirName
-            var isDir: ObjCBool = false
-            guard FileManager.default.fileExists(atPath: dirPath, isDirectory: &isDir), isDir.boolValue,
-                  let files = try? FileManager.default.contentsOfDirectory(atPath: dirPath) else { continue }
-            for file in files.sorted() where file.hasSuffix(".jsonl") {
-                let path = dirPath + "/" + file
-                guard let attrs = try? FileManager.default.attributesOfItem(atPath: path),
-                      let mtime = attrs[.modificationDate] as? Date,
-                      let size = (attrs[.size] as? NSNumber)?.intValue else { continue }
-                if let c = clean[path], c.mtime == mtime, c.size == size { continue }
-                let key = "claude:\(dirName)/\(file)"
-                let offset = Int64(scalar(key))
-                if offset >= size {
-                    watermark[key] = Double(size)
-                    watermarkDirty = true
-                    clean[path] = (mtime: mtime, size: size)
-                    continue
-                }
-                guard let fh = FileHandle(forReadingAtPath: path) else { batch.failed += 1; continue }
-                defer { clean[path] = (mtime: mtime, size: size) }   // only a fully read file is marked clean
-                if offset > 0 { fh.seek(toFileOffset: UInt64(offset)) }
-                let chunk = fh.readDataToEndOfFile()
-                try? fh.close()
-                let bytes = [UInt8](chunk)
-                var consumed = 0
-                var lineStart = 0
-                for (i, b) in bytes.enumerated() where b == 0x0A {
-                    let lineData = Data(bytes[lineStart..<i])
-                    lineStart = i + 1
-                    consumed = i + 1
-                    creditClaudeLine(lineData, mtime: mtime, now: now, into: &batch)
-                }
-                watermark[key] = Double(offset + Int64(consumed))
+        let basePrefix = baseURL.path.hasSuffix("/") ? baseURL.path : baseURL.path + "/"
+        var jsonlPaths: [(rel: String, path: String)] = []
+        while let fileURL = enumerator.nextObject() as? URL {
+            if enumerator.level > 4 { enumerator.skipDescendants(); continue }
+            guard fileURL.pathExtension == "jsonl" else { continue }
+            let full = fileURL.path
+            let rel = full.hasPrefix(basePrefix) ? String(full.dropFirst(basePrefix.count)) : fileURL.lastPathComponent
+            jsonlPaths.append((rel, full))
+        }
+        for (rel, path) in jsonlPaths.sorted(by: { $0.rel < $1.rel }) {
+            guard let attrs = try? FileManager.default.attributesOfItem(atPath: path),
+                  let mtime = attrs[.modificationDate] as? Date,
+                  let size = (attrs[.size] as? NSNumber)?.intValue else { continue }
+            if let c = clean[path], c.mtime == mtime, c.size == size { continue }
+            let key = "claude:\(rel)"
+            let offset = Int64(scalar(key))
+            if offset >= size {
+                watermark[key] = Double(size)
                 watermarkDirty = true
+                clean[path] = (mtime: mtime, size: size)
+                continue
             }
+            guard let fh = FileHandle(forReadingAtPath: path) else { batch.failed += 1; continue }
+            defer { clean[path] = (mtime: mtime, size: size) }
+            if offset > 0 { fh.seek(toFileOffset: UInt64(offset)) }
+            let chunk = fh.readDataToEndOfFile()
+            try? fh.close()
+            let bytes = [UInt8](chunk)
+            var consumed = 0
+            var lineStart = 0
+            for (i, b) in bytes.enumerated() where b == 0x0A {
+                let lineData = Data(bytes[lineStart..<i])
+                lineStart = i + 1
+                consumed = i + 1
+                creditClaudeLine(lineData, mtime: mtime, now: now, into: &batch)
+            }
+            watermark[key] = Double(offset + Int64(consumed))
+            watermarkDirty = true
         }
         return batch
     }
@@ -5504,6 +5736,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // launching (verified-safe) so cold-launch clicks reach didReceive. setup()
         // itself is a no-op under --once (bare binary -> requestAuthorization Code=1).
         notifications.setup()
+        AutoUpdater.checkOnLaunchIfNeeded()
         item.button?.font = .monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .medium)
         // Click toggles the popover; a stale-data click still kicks a forced poll first
         // (see togglePopover), so fresh numbers land by the time the popover is readable.
@@ -5811,8 +6044,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Entries with matching `bundleID` replace built-in entries; `"disabled": true` hides one.
     private static var openAppSpecs: [OpenAppSpec] {
         let candidates = [
-            NSHomeDirectory() + "/Library/Application Support/TokenBurn/apps.json",
-            NSHomeDirectory() + "/.config/tokenburn/apps.json",
+            Config.appSupportDir.appendingPathComponent("TokenBurn/apps.json").path,
+            Config.homeDir + "/.config/tokenburn/apps.json",
         ]
         guard let path = candidates.first(where: { FileManager.default.fileExists(atPath: $0) }) else {
             return defaultOpenAppSpecs
@@ -8724,7 +8957,8 @@ traceMark("AppDelegate init complete (status item + sources)")
 app.delegate = delegate
 app.setActivationPolicy(.accessory)
 
-if CommandLine.arguments.contains("--once") {
+if CommandLine.arguments.contains("--once") || CommandLine.arguments.contains("--once-fast") {
+    let onceDelay: TimeInterval = CommandLine.arguments.contains("--once-fast") ? 1.5 : 15.0
     // Diagnostic mode: poll for a few seconds, print the numbers, exit.
     // (Output format is parsed by tests/ab_check.py — keep these lines stable.)
     if let readErr = delegate.history.lastReadError {
@@ -8734,10 +8968,14 @@ if CommandLine.arguments.contains("--once") {
     delegate.poll()
     delegate.antigravity.scanNow()
     delegate.localAgents.scanNow()
-    for t in stride(from: 1.0, through: 14.0, by: 1.0) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + t) { delegate.poll() }
+    if onceDelay > 2.0 {
+        for t in stride(from: 1.0, through: 14.0, by: 1.0) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + t) { delegate.poll() }
+        }
+    } else {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { delegate.poll() }
     }
-    DispatchQueue.main.asyncAfter(deadline: .now() + 15) {
+    DispatchQueue.main.asyncAfter(deadline: .now() + onceDelay) {
         let rates = delegate.refresh()
         let window = rates.window
         let w = Config.rateWindow

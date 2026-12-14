@@ -148,6 +148,8 @@ do_release() {
   HASH=$(shasum -a 256 "$ZIP" | awk '{print $1}')
   printf '%s  %s\n' "$HASH" "$(basename "$ZIP")" > "$ZIP.sha256"
   VERSION=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")
+  BUILD_NUM=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP/Contents/Info.plist")
+  printf '{"version":"%s","build":%s,"sha256":"%s","url":"https://tokenburn.neural-forge.io/downloads/TokenBurn.zip"}\n' "$VERSION" "$BUILD_NUM" "$HASH" > "site/downloads/version.json"
   TODAY=$(date -u +%Y-%m-%d)
   /usr/bin/sed -i '' \
     -e "s/\"softwareVersion\":\"[0-9.]*\"/\"softwareVersion\":\"$VERSION\"/" \
