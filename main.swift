@@ -5030,18 +5030,10 @@ final class PopoverViewController: NSViewController {
                                 axLabel: "Copy Summary")
         copyButton.toolTip = "Copy usage summary  ⌘C"
         copyButton.onPress = { [weak self] in self?.onCopy?() }
-        let islandGlyph = NSImage(size: NSSize(width: 26, height: 12), flipped: false) { rect in
-            let pill = NSBezierPath(roundedRect: rect.insetBy(dx: 0.75, dy: 0.75), xRadius: 5.25, yRadius: 5.25)
-            TB.ink.withAlphaComponent(0.90).setFill(); pill.fill()
-            TB.emerald.setFill()
-            NSBezierPath(ovalIn: NSRect(x: 4.5, y: 4.0, width: 4.0, height: 4.0)).fill()
-            return true
-        }
         islandButton = PillButton(title: "Island", fill: TB.card, ink: TB.ink,
                                   hoverFill: TB.hoverFill, pressedFill: TB.pressedFill,
-                                  corner: c, height: 32, symbol: "rectangle.topthird.inset.filled", iconWidth: 46,
+                                  corner: c, height: 32, symbol: "rectangle.topthird.inset.filled", iconWidth: 34,
                                   axLabel: "Toggle Dynamic Island")
-        islandButton.subviews.compactMap { $0 as? NSImageView }.first?.image = islandGlyph
         islandButton.toolTip = "Toggle Dynamic Island"
         islandButton.onPress = { [weak self] in self?.onToggleIsland?() }
         prefsButton = PillButton(title: "Prefs…", fill: TB.card, ink: TB.ink,
@@ -8097,7 +8089,7 @@ final class NotchIslandView: NSView {
         let idx = actionRects().firstIndex(where: { $0.contains(pt) }) ?? -1
         if idx != hoveredAction {
             hoveredAction = idx
-            let tips = ["Desktop Mode (Dashboard)", "Open Quick Popover", "Dock to Menu Bar Pill"]
+            let tips = ["Expand Dashboard (⌘D)", "Open Quick Popover", "Dock to Menu Bar Pill"]
             toolTip = (0..<tips.count).contains(idx) ? tips[idx] : nil
             needsDisplay = true
             return
@@ -8290,7 +8282,7 @@ final class NotchIslandView: NSView {
         div.lineWidth = 1; div.stroke()
 
         // Right: 3 icon-only quick actions (Dashboard, Popover, Dock/Hide)
-        let icons = ["macwindow.on.rectangle", "rectangle.expand.vertical", "menubar.dock.rectangle"]
+        let icons = ["arrow.up.left.and.arrow.down.right", "rectangle.expand.vertical", "menubar.dock.rectangle"]
         for (i, box) in rects.enumerated() {
             if hoveredAction == i {
                 (isLight ? NSColor.black.withAlphaComponent(0.08) : NSColor.white.withAlphaComponent(0.12)).setFill()
@@ -8449,8 +8441,13 @@ final class NotchIslandController: NSObject, NSWindowDelegate {
     func windowDidMove(_ notification: Notification) {
         guard !isProgrammaticMove else { return }
         snapTimer?.invalidate()
-        snapTimer = Timer.scheduledTimer(withTimeInterval: 0.12, repeats: false) { [weak self] _ in
-            self?.snapToGrid()
+        snapTimer = Timer.scheduledTimer(withTimeInterval: 0.08, repeats: true) { [weak self] t in
+            guard let self else { t.invalidate(); return }
+            if NSEvent.pressedMouseButtons == 0 {
+                t.invalidate()
+                self.snapTimer = nil
+                self.snapToGrid()
+            }
         }
     }
 
