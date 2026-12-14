@@ -8026,7 +8026,7 @@ final class NotchIslandView: NSView {
         let g = Self.glowPad
         let r = bounds.insetBy(dx: g, dy: g)
         let y = r.maxY - 34
-        let labels = [("glow", "Glow"), ("alerts", "Alerts"), ("theme", "Theme"), ("copy", "Copy"), ("desktop", "Desktop"), ("pill", "Pill")]
+        let labels = [("alerts", "Spike Alerts"), ("prefs", "Prefs…")]
         var out: [(String, NSRect)] = []
         var x: CGFloat = r.minX + 14
         let gap: CGFloat = 6
@@ -8206,11 +8206,10 @@ final class NotchIslandView: NSView {
             ry += 24
         }
 
-        // Quick settings & mode pills at bottom of drawer
-        let labels = [("glow", TB.enhanced ? "Glow ✓" : "Glow"),
-                      ("alerts", (Config.defaults.object(forKey: Config.spikeAlertsKey) == nil || Config.defaults.bool(forKey: Config.spikeAlertsKey)) ? "Alerts ✓" : "Alerts"),
-                      ("theme", TB.theme == .litellmLight ? "Light" : TB.theme == .litellm ? "Dark" : "Ember"),
-                      ("copy", "Copy"), ("desktop", "Desktop"), ("pill", "Pill")]
+        // Clean 2-button footer (no redundant Pill/Desktop/Glow/Light clutter)
+        let alertsOn = Config.defaults.object(forKey: Config.spikeAlertsKey) == nil || Config.defaults.bool(forKey: Config.spikeAlertsKey)
+        let labels = [("alerts", alertsOn ? "Spike Alerts ✓" : "Spike Alerts"),
+                      ("prefs", "Prefs…")]
         for (idx, item) in drawerActionRects().enumerated() {
             let box = item.rect
             (isLight ? NSColor.black.withAlphaComponent(0.05) : NSColor.white.withAlphaComponent(0.08)).setFill()
@@ -8296,31 +8295,12 @@ final class NotchIslandController {
     private func handleDrawerAction(_ id: String) {
         guard let app else { return }
         switch id {
-        case "glow":
-            Config.defaults.set(!TB.enhanced, forKey: Config.enhancedKey)
-            app.popoverController.rebuildContent()
-            view.needsDisplay = true
         case "alerts":
             let cur = Config.defaults.object(forKey: Config.spikeAlertsKey) == nil || Config.defaults.bool(forKey: Config.spikeAlertsKey)
             Config.defaults.set(!cur, forKey: Config.spikeAlertsKey)
             view.needsDisplay = true
-        case "theme":
-            let all = TBTheme.allCases
-            let next = all[( (all.firstIndex(of: TB.theme) ?? 0) + 1 ) % all.count]
-            Config.defaults.set(next.rawValue, forKey: Config.themeKey)
-            TB.theme = next
-            app.lastStatusTitle = ""
-            app.popoverController.rebuildContent()
-            view.needsDisplay = true
-        case "copy":
-            app.copySummary()
-        case "desktop":
-            setExpanded(false)
-            app.openDashboard()
-        case "pill":
-            setExpanded(false)
-            Config.defaults.set(false, forKey: Config.notchKey)
-            hide()
+        case "prefs":
+            app.editConfig()
         default: break
         }
     }
@@ -8366,12 +8346,11 @@ final class NotchIslandController {
         let active = d.openApps.filter { ($0["streaming"] as? Bool) == true || ($0["running"] as? Bool) == true }
         let live = active.first(where: { ($0["streaming"] as? Bool) == true }) ?? active.first
         let rows: [IslandState.AppRow] = active.prefix(6).map { a in
-            let nm = (a["name"] as? String) ?? "App"
+            let raw = (a["name"] as? String) ?? "App"
+            let nm = raw.components(separatedBy: " · ").first ?? raw
             let st = (a["streaming"] as? Bool) == true
             let tps = (a["tokPerSec"] as? Double) ?? 0
-            let tod = (a["todayTokens"] as? Double) ?? 0
-            let mode = (a["trackingMode"] as? String) ?? ""
-            let det = st && tps > 0 ? "\(fmt(tps))/s" : (tod > 0 ? "\(bigFmt(tod)) today" : mode)
+            let det = st && tps > 0 ? "\(fmt(tps)) tok/s" : "idle"
             return IslandState.AppRow(name: nm, streaming: st, detail: det)
         }
         return IslandState(speed: parts.first ?? d.rateText,
