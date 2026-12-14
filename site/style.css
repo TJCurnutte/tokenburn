@@ -369,6 +369,10 @@ h2 {
 }
 
 .bento { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.9rem; }
+.card.wide { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr) 132px; column-gap: 1.1rem; align-content: center; }
+.card.wide > :not(img) { grid-column: 1; justify-self: start; }
+.card.wide img { grid-column: 2; grid-row: 1 / span 3; align-self: center; width: 132px; height: auto; border-radius: 0.6rem; border: 1px solid var(--line); }
+@media (max-width: 420px) { .card.wide { grid-template-columns: 1fr; } .card.wide img { grid-column: 1; grid-row: auto; width: 160px; margin-top: 0.8rem; } }
 .card {
   padding: 1.2rem 1.25rem;
   border: 1px solid var(--line);

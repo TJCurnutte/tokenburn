@@ -9,6 +9,7 @@ TokenBurn shows your LiteLLM token usage live in the macOS menu bar: live tok/s 
 - **Burn chart** — CoreGraphics rounded stacked bar chart showing Proxy (amber) + Local (emerald) usage
 - **Open & Live apps** — running AI apps (Antigravity, Factory, Grok Bot, Vilya, Codex, Claude) and live streaming streams
 - **Top models** — up to five most used models for the selected period with proportional fill bars
+- **LiteLLM theme** — Prefs → Theme → LiteLLM switches to LiteLLM Blue controls, a table-style Top models card, and a matching dashboard (Ember stays the default)
 - **Open Dashboard…** — built-in local dashboard on 127.0.0.1:48321 comparing Direct API list price vs. actual burned, with all retained apps/models and CSV export
 - **Status** — LiteLLM connection state and how recently the proxy was polled
 - **History** — daily totals stay on your Mac and export to CSV

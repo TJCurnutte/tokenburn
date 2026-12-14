@@ -34,7 +34,7 @@
   <script type="application/ld+json">
   [
     {"@context":"https://schema.org","@type":"WebSite","name":"TokenBurn","url":"https://tokenburn.neural-forge.io/"},
-    {"@context":"https://schema.org","@type":"SoftwareApplication","name":"TokenBurn","operatingSystem":"macOS 13 or later","applicationCategory":"UtilitiesApplication","softwareVersion":"2.0","dateModified":"2026-12-12","screenshot":"https://tokenburn.neural-forge.io/app-menu.png","codeRepository":"https://github.com/TJCurnutte/tokenburn","featureList":["Live output tok/s and color-coded $/hr in the macOS menu bar","Dark obsidian NSPopover with 1D/1W/1M/1Y segmented switcher and CoreGraphics stacked bar chart","Open & Live strip showing running AI apps (Antigravity, Factory, Grok Bot, Vilya, Codex, Claude)","Top 5 most used models per period with proportional share bars","Built-in local HTTP dashboard (127.0.0.1:48321) with Direct API list price vs. actual burned and CSV export","Hourly $/hr and sustained-loop spike alerts naming the culprit app and model"],"url":"https://tokenburn.neural-forge.io/","downloadUrl":"https://tokenburn.neural-forge.io/downloads/TokenBurn.zip","description":"TokenBurn shows your LiteLLM token usage live in the macOS menu bar: live tok/s and $/hr in the status bar, and one menu with tokens burned per day, week, month, or year — click to cycle, sparkline included. Free and open source.","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"author":{"@type":"Person","name":"Travis Curnutte"},"sameAs":["https://github.com/TJCurnutte/tokenburn"]},
+    {"@context":"https://schema.org","@type":"SoftwareApplication","name":"TokenBurn","operatingSystem":"macOS 13 or later","applicationCategory":"UtilitiesApplication","softwareVersion":"2.0","dateModified":"2026-12-12","screenshot":"https://tokenburn.neural-forge.io/app-menu.png","codeRepository":"https://github.com/TJCurnutte/tokenburn","featureList":["Live output tok/s and color-coded $/hr in the macOS menu bar","Dark obsidian NSPopover with 1D/1W/1M/1Y segmented switcher and CoreGraphics stacked bar chart","Open & Live strip showing running AI apps (Antigravity, Factory, Grok Bot, Vilya, Codex, Claude)","Top 5 most used models per period with proportional share bars","Built-in local HTTP dashboard (127.0.0.1:48321) with Direct API list price vs. actual burned and CSV export","Hourly $/hr and sustained-loop spike alerts naming the culprit app and model","Optional LiteLLM theme: LiteLLM Blue controls, table-style top models, and a matching dashboard"],"url":"https://tokenburn.neural-forge.io/","downloadUrl":"https://tokenburn.neural-forge.io/downloads/TokenBurn.zip","description":"TokenBurn shows your LiteLLM token usage live in the macOS menu bar: live tok/s and $/hr in the status bar, and one menu with tokens burned per day, week, month, or year — click to cycle, sparkline included. Free and open source.","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"author":{"@type":"Person","name":"Travis Curnutte"},"sameAs":["https://github.com/TJCurnutte/tokenburn"]},
     {"@context":"https://schema.org","@type":"FAQPage","mainEntity":[
       {"@type":"Question","name":"What is TokenBurn?","acceptedAnswer":{"@type":"Answer","text":"A free, open-source macOS menu bar app that shows your LiteLLM and local AI app token usage live: tok/s and $/hr in the status bar, plus a dark popover with burn charts, open apps, and top models."}},
       {"@type":"Question","name":"How do I monitor LiteLLM token usage on macOS?","acceptedAnswer":{"@type":"Answer","text":"Install TokenBurn, point it at your LiteLLM proxy URL, and choose the file holding your LITELLM_API_KEY. Your burn rate appears in the menu bar right away."}},
@@ -292,6 +292,15 @@
               </span>
               <dt>Local &amp; private</dt>
               <dd>Zero external dependencies. Reads your LiteLLM proxy plus local agent telemetry without double-counting, keeping history on your Mac.</dd>
+            </div>
+            <div class="card wide">
+              <span class="card-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 0 0 16Z" fill="currentColor"/></svg>
+              </span>
+              <dt>LiteLLM theme</dt>
+              <dd>Prefs → Theme → LiteLLM gives you LiteLLM Blue controls on deep navy, a table-style Top models card, and a matching ⌘D dashboard. Burn-tier heat colors stay the same.</dd>
+              <img src="app-menu-litellm.png" width="508" height="720" loading="lazy"
+                   alt="TokenBurn popover in the LiteLLM theme with a LiteLLM Blue period switcher, LiteLLM badge, and table-style Top models card">
             </div>
           </dl>
         </div>

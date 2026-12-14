@@ -10,7 +10,7 @@
 
 [![macOS](https://img.shields.io/badge/macOS-13%2B-black?logo=apple&logoColor=white)](https://tokenburn.neural-forge.io)
 [![Swift](https://img.shields.io/badge/Swift-5-orange?logo=swift&logoColor=white)](/main.swift)
-[![Version](https://img.shields.io/badge/version-2.0-blue)](https://tokenburn.neural-forge.io)
+[![Version](https://img.shields.io/badge/version-2.1-blue)](https://tokenburn.neural-forge.io)
 [![Download](https://img.shields.io/badge/download-zip-success)](https://tokenburn.neural-forge.io/downloads/TokenBurn.zip)
 [![Stars](https://img.shields.io/github/stars/TJCurnutte/tokenburn?style=social)](https://github.com/TJCurnutte/tokenburn/stargazers)
 [![Donate](https://img.shields.io/badge/Donate-support-ffb340)](https://donate.stripe.com/4gM4gAf3J6SR1kjdB08k800)
@@ -24,6 +24,14 @@
 ---
 
 No dashboard. No browser tab. No `kubectl get wallet`. Just the menu bar you're already staring at, now telling you the truth about your burn rate.
+
+## 🚅 LiteLLM Theme (new in 2.1)
+
+TokenBurn reads the LiteLLM proxy's spend logs, so it now has a theme that looks like LiteLLM too. Open **Prefs… → Theme → LiteLLM**: LiteLLM Blue (`#0117BE`) controls on deep navy, a table-style Top Models card (model · tokens · spend), and a matching ⌘D dashboard. Burn-tier heat colors don't change: orange and red still mean money.
+
+<div align="center">
+<img src="docs/app-menu-litellm.png" width="420" alt="TokenBurn popover in the LiteLLM theme: LiteLLM Blue period switcher and Open Dashboard button, a LiteLLM badge next to the title, and a table-style Top models card on deep navy">
+</div>
 
 ## 🔥 The Menu Bar Pill
 
@@ -52,6 +60,7 @@ One glance and you know: is this session a drip, a stream, or a firehose?
 | **Export CSV…** / **History File** | Your data, your file, whenever you want it |
 | **Burn-spike alerts** | Local notification when uncached burn tops **200 tok/s & 3× 5m avg** OR **$/hr ≥ $5/hr**, naming the culprit app + model |
 | **Launch at Login** | Exactly what it says |
+| **🚅 LiteLLM theme** | `Prefs…` → Theme → LiteLLM: LiteLLM Blue accents, table-style top models, matching dashboard. Ember stays the default |
 
 <details>
 <summary><b>▸ Inside the dark popover (it's compact)</b></summary>
