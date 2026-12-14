@@ -4820,6 +4820,7 @@ final class PopoverViewController: NSViewController {
     private(set) var dashboardButton: PillButton!
     private(set) var refreshButton: PillButton!
     private(set) var copyButton: PillButton!
+    private(set) var islandButton: PillButton!
     private(set) var prefsButton: PillButton!
     private(set) var moreButton: PillButton!
     private var menuActions: [MenuItemAction] = []
@@ -4829,6 +4830,7 @@ final class PopoverViewController: NSViewController {
     var onRefresh: (() -> Void)?
     var onCopy: (() -> Void)?
     var onExport: (() -> Void)?
+    var onToggleIsland: (() -> Void)?
     var onPrefs: (() -> Void)?
     var onQuit: (() -> Void)?
 
@@ -4856,6 +4858,7 @@ final class PopoverViewController: NSViewController {
                            liveTPM: display.liveTPM)
         openApps.update(display.openApps)
         modelsCard.update(display.models)
+        islandButton?.layer?.borderColor = (Config.defaults.bool(forKey: Config.notchKey) ? TB.accentBorder : TB.line).cgColor
         statusStrip.update(text: display.statusText,
                            state: display.statusState,
                            tooltip: display.statusTooltip)
@@ -4976,9 +4979,6 @@ final class PopoverViewController: NSViewController {
         periodBar = SegmentedPeriodBar()
         periodBar.onSelect = { [weak self] span in self?.onPeriod?(span) }
         let header = NSStackView(views: [bolt, brandLabel, TB.spacer(), ratePill])
-        if TB.isLiteLLM {
-            header.insertArrangedSubview(LiteLLMBadgeView(), at: 2)
-        }
         header.orientation = .horizontal
         header.alignment = .centerY
         header.spacing = 7
@@ -5029,6 +5029,12 @@ final class PopoverViewController: NSViewController {
                                 axLabel: "Copy Summary")
         copyButton.toolTip = "Copy usage summary  ⌘C"
         copyButton.onPress = { [weak self] in self?.onCopy?() }
+        islandButton = PillButton(title: "Island", fill: TB.card, ink: TB.ink,
+                                  hoverFill: TB.hoverFill, pressedFill: TB.pressedFill,
+                                  corner: c, height: 32, symbol: "rectangle.topthird.inset.filled", iconWidth: 34,
+                                  axLabel: "Toggle Dynamic Island")
+        islandButton.toolTip = "Toggle Dynamic Island"
+        islandButton.onPress = { [weak self] in self?.onToggleIsland?() }
         prefsButton = PillButton(title: "Prefs…", fill: TB.card, ink: TB.ink,
                                  hoverFill: TB.hoverFill, pressedFill: TB.pressedFill,
                                  corner: c, height: 32, symbol: "gearshape", iconWidth: 34,
@@ -5041,7 +5047,7 @@ final class PopoverViewController: NSViewController {
                                 axLabel: "More actions")
         moreButton.toolTip = "More actions"
         moreButton.onPress = { [weak self] in self?.showMoreMenu() }
-        let bar = NSStackView(views: [dashboardButton, copyButton, prefsButton, moreButton])
+        let bar = NSStackView(views: [dashboardButton, copyButton, islandButton, prefsButton, moreButton])
         bar.orientation = .horizontal
         bar.alignment = .centerY
         bar.distribution = .fill
@@ -5228,6 +5234,7 @@ final class PopoverController: NSObject, NSPopoverDelegate {
         content.onRefresh = { [weak self] in self?.app?.refreshNow() }
         content.onCopy = { [weak self] in self?.app?.copySummary() }
         content.onExport = { [weak self] in self?.app?.exportCSV() }
+        content.onToggleIsland = { [weak self] in self?.app?.toggleNotchIsland() }
         content.onPrefs = { [weak self] in self?.app?.editConfig() }
         content.onQuit = { NSApp.terminate(nil) }
     }
@@ -6222,6 +6229,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// picker, and a Test Connection probe. Nothing applies until Save. The editor is
     /// retained by the AppDelegate while its window is open and non-modal, so it stays
     /// live after the popover that opened it is dismissed.
+    @objc func toggleNotchIsland() {
+        let on = !Config.defaults.bool(forKey: Config.notchKey)
+        Config.defaults.set(on, forKey: Config.notchKey)
+        island.sync()
+        popoverController.content.islandButton?.layer?.borderColor = (on ? TB.accentBorder : TB.line).cgColor
+    }
+
     @objc func editConfig() {
         guard prefsEditor == nil else { return }
         let editor = PrefsEditor()
@@ -7178,7 +7192,6 @@ final class DashboardServer {
             .replacingOccurrences(of: "#ffb340", with: "#8594ff")
             .replacingOccurrences(of: "#34d399", with: "#38bdf8")
             .replacingOccurrences(of: "</style>", with: override)
-            .replacingOccurrences(of: "<h1>TokenBurn</h1>", with: "<h1>TokenBurn</h1><span class=\"llm\">for LiteLLM</span>")
     }()
 
     /// LiteLLM Light variant of the dashboard page: white cards on light slate (#f8fafc)
@@ -7204,7 +7217,6 @@ final class DashboardServer {
             .replacingOccurrences(of: "#34d399", with: "#0284c7")
             .replacingOccurrences(of: "#8f8f98", with: "#475569")
             .replacingOccurrences(of: "</style>", with: override)
-            .replacingOccurrences(of: "<h1>TokenBurn</h1>", with: "<h1>TokenBurn</h1><span class=\"llm\">for LiteLLM</span>")
     }()
 
     /// Self-contained dashboard page: dark-amber obsidian theme, inline CSS and JS,
@@ -7488,6 +7500,7 @@ final class DashboardServer {
         pill.className = 'pill ' + (rate >= 5 ? 't-hot' : rate >= 1 ? 't-mid' : 't-low');
         pill.textContent = '⚡︎ ' + fmtRate(live.tokPerSec) + ' tok/s' + (rate > 0 ? ' · ' + moneyC(rate) + '/hr' : '');
       }
+      var showAllApps = false;
       function renderOpenApps(apps) {
         var box = $('openapps');
         var visible = apps.filter(function (a) { return a.running || a.streaming || (a.todayTokens || 0) > 0; });
@@ -7496,7 +7509,9 @@ final class DashboardServer {
             || (b.todayTokens || 0) - (a.todayTokens || 0);
         });
         if (!visible.length) { box.innerHTML = ''; return; }
-        box.innerHTML = visible.map(function (a) {
+        var limit = showAllApps ? visible.length : 5;
+        var shown = visible.slice(0, limit);
+        var html = shown.map(function (a) {
           var cls = 'chip';
           var state = '';
           if (a.streaming) { cls += ' streaming'; state = fmtRate(a.tokPerSec) + ' tok/s'; }
@@ -7506,6 +7521,13 @@ final class DashboardServer {
             '<span class="cdot"></span>' + esc(a.name) +
             (state ? '<span class="ctok">' + esc(state) + '</span>' : '') + tag + '</span>';
         }).join('');
+        if (visible.length > 5) {
+          html += '<button class="chip" id="moreapps" type="button" style="cursor:pointer">' +
+            (showAllApps ? 'Show less' : '+' + (visible.length - 5) + ' more') + '</button>';
+        }
+        box.innerHTML = html;
+        var mb = $('moreapps');
+        if (mb) mb.onclick = function () { showAllApps = !showAllApps; renderOpenApps(apps); };
       }
       function renderKpis(rng) {
         var cards = [

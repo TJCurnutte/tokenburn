@@ -1258,7 +1258,7 @@ do {
     check(badge.accessibilityLabel() == "Compatible with LiteLLM", "LiteLLMBadgeView exposes compatibility label")
 
     check(DashboardServer.dashboardHTMLLiteLLM.contains("--emerald:#34d399"), "LiteLLM Dark dashboard preserves --emerald")
-    check(DashboardServer.dashboardHTMLLiteLLM.contains("for LiteLLM"), "LiteLLM Dark dashboard renders 'for LiteLLM' qualifier")
+    check(!DashboardServer.dashboardHTMLLiteLLM.contains("for LiteLLM"), "LiteLLM Dark dashboard omits 'for LiteLLM' badge")
     check(!DashboardServer.dashboardHTMLLiteLLM.contains("🚅"), "LiteLLM Dark dashboard drops train emoji")
     check(DashboardServer.dashboardHTMLLiteLLMLight.contains("--bg:#f8fafc"), "LiteLLM Light dashboard renders light slate surface")
 
