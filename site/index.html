@@ -71,11 +71,34 @@ iframe{display:block;border:0;transform-origin:top left;width:100%;height:calc(1
 
 .showcase{background:#000;color:white;position:relative;padding:clamp(80px,10vw,160px) 0;text-align:center}
 h2{font-size:clamp(46px,7vw,100px);font-weight:630;letter-spacing:-.065em}
-.showcase img{width:min(100%,461px);border-radius:4.25% / 8%;margin:55px auto 0}
+
+.floatDemo{width:min(100%,461px);margin:55px auto 0;position:relative;container-type:inline-size;aspect-ratio:922/486}
+.floatDemo img{width:100%;border-radius:4.3% / 8%;pointer-events:none}
+.floatDemo button{position:absolute;inset:0;border-radius:10px}
+.floatDemo button:hover{box-shadow:inset 0 0 0 2px #486aff66}
+.floatDemo .tool{inset:0 auto auto 80%;width:5.6%;height:16%}
+.floatDemo .quick{left:85.6%}.floatDemo .dock{left:91.3%;width:7%}
+.floatDemo .setting{inset:auto auto 5% 3%;width:46.3%;height:9%;background:#e6e9ef;color:#101525;font-size:2.7cqw;font-weight:550;border:1px solid #cbd0da}
+.floatDemo .prefs{left:50.7%}
+.floatDemo.folded img{border-radius:99px}
+.folded .drawer{height:16%}.folded .setting{display:none}
+#quickView,#preferences{border:0;border-radius:18px;padding:0;max-width:90vw}
+#quickView img{width:min(431px,90vw);max-height:84vh;object-fit:contain}
+#quickView button{position:absolute;bottom:2%;left:4%;width:10%;height:7%}
+#quickView button:last-child{left:22%;width:19%}
+#preferences{padding:24px;text-align:left}
+#preferences label{display:block;margin:16px 0}
+#preferences button{background:#0117be;color:white;padding:6px 20px;border-radius:18px}
+#desk{position:relative;inset:auto;width:100%;max-width:1158px;height:clamp(560px,73vw,820px);margin:auto;border:0;border-radius:16px;padding:0;overflow:hidden;box-shadow:0 24px 56px -20px #0a0f3255}
+#desk:modal{position:fixed;inset:0;width:96vw;max-width:none;height:94dvh}
+#desk .traffic{font-size:12px;font-weight:600;gap:9px}
+dialog::backdrop{background:#0008}
 .cost{padding:10vw 0;text-align:center}
 .cost p{margin:22px auto 4vw;font-size:clamp(17px,1.5vw,22px);letter-spacing:-.03em;color:#47474c;text-wrap:balance}
 .cost img{width:min(100%,1158px);margin:auto;border-radius:1.25vw;box-shadow:0 24px 56px -20px #0a0f3255}
-.setup{display:grid;grid-template-columns:2fr 3fr;gap:5%;border-block:1px solid #ddd;padding:70px 0}
+.setup{border-block:1px solid #ddd;padding:70px 0}
+.setup>div:first-child{text-align:center;text-wrap:balance}
+.setup>div+div{margin:36px auto 0;max-width:610px}
 .setup h2{font-size:clamp(45px,5vw,76px);margin-bottom:14px}
 .setup p,footer{font-size:14px;color:#595960}
 ol{margin:0 0 20px;padding-left:23px}li{padding-left:8px;margin-bottom:10px}
@@ -107,7 +130,7 @@ header{height:68px}.hero{padding-top:54px}.hero p{max-width:325px;text-wrap:bala
 .island{width:94%;top:15%}.window{width:96%;top:10%;height:88%}
 .pill{width:11em}.pill #popover{width:44cqw;left:23%}.bar:has(.pill:not([hidden])){gap:.65em}
 .setup{display:block;padding:44px 0}.setup ol{margin-top:32px}
-.cost{padding:80px 0}.cost p{margin-bottom:34px}.showcase img{margin-top:30px}
+.cost{padding:80px 0}.cost p{margin-bottom:34px}.floatDemo{margin-top:30px}
 }
 </style>
 </head>
@@ -172,12 +195,28 @@ if(new URLSearchParams(location.search).get('skipIntro')!=='1')replay();
 </section>
 <section class="showcase">
 <div class="wrap"><h2>Floats where you work</h2>
-<img src="island.png" alt="Dynamic Island with live token rates by harness"></div>
+
+<div class="floatDemo">
+<img src="island.png" alt="Dynamic Island with live token rates by harness">
+<button class="drawer" aria-expanded="true" aria-label="Toggle harness list"></button>
+<button class="tool launch" title="Open dashboard" aria-label="Open dashboard"></button>
+<button class="tool quick" title="Quick popover" aria-label="Quick popover"></button>
+<button class="tool dock" title="Dock to menu bar" aria-label="Dock to menu bar"></button>
+<button class="setting alerts" aria-pressed="true">Spike Alerts ✓</button>
+<button class="setting prefs">Prefs…</button>
+</div>
+<dialog id="quickView" aria-label="Quick popover"><img src="popover.png" alt="One year of usage and top models"><button aria-label="Expand dashboard"></button><button aria-label="Preferences"></button></dialog>
+<dialog id="preferences"><form method="dialog"><strong>Demo preferences</strong>
+<label><input type="checkbox" checked id="spikes"> Spike alerts</label>
+<label><input type="checkbox" checked id="expanded"> Show harness list</label>
+<button>Done</button></form></dialog></div>
 </section>
 <section class="wrap cost">
 <h2>True proxy &amp; API cost</h2>
 <p>Compare actual LiteLLM spend with a cache-aware Direct API estimate.</p>
-<a href="dashboard.png" aria-label="Open the full-resolution dashboard"><img src="dashboard.png" width="2316" height="1614" style="height:auto" alt="One week of TokenBurn usage. $13.66 billed by the proxy and $775.71 estimated for Direct API."></a>
+<dialog id="desk" open aria-label="TokenBurn dashboard demo">
+<div class="traffic"><button aria-label="Return to island"></button><button aria-label="Dock to menu bar"></button><button aria-label="Toggle full size"></button>TokenBurn</div>
+<iframe loading="lazy" title="TokenBurn cost dashboard"></iframe></dialog>
 </section>
 <section class="wrap setup">
 <div><h2>Get started</h2><p>Free &amp; open source · MIT · macOS 13+ · Apple silicon</p></div>
@@ -214,7 +253,7 @@ function showPopover(open){
 }
 popover.querySelector('.expand').onclick=()=>{showPopover(false);previewMode(2)};
 trigger.onclick=()=>showPopover(popover.hidden);
-document.addEventListener('click',e=>{if(!pill.contains(e.target))showPopover(false)});
+document.addEventListener('click',e=>{if(!pill.contains(e.target)&&!e.target.closest('.dock,#desk .traffic'))showPopover(false)});
 document.addEventListener('keydown',e=>{
  if(e.key==='Escape'&&!popover.hidden){showPopover(false);trigger.focus()}
 });
@@ -250,7 +289,7 @@ buttons.forEach((button,index)=>button.onclick=()=>{
   else if(index!==2)win.close();
   else if(!win.open){
     win.show();fitDashboard();
-    if(!frame.hasAttribute('srcdoc'))frame.srcdoc=document.getElementById('dashboard-source').textContent + '</scr'+'ipt></body></html>';
+    if(!frame.hasAttribute('srcdoc'))frame.srcdoc=dashboardSource();
   }
  });
 });
@@ -370,6 +409,7 @@ td.sav-pos { color: var(--emerald); font-weight: 600; font-family: var(--mono); 
 }
 #tooltip b { color: var(--amber); }
 footer { color: var(--muted); font-size: 12px; border-top: 1px solid var(--line); padding-top: 12px; margin-top: 4px; font-family: var(--mono); }
+@media (min-width:800px) and (max-width:940px){section.kpis{grid-template-columns:repeat(5,minmax(0,1fr));gap:8px}.kpi{padding:10px}.kpi .label{font-size:10px}.kpi .value{font-size:20px}.kpi .note{white-space:normal}}
 @media (max-width: 640px) {
   body { padding: 14px 12px 26px; }
   header { gap: 8px; }
@@ -804,10 +844,10 @@ td { border-bottom: 1px solid rgba(15,23,42,0.06); }
     render();
   });
 
-  $('islandbtn').onclick=()=>parent.previewMode(0);
-  $('pillbtn').onclick=()=>parent.previewMode(1);
-  $('browserbtn').onclick=()=>parent.toggleDashboard();
-  document.addEventListener('keydown',e=>{if(e.key==='Escape')parent.closeDashboard()});
+  $('islandbtn').onclick=()=>parent.dashboardMode(window,0);
+  $('pillbtn').onclick=()=>parent.dashboardMode(window,1);
+  $('browserbtn').onclick=()=>parent.dashboardSize(window);
+  document.addEventListener('keydown',e=>{if(e.key==='Escape')parent.dashboardEscape(window)});
   $('exportbtn').onclick=e=>{
     e.preventDefault();
     const csv=['Date,Tokens,Proxy,Local,Spend,Requests',...range().daily.map(d=>[d.date,d.tokens,d.proxyTokens,d.localTokens,d.spend.toFixed(2),d.requests].join(','))];
@@ -849,6 +889,58 @@ td { border-bottom: 1px solid rgba(15,23,42,0.06); }
   new ResizeObserver(()=>renderChart(range().daily)).observe(document.body);
 
 })();
+</script>
+<script>
+function dashboardSource(){
+ return document.getElementById('dashboard-source').textContent + '</scr'+'ipt></body></html>';
+}
+const desk=document.querySelector('#desk'), costFrame=desk.querySelector('iframe');
+const demo=document.querySelector('.floatDemo'), drawer=demo.querySelector('.drawer');
+const quickView=document.querySelector('#quickView'), preferences=document.querySelector('#preferences');
+const spikes=document.querySelector('#spikes'), expanded=document.querySelector('#expanded');
+const alerts=demo.querySelector('.alerts');
+function updateDemo(){
+ demo.classList.toggle('folded',!expanded.checked);
+ drawer.setAttribute('aria-expanded',expanded.checked);
+ demo.querySelector('img').src=expanded.checked?'island.png':'island-active.png';
+ alerts.setAttribute('aria-pressed',spikes.checked);
+ alerts.textContent=spikes.checked?'Spike Alerts ✓':'Spike Alerts';
+}
+drawer.onclick=()=>{expanded.checked=!expanded.checked;updateDemo()};
+alerts.onclick=()=>{spikes.checked=!spikes.checked;updateDemo()};
+spikes.onchange=expanded.onchange=updateDemo;
+function sizeDesk(){
+ const large=desk.matches(':modal');
+ desk.close();
+ if(large)desk.show();else desk.showModal();
+}
+function dashboardSize(source){if(source===costFrame.contentWindow)sizeDesk();else toggleDashboard()}
+function dashboardEscape(source){
+ if(source!==costFrame.contentWindow)closeDashboard();
+ else if(desk.matches(':modal'))sizeDesk();
+}
+function dashboardMode(source,i){
+ if(source===costFrame.contentWindow && desk.matches(':modal'))sizeDesk();
+ if(i===0 && source===costFrame.contentWindow){
+   drawer.focus({preventScroll:true});demo.scrollIntoView({block:'center'});
+ }else{
+   previewMode(i);showPopover(i===1);
+   document.querySelector('.screen').scrollIntoView({block:'center'});
+ }
+}
+desk.oncancel=e=>{e.preventDefault();sizeDesk()};
+const controls=desk.querySelectorAll('button');
+controls[0].onclick=()=>dashboardMode(costFrame.contentWindow,0);
+controls[1].onclick=demo.querySelector('.dock').onclick=()=>dashboardMode(costFrame.contentWindow,1);
+controls[2].onclick=demo.querySelector('.launch').onclick=sizeDesk;
+demo.querySelector('.quick').onclick=()=>quickView.showModal();
+demo.querySelector('.prefs').onclick=()=>preferences.showModal();
+quickView.onclick=e=>{
+ quickView.close();
+ if(e.target===quickView.querySelector('button'))sizeDesk();
+ if(e.target===quickView.lastElementChild)preferences.showModal();
+};
+costFrame.srcdoc=dashboardSource();
 </script>
 <script defer src="https://traviscurnutte.io/analytics.js"></script>
 </body>
