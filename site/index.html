@@ -92,6 +92,11 @@ h2{font-size:clamp(46px,7vw,100px);font-weight:630;letter-spacing:-.065em}
 ol{margin:0 0 20px;padding-left:23px}li{padding-left:8px;margin-bottom:10px}
 details{margin-top:16px}summary{cursor:pointer;font-weight:550;font-size:14px}
 details code{display:block;overflow-wrap:anywhere;margin-top:10px}
+.star{display:flex;align-items:center;justify-content:space-between;gap:24px;border-bottom:1px solid #ddd;padding:48px 0}
+.star h2{font-size:clamp(28px,3.4vw,44px);letter-spacing:-.042em;margin-bottom:8px}
+.star p{font-size:15px;color:#595960}
+.star a{display:inline-flex;align-items:center;gap:9px;color:white;background:#0117be;border-radius:50px;padding:14px 24px;font-size:16px;font-weight:550;letter-spacing:-.025em;white-space:nowrap;flex-shrink:0}
+.star a:hover{background:#0a0f32}
 footer{padding:34px 0 50px}
 nav{gap:12px 25px;flex-wrap:wrap;color:black;font-weight:500}
 footer p{margin-top:20px;font-size:12px}
@@ -118,6 +123,7 @@ header{height:68px}.hero{padding-top:54px}.hero p{max-width:325px;text-wrap:bala
 .island{width:94%;top:15%}.window{width:96%;top:10%;height:88%}
 .pill{width:11em}.pill #popover{width:44cqw;left:23%}.bar:has(.pill:not([hidden])){gap:.65em}
 .setup{display:block;padding:44px 0}.setup ol{margin-top:32px}
+.star{flex-direction:column;align-items:flex-start;padding:36px 0}
 .cost{padding:80px 0}.cost p{margin-bottom:34px}.showcase img{margin-top:30px}
 }
 </style>
@@ -201,6 +207,10 @@ if(new URLSearchParams(location.search).get('skipIntro')!=='1')replay();
 <details><summary>SHA-256 checksum</summary>
 <code id="sha-line">3f6d19eee22140ca57c525fea5a1972bfa4befbd99ce63e3325ba182babfced4</code>
 </details></div>
+</section>
+<section class="wrap star" aria-label="Star on GitHub">
+<div><h2>Enjoying TokenBurn?</h2><p>If it’s useful in your workflow, star the project on GitHub.</p></div>
+<a href="https://github.com/TJCurnutte/tokenburn"><svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2.4l2.93 5.94 6.56.95-4.75 4.63 1.12 6.53L12 17.37l-5.86 3.08 1.12-6.53L2.51 9.29l6.56-.95L12 2.4z"/></svg>Star on GitHub</a>
 </section>
 </main>
 <footer class="wrap">
