@@ -7121,48 +7121,33 @@ final class DashboardServer {
     /// whose substring it contains (e.g. gpt-4o-mini before gpt-4o, gemini-4-hydrogen
     /// before the generic gemini checks). Newer entries beyond the original Claude /
     /// OpenAI / Gemini list are documented estimates, not pinned provider prices.
-    static func estimateDirectPrice(model: String, tokens: Double, actualSpend: Double) -> Double {
-        let name = model.lowercased()
-        let ratePerM: Double
-        if name.contains("opus") {
-            ratePerM = 30.0
-        } else if name.contains("sonnet") {
-            ratePerM = 6.0
-        } else if name.contains("haiku") {
-            ratePerM = 1.5
-        } else if name.contains("gpt-4o-mini") {
-            ratePerM = 0.30
-        } else if name.contains("gpt-4o") {
-            ratePerM = 5.0
-        } else if name.contains("gpt-5") {
-            ratePerM = 10.0
-        } else if name.contains("o1") || name.contains("o3") {
-            ratePerM = 15.0
-        } else if name.contains("gemini-4-hydrogen") {
-            ratePerM = 2.0    // estimate: Antigravity's Gemini 4 Hydrogen tier
-        } else if name.contains("gemini-4-neon") {
-            ratePerM = 1.5    // estimate: Antigravity's Gemini 4 Neon tier
-        } else if name.contains("gemini") && name.contains("pro") {
-            ratePerM = 3.5
-        } else if name.contains("gemini") && name.contains("flash") {
-            ratePerM = 0.30
-        } else if name.contains("grok") {
-            ratePerM = 3.0    // estimate: xAI blended retail
-        } else if name.contains("gpt-4.1") {
-            ratePerM = 4.0    // estimate: GPT-4.1 blended retail
-        } else if name.contains("o4") {
-            ratePerM = 8.0    // estimate: o4 reasoning tier
-        } else if name.contains("glm") {
-            ratePerM = 2.5    // estimate: Zhipu GLM blended retail
-        } else if name.contains("qwen") {
-            ratePerM = 1.0    // estimate: Qwen blended retail
-        } else if name.contains("deepseek") {
-            ratePerM = 0.80
-        } else {
-            ratePerM = 3.0
-        }
-        let estimated = tokens / 1_000_000.0 * ratePerM
-        return actualSpend > 0 ? max(estimated, actualSpend) : estimated
+    /// Cache-aware direct API cost estimate using realistic (input, cacheRead, output) $/1M rates.
+    /// Splits tokens by the range's actual output ratio and assumes prompt caching (85% on large
+    /// agentic contexts >=20k tok/req, 50% otherwise) so estimates reflect real direct-API billing.
+    static func estimateDirectPrice(model: String, tokens: Double, actualSpend: Double,
+                                    outputRatio: Double = 0.05, cacheHit: Double = 0.85) -> Double {
+        let m = model.lowercased()
+        let (inR, cacheR, outR): (Double, Double, Double)
+        if m.contains("opus") { (inR, cacheR, outR) = (15.0, 1.50, 75.0) }
+        else if m.contains("sonnet") { (inR, cacheR, outR) = (3.0, 0.30, 15.0) }
+        else if m.contains("haiku") { (inR, cacheR, outR) = (0.80, 0.08, 4.0) }
+        else if m.contains("gpt-4o-mini") { (inR, cacheR, outR) = (0.15, 0.04, 0.60) }
+        else if m.contains("gpt-4o") || m.contains("gpt-5") { (inR, cacheR, outR) = (2.50, 0.25, 10.0) }
+        else if m.contains("o1") || m.contains("o3") { (inR, cacheR, outR) = (10.0, 2.50, 40.0) }
+        else if m.contains("o4") { (inR, cacheR, outR) = (1.10, 0.28, 4.40) }
+        else if m.contains("gpt-4.1") { (inR, cacheR, outR) = (2.00, 0.50, 8.0) }
+        else if m.contains("gemini-4-neon") || (m.contains("gemini") && m.contains("flash")) { (inR, cacheR, outR) = (0.30, 0.06, 1.20) }
+        else if m.contains("gemini-4-hydrogen") || m.contains("gemini-4-carbon") || (m.contains("gemini") && m.contains("pro")) { (inR, cacheR, outR) = (1.25, 0.25, 5.0) }
+        else if m.contains("glm") && m.contains("flash") { (inR, cacheR, outR) = (0.15, 0.03, 0.60) }
+        else if m.contains("glm") { (inR, cacheR, outR) = (0.60, 0.12, 2.20) }
+        else if m.contains("grok") { (inR, cacheR, outR) = (2.00, 0.50, 8.0) }
+        else if m.contains("qwen") { (inR, cacheR, outR) = (0.40, 0.08, 1.20) }
+        else if m.contains("deepseek") { (inR, cacheR, outR) = (0.27, 0.07, 1.10) }
+        else { (inR, cacheR, outR) = (1.00, 0.20, 4.0) }
+        let outShare = max(0.01, min(0.50, outputRatio))
+        let inShare = 1.0 - outShare
+        let blended = inShare * ((1.0 - cacheHit) * inR + cacheHit * cacheR) + outShare * outR
+        return tokens / 1_000_000.0 * blended
     }
 
     static func page(for theme: TBTheme) -> String {
@@ -7557,7 +7542,7 @@ final class DashboardServer {
           { label: 'Tokens Burned', value: fmtTok(rng.tokens),
             note: fmtTok(rng.localTokens) + ' local · ' + fmtTok(rng.completion) + ' out' },
           { label: 'Actual Burned', value: moneyC(rng.spend), note: 'Proxy billed' },
-          { label: 'Direct List Est.', value: moneyC(rng.directListPrice), note: 'Uncached retail' },
+          { label: 'Direct API Est.', value: moneyC(rng.directListPrice), note: 'Proxy models · ~85% cache est.' },
           { label: 'Est. Savings', value: moneyC(rng.savings),
             note: (rng.savingsPct || 0).toFixed(1) + '% · ' + Math.round(rng.coveragePct || 0) + '% spend attributed' },
           { label: 'Requests', value: fmtTok(rng.requests),
@@ -7911,7 +7896,10 @@ extension AppDelegate {
         let modelList = history.topModels(span, limit: Int.max)
         var models: [[String: Any]] = []
         for m in modelList {
-            let estimate = DashboardServer.estimateDirectPrice(model: m.name, tokens: m.tokens, actualSpend: m.spend)
+            let outRatio = tokens > 0 ? completion / tokens : 0.05
+            let avgTokPerReq = requests > 0 ? tokens / requests : 0
+            let cacheHit = avgTokPerReq >= 20_000 ? 0.85 : 0.50
+            let estimate = DashboardServer.estimateDirectPrice(model: m.name, tokens: m.tokens, actualSpend: m.spend, outputRatio: outRatio, cacheHit: cacheHit)
             let sharePct: Double
             if m.tokens > 0, tokens > 0 {
                 sharePct = m.tokens / tokens * 100
@@ -7927,23 +7915,22 @@ extension AppDelegate {
             entry["tokens"] = m.tokens
             entry["spend"] = m.spend
             entry["directEstimate"] = estimate
-            entry["savings"] = max(0, estimate - m.spend)
+            entry["savings"] = m.spend > 0 ? (estimate - m.spend) : 0
             entry["sharePct"] = sharePct
             models.append(entry)
         }
-        let directListPrice = models.reduce(0.0) { $0 + ($1["directEstimate"] as? Double ?? 0) }
-        // Per-model attribution is partial (only what this app saw logged); savings must
-        // compare like with like, so it nets the list estimate against the attributed
-        // spend rather than the full-day total, and coverage says how much of the day's
-        // spend the model rollup actually explains.
+        // Only proxy-billed models (spend > 0) count toward proxy savings; local $0 models are excluded.
+        let directListPrice = models.reduce(0.0) { $0 + ((($1["spend"] as? Double ?? 0) > 0) ? ($1["directEstimate"] as? Double ?? 0) : 0) }
         let attributedSpend = models.reduce(0.0) { $0 + ($1["spend"] as? Double ?? 0) }
-        let savings = max(0, directListPrice - attributedSpend)
+        let savings = directListPrice - attributedSpend
+        let rawPct = directListPrice > 0 ? savings / directListPrice * 100 : 0
+        let displayPct = (attributedSpend > 0 && rawPct > 99.9) ? 99.9 : rawPct
         let coveragePct = spend > 0 ? attributedSpend / spend * 100 : (attributedSpend > 0 ? 100 : 0)
         return [
             "tokens": tokens, "proxyTokens": proxyTokens, "localTokens": localTokens,
             "completion": completion, "spend": spend, "requests": requests,
             "directListPrice": directListPrice, "savings": savings,
-            "savingsPct": directListPrice > 0 ? savings / directListPrice * 100 : 0,
+            "savingsPct": displayPct,
             "coveragePct": coveragePct,
             "apps": apps, "models": models, "daily": daily,
         ]
