@@ -7152,6 +7152,26 @@ final class DashboardServer {
         .llm { font: 600 11px -apple-system, BlinkMacSystemFont, sans-serif; color:#8594ff;
           background:rgba(1,23,190,0.22); border:1px solid rgba(133,148,255,0.38);
           border-radius:6px; padding:2px 8px; margin-left:8px; }
+            /* v2.4 high-fidelity polish: LiteLLM double-ring halo + Degen tabular-nums + transitions.dev spring */
+        .kpi, .chart-card, .panel {
+          border-radius: 14px;
+          box-shadow: 0 0 0 1px rgba(133, 148, 255, 0.08), 0 8px 24px rgba(0, 0, 0, 0.14);
+          transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.22s ease, border-color 0.22s ease;
+        }
+        .kpi:hover {
+          transform: translateY(-2px);
+          box-shadow: 0 0 0 3px rgba(133, 148, 255, 0.12), 0 12px 28px rgba(0, 0, 0, 0.18);
+        }
+        .kpi-v { font-variant-numeric: tabular-nums; letter-spacing: -0.03em; }
+        .pill, .seg button, .app-chip {
+          transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.18s ease, background 0.18s ease;
+        }
+        .seg button.active { box-shadow: 0 2px 10px rgba(1, 23, 190, 0.28); }
+        .app-chip:hover { transform: translateY(-1px); }
+        .dot.live { box-shadow: 0 0 0 3px rgba(52, 211, 153, 0.24), 0 0 10px rgba(52, 211, 153, 0.65); }
+        tbody tr { transition: background 0.14s ease; }
+        tbody tr:hover { background: rgba(133, 148, 255, 0.05); }
+        .bar-track, .bar-fill { border-radius: 999px; }
         </style>
         """
         return dashboardHTML
@@ -7320,7 +7340,7 @@ final class DashboardServer {
       section.card { padding: 12px; }
       .search { width: 100%; max-width: 160px; }
     }
-    </style>
+        </style>
     </head>
     <body>
     <header>
@@ -7563,14 +7583,25 @@ final class DashboardServer {
           }
         }
         if (showLine && maxSpend > 0) {
-          var pts = [];
+          var coords = [];
           for (i = 0; i < n; i++) {
-            pts.push(cx(i).toFixed(1) + ',' + (padT + ih - b[i].spend / maxSpend * ih).toFixed(1));
+            coords.push([cx(i), padT + ih - b[i].spend / maxSpend * ih]);
           }
-          s.push('<polyline points="' + pts.join(' ') + '" fill="none" stroke="#fb7185" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" opacity="0.95"/>');
-          for (i = 0; i < n; i++) {
+          s.push('<defs><linearGradient id="spendArea" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#fb7185" stop-opacity="0.22"/><stop offset="100%" stop-color="#fb7185" stop-opacity="0.0"/></linearGradient></defs>');
+          if (coords.length > 1) {
+            var dPath = 'M ' + coords[0][0].toFixed(1) + ' ' + coords[0][1].toFixed(1);
+            for (i = 1; i < coords.length; i++) {
+              var mx = ((coords[i - 1][0] + coords[i][0]) / 2).toFixed(1);
+              dPath += ' C ' + mx + ' ' + coords[i - 1][1].toFixed(1) + ', ' + mx + ' ' + coords[i][1].toFixed(1) + ', ' + coords[i][0].toFixed(1) + ' ' + coords[i][1].toFixed(1);
+            }
+            var areaPath = dPath + ' L ' + coords[coords.length - 1][0].toFixed(1) + ' ' + (padT + ih).toFixed(1) + ' L ' + coords[0][0].toFixed(1) + ' ' + (padT + ih).toFixed(1) + ' Z';
+            s.push('<path d="' + areaPath + '" fill="url(#spendArea)"/>');
+            s.push('<path d="' + dPath + '" fill="none" stroke="#fb7185" stroke-width="2.2" stroke-linecap="round" opacity="0.95"/>');
+          }
+          for (i = 0; i < coords.length; i++) {
             if (b[i].spend > 0) {
-              s.push('<circle cx="' + cx(i).toFixed(1) + '" cy="' + (padT + ih - b[i].spend / maxSpend * ih).toFixed(1) + '" r="2.4" fill="#fb7185"/>');
+              s.push('<circle cx="' + coords[i][0].toFixed(1) + '" cy="' + coords[i][1].toFixed(1) + '" r="5.5" fill="#fb7185" opacity="0.20"/>');
+              s.push('<circle cx="' + coords[i][0].toFixed(1) + '" cy="' + coords[i][1].toFixed(1) + '" r="2.8" fill="#fb7185"/>');
             }
           }
         }
