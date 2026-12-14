@@ -7605,6 +7605,25 @@ final class DashboardServer {
             }
           }
         }
+        if (showLine && maxSpend > 0 && n > 1) {
+          var totSpend = 0;
+          for (i = 0; i < n; i++) totSpend += (b[i].spend || 0);
+          var avgSpend = totSpend / n;
+          if (avgSpend > 0) {
+            var avgY = (padT + ih - avgSpend / maxSpend * ih).toFixed(1);
+            s.push('<line x1="' + padL + '" y1="' + avgY + '" x2="' + (W - padR) + '" y2="' + avgY + '" stroke="#8f8f98" stroke-width="1" stroke-dasharray="4 4" opacity="0.55"/>');
+            s.push('<text x="' + (padL + 6) + '" y="' + (Number(avgY) - 5) + '" fill="#8f8f98" font-size="10" font-weight="500">Avg ' + money(avgSpend) + '/d · ~' + money(avgSpend * 30) + '/mo</text>');
+          }
+        }
+        if (showBars && maxTok > 0 && n > 0) {
+          var pk = 0;
+          for (i = 1; i < n; i++) if ((b[i].tokens || 0) > (b[pk].tokens || 0)) pk = i;
+          if (b[pk].tokens > 0) {
+            var pkX = cx(pk).toFixed(1);
+            var pkY = Math.max(padT + 12, padT + ih - (b[pk].tokens / maxTok * ih) - 6).toFixed(1);
+            s.push('<text x="' + pkX + '" y="' + pkY + '" fill="#8594ff" font-size="10" font-weight="600" text-anchor="middle">Peak · ' + fmt(b[pk].tokens) + '</text>');
+          }
+        }
         var step = Math.max(1, Math.ceil(n / 7));
         for (i = 0; i < n; i += step) {
           s.push('<text x="' + cx(i).toFixed(1) + '" y="' + (H - 8) + '" fill="#8f8f98" font-size="10.5" text-anchor="middle">' + esc(dayLabel(b[i].label)) + '</text>');
@@ -7882,9 +7901,11 @@ extension AppDelegate {
 struct IslandState: Equatable {
     var speed = "⚡︎ 0 tok/s"
     var cost = ""
+    var todaySpend = ""
     var app: String? = nil
     var model: String? = nil
     var streaming = false
+    var sparkline: [Double] = []
 }
 
 /// Vilya-style single-row frosted capsule: glowing status orb + live tok/s & $/hr +
@@ -7946,7 +7967,12 @@ final class NotchIslandView: NSView {
     override func mouseMoved(with event: NSEvent) {
         let pt = convert(event.locationInWindow, from: nil)
         let idx = actionRects().firstIndex(where: { $0.contains(pt) }) ?? -1
-        if idx != hoveredAction { hoveredAction = idx; needsDisplay = true }
+        if idx != hoveredAction {
+            hoveredAction = idx
+            let tips = ["Open Dashboard (⌘D)", "Toggle Popover", "Hide Dynamic Island"]
+            toolTip = (0..<tips.count).contains(idx) ? tips[idx] : nil
+            needsDisplay = true
+        }
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -7960,8 +7986,8 @@ final class NotchIslandView: NSView {
 
     static func size(expanded: Bool, notchWidth: CGFloat, topInset: CGFloat) -> NSSize {
         let h = max(topInset, 36)
-        if notchWidth > 0 { return NSSize(width: max(460, notchWidth + 270), height: h) }
-        return NSSize(width: 410, height: 38)
+        if notchWidth > 0 { return NSSize(width: max(500, notchWidth + 300), height: h) }
+        return NSSize(width: 450, height: 38)
     }
 
     private func attr(_ s: String, _ size: CGFloat, _ color: NSColor, _ w: NSFont.Weight = .medium) -> NSAttributedString {
@@ -7997,15 +8023,32 @@ final class NotchIslandView: NSView {
         orbColor.setFill()
         NSBezierPath(ovalIn: orbRect).fill()
 
-        // Left: live metric + cost + subtle peek
-        let metric = attr(state.speed + (state.cost.isEmpty ? "" : " · " + state.cost), 11.5, ink, .semibold)
+        // Left: live metric + mini-sparkline + todaySpend + subtle peek
+        let metricStr = state.speed + (state.cost.isEmpty ? "" : " · " + state.cost) + (state.todaySpend.isEmpty ? "" : " (" + state.todaySpend + ")")
+        let metric = attr(metricStr, 11.5, ink, .semibold)
         metric.draw(at: NSPoint(x: 28, y: cy - metric.size().height / 2))
+
+        var curX = 28 + metric.size().width + 8
+        let bars = state.sparkline
+        if !bars.isEmpty {
+            let maxV = max(bars.max() ?? 1, 1)
+            let bw: CGFloat = 2.2, gap: CGFloat = 1.2, maxH: CGFloat = 13
+            for (bi, v) in bars.suffix(12).enumerated() {
+                let bh = max(2.5, CGFloat(v / maxV) * maxH)
+                let bx = curX + CGFloat(bi) * (bw + gap)
+                let by = cy + maxH / 2 - bh
+                let alpha: CGFloat = bi == bars.suffix(12).count - 1 ? 1.0 : 0.45 + 0.45 * CGFloat(bi) / 12.0
+                orbColor.withAlphaComponent(alpha).setFill()
+                NSBezierPath(roundedRect: NSRect(x: bx, y: by, width: bw, height: bh), xRadius: 1, yRadius: 1).fill()
+            }
+            curX += CGFloat(min(bars.count, 12)) * (bw + gap) + 6
+        }
 
         let peekStr = [state.app, state.model].compactMap { $0 }.joined(separator: " · ")
         let rects = actionRects()
         let divX = rects[0].minX - 10
         if !peekStr.isEmpty {
-            let peekX = 28 + metric.size().width + 8
+            let peekX = curX
             let maxW = divX - peekX - 8
             if maxW > 40 {
                 let p = attr(peekStr, 10.5, muted, .regular)
@@ -8046,6 +8089,7 @@ final class NotchIslandController {
     private var expanded = false
     private weak var app: AppDelegate?
     private var timer: Timer?
+    private var historySamples: [Double] = []
 
     init(app: AppDelegate) { self.app = app }
 
@@ -8116,8 +8160,13 @@ final class NotchIslandController {
 
     private func tick() {
         guard let app else { return }
-        let d = app.popoverDisplay(app.liveRates(window: app.windowSpan()))
-        view.state = Self.state(from: d)
+        let rates = app.liveRates(window: app.windowSpan())
+        historySamples.append(rates.totals.all.tokens / max(rates.window.span, 1))
+        if historySamples.count > 12 { historySamples.removeFirst(historySamples.count - 12) }
+        let d = app.popoverDisplay(rates)
+        var st = Self.state(from: d)
+        st.sparkline = historySamples
+        view.state = st
     }
 
     static func state(from d: PopoverDisplay) -> IslandState {
@@ -8243,7 +8292,7 @@ if let renderPath = ProcessInfo.processInfo.environment["TOKENBURN_RENDER"] {
         v.notchWidth = CGFloat(Double(ProcessInfo.processInfo.environment["TOKENBURN_NOTCH_W"] ?? "0") ?? 0)
         v.topInset = v.notchWidth > 0 ? 32 : 0
         v.expanded = big
-        v.state = IslandState(speed: "\u{26A1}\u{FE0E} 38 tok/s", cost: "$0.0022/hr", app: "Factory", model: "gemini-4-neon", streaming: true)
+        v.state = IslandState(speed: "\u{26A1}\u{FE0E} 38 tok/s", cost: "$0.0022/hr", todaySpend: "$1.24 today", app: "Factory", model: "gemini-4-neon", streaming: true, sparkline: [12, 18, 15, 22, 29, 24, 31, 35, 33, 41, 39, 38])
         let sz = NotchIslandView.size(expanded: big, notchWidth: v.notchWidth, topInset: v.topInset)
         let pad: CGFloat = 20
         let bd = NSView(frame: NSRect(x: 0, y: 0, width: sz.width + 2 * pad, height: sz.height + 2 * pad))
