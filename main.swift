@@ -7980,6 +7980,34 @@ final class NotchIslandView: NSView {
 
     private var hoveredAction: Int = -1
     private var isHovered = false
+    var pulsePhase: CGFloat = 0 { didSet { needsDisplay = true } }
+    private static var iconCache: [String: NSImage] = [:]
+
+    private static func appIcon(for name: String) -> NSImage? {
+        let lower = name.lowercased()
+        let key: String
+        if lower.contains("antigravity") { key = "antigravity" }
+        else if lower.contains("factory") || lower.contains("droid") { key = "factory" }
+        else if lower.contains("hermes") { key = "hermes" }
+        else if lower.contains("codex") { key = "codex" }
+        else if lower.contains("cursor") { key = "cursor" }
+        else if lower.contains("claude") { key = "claude" }
+        else if lower.contains("grok") { key = "grokbot" }
+        else if lower.contains("gemini") { key = "gemini" }
+        else { return nil }
+        if let cached = iconCache[key] { return cached }
+        let paths = [
+            Bundle.main.resourcePath.map { "\($0)/icons/\(key).png" },
+            FileManager.default.homeDirectoryForCurrentUser.path + "/Projects/TokenBurn/icons/\(key).png"
+        ].compactMap { $0 }
+        for path in paths {
+            if let img = NSImage(contentsOfFile: path) {
+                iconCache[key] = img
+                return img
+            }
+        }
+        return nil
+    }
 
     override var isFlipped: Bool { true }
     override func mouseExited(with event: NSEvent) { isHovered = false; hoveredAction = -1; needsDisplay = true; onHover?(false) }
@@ -8010,6 +8038,8 @@ final class NotchIslandView: NSView {
         ]
     }
 
+    private var badgeHitRects: [(rect: NSRect, tip: String)] = []
+
     override func mouseMoved(with event: NSEvent) {
         let pt = convert(event.locationInWindow, from: nil)
         let idx = actionRects().firstIndex(where: { $0.contains(pt) }) ?? -1
@@ -8018,6 +8048,11 @@ final class NotchIslandView: NSView {
             let tips = ["Desktop Mode (Dashboard)", "Open Quick Popover", "Dock to Menu Bar Pill"]
             toolTip = (0..<tips.count).contains(idx) ? tips[idx] : nil
             needsDisplay = true
+            return
+        }
+        if idx == -1 {
+            let hit = badgeHitRects.first(where: { $0.rect.contains(pt) })?.tip
+            if toolTip != hit { toolTip = hit }
         }
     }
 
@@ -8151,19 +8186,48 @@ final class NotchIslandView: NSView {
             curX += CGFloat(min(bars.count, 12)) * (bw + gap) + 6
         }
 
-        let peekStr: String = {
-            guard let a = state.app else { return "" }
-            return state.otherAppsCount > 0 ? "\(a) +\(state.otherAppsCount)" : a
-        }()
         let rects = actionRects()
         let divX = rects[0].minX - 10
-        if !peekStr.isEmpty {
-            let peekX = curX
-            let maxW = divX - peekX - 8
-            if maxW > 40 {
-                let p = attr(peekStr, 10.5, muted, .regular)
-                p.draw(in: NSRect(x: peekX, y: cy - p.size().height / 2, width: maxW, height: 16))
+        let liveApps = state.apps.filter { $0.streaming }
+        badgeHitRects = []
+        if !liveApps.isEmpty {
+            var bx = curX + 2
+            let dia: CGFloat = 20
+            let pulse = 0.5 + 0.5 * sin(pulsePhase)
+            let maxBadges = min(liveApps.count, 4)
+            for row in liveApps.prefix(maxBadges) {
+                if bx + dia + 4 > divX { break }
+                let br = NSRect(x: bx, y: cy - dia / 2, width: dia, height: dia)
+                // Pulsating outer glow ring while burning tokens
+                let glowAlpha = 0.25 + 0.45 * pulse
+                let glowRect = br.insetBy(dx: -(1.5 + 1.5 * pulse), dy: -(1.5 + 1.5 * pulse))
+                TB.emerald.withAlphaComponent(glowAlpha).setFill()
+                NSBezierPath(ovalIn: glowRect).fill()
+                (isLight ? NSColor.white : NSColor(srgbRed: 0.10, green: 0.12, blue: 0.18, alpha: 1)).setFill()
+                NSBezierPath(ovalIn: br).fill()
+                if let img = Self.appIcon(for: row.name) {
+                    NSGraphicsContext.saveGraphicsState()
+                    NSBezierPath(ovalIn: br.insetBy(dx: 1.5, dy: 1.5)).addClip()
+                    img.draw(in: br.insetBy(dx: 1.5, dy: 1.5), from: .zero, operation: .sourceOver, fraction: 1.0, respectFlipped: true, hints: nil)
+                    NSGraphicsContext.restoreGraphicsState()
+                } else {
+                    let ch = attr(String(row.name.prefix(1)).uppercased(), 10, ink, .bold)
+                    ch.draw(at: NSPoint(x: br.midX - ch.size().width / 2, y: br.midY - ch.size().height / 2))
+                }
+                TB.emerald.withAlphaComponent(0.75 + 0.25 * pulse).setStroke()
+                let ring = NSBezierPath(ovalIn: br)
+                ring.lineWidth = 1.25
+                ring.stroke()
+                badgeHitRects.append((br.insetBy(dx: -2, dy: -2), "\(row.name) · \(row.detail)"))
+                bx += dia + 5
             }
+            if liveApps.count > maxBadges && bx + 22 < divX {
+                let extra = attr("+\(liveApps.count - maxBadges)", 10, muted, .semibold)
+                extra.draw(at: NSPoint(x: bx, y: cy - extra.size().height / 2))
+            }
+        } else if curX + 36 < divX {
+            let idle = attr("idle", 10.5, muted, .regular)
+            idle.draw(at: NSPoint(x: curX + 2, y: cy - idle.size().height / 2))
         }
 
         // Vilya vertical divider
@@ -8197,10 +8261,20 @@ final class NotchIslandView: NSView {
         // Active apps list
         var ry: CGFloat = r.minY + 46
         for row in state.apps.prefix(6) {
-            let dotC = row.streaming ? TB.emerald : TB.accentText
-            dotC.setFill(); NSBezierPath(ovalIn: NSRect(x: r.minX + 16, y: ry + 6, width: 6, height: 6)).fill()
+            let iconRect = NSRect(x: r.minX + 14, y: ry + 2, width: 16, height: 16)
+            if let img = Self.appIcon(for: row.name) {
+                NSGraphicsContext.saveGraphicsState()
+                NSBezierPath(ovalIn: iconRect).addClip()
+                img.draw(in: iconRect, from: .zero, operation: .sourceOver, fraction: row.streaming ? 1.0 : 0.72, respectFlipped: true, hints: nil)
+                NSGraphicsContext.restoreGraphicsState()
+                (row.streaming ? TB.emerald : TB.line).setStroke()
+                let ir = NSBezierPath(ovalIn: iconRect); ir.lineWidth = row.streaming ? 1.2 : 0.7; ir.stroke()
+            } else {
+                let dotC = row.streaming ? TB.emerald : TB.accentText
+                dotC.setFill(); NSBezierPath(ovalIn: NSRect(x: r.minX + 18, y: ry + 7, width: 6, height: 6)).fill()
+            }
             let nm = attr(row.name, 12, ink, .semibold)
-            nm.draw(at: NSPoint(x: r.minX + 28, y: ry + 2))
+            nm.draw(at: NSPoint(x: r.minX + 36, y: ry + 2))
             let dt = attr(row.detail, 11, muted, .medium, mono: true)
             dt.draw(at: NSPoint(x: r.maxX - 16 - dt.size().width, y: ry + 2))
             ry += 24
@@ -8230,6 +8304,7 @@ final class NotchIslandController: NSObject, NSWindowDelegate {
     private var expanded = false
     private weak var app: AppDelegate?
     private var timer: Timer?
+    private var pulseTimer: Timer?
     private var snapTimer: Timer?
     private var isProgrammaticMove = false
     private var historySamples: [Double] = []
@@ -8294,6 +8369,7 @@ final class NotchIslandController: NSObject, NSWindowDelegate {
 
     private func hide() {
         timer?.invalidate(); timer = nil
+        pulseTimer?.invalidate(); pulseTimer = nil
         app?.popoverController.popover.performClose(nil)
         panel?.orderOut(nil); panel = nil
         app?.item.isVisible = true
@@ -8408,6 +8484,17 @@ final class NotchIslandController: NSObject, NSWindowDelegate {
         var st = Self.state(from: d)
         st.sparkline = historySamples
         view.state = st
+        if st.streaming {
+            if pulseTimer == nil {
+                let pt = Timer.scheduledTimer(withTimeInterval: 0.10, repeats: true) { [weak self] _ in
+                    self?.view.pulsePhase += 0.45
+                }
+                RunLoop.main.add(pt, forMode: .common)
+                pulseTimer = pt
+            }
+        } else {
+            pulseTimer?.invalidate(); pulseTimer = nil
+        }
     }
 
     static func state(from d: PopoverDisplay) -> IslandState {
@@ -8543,7 +8630,7 @@ if let renderPath = ProcessInfo.processInfo.environment["TOKENBURN_RENDER"] {
         v.notchWidth = CGFloat(Double(ProcessInfo.processInfo.environment["TOKENBURN_NOTCH_W"] ?? "0") ?? 0)
         v.topInset = v.notchWidth > 0 ? 32 : 0
         v.expanded = big
-        v.state = IslandState(speed: "\u{26A1}\u{FE0E} 359 tok/s", cost: "$0.20/hr", app: "Antigravity", otherAppsCount: 3, apps: [.init(name: "Antigravity", streaming: true, detail: "33k/s"), .init(name: "Factory", streaming: true, detail: "863/s"), .init(name: "Hermes", streaming: false, detail: "16.6k/s"), .init(name: "Codex", streaming: false, detail: "local-db")], streaming: true, sparkline: [12, 18, 15, 22, 29, 24, 31, 35, 33, 41, 39, 38])
+        v.state = IslandState(speed: "\u{26A1}\u{FE0E} 359 tok/s", cost: "$0.20/hr", app: "Antigravity", otherAppsCount: 3, apps: [.init(name: "Antigravity", streaming: true, detail: "33k tok/s"), .init(name: "Factory", streaming: true, detail: "863 tok/s"), .init(name: "Hermes", streaming: true, detail: "16.6k tok/s"), .init(name: "Codex", streaming: false, detail: "idle")], streaming: true, sparkline: [12, 18, 15, 22, 29, 24, 31, 35, 33, 41, 39, 38])
         let sz = NotchIslandView.size(expanded: big, notchWidth: v.notchWidth, topInset: v.topInset)
         let pad: CGFloat = 20
         let bd = NSView(frame: NSRect(x: 0, y: 0, width: sz.width + 2 * pad, height: sz.height + 2 * pad))

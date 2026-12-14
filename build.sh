@@ -112,6 +112,7 @@ do_build() {
 </plist>
 EOF
 
+  if [ -d "icons" ]; then rm -rf "$APP/Contents/Resources/icons" && mkdir -p "$APP/Contents/Resources" && cp -R icons "$APP/Contents/Resources/icons"; fi
   SIGN_ID="${TOKENBURN_SIGN_IDENTITY:--}"
   codesign --force --sign "$SIGN_ID" "$APP"
   stop_running
