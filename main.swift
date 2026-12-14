@@ -4856,7 +4856,6 @@ final class PopoverViewController: NSViewController {
                            liveTPM: display.liveTPM)
         openApps.update(display.openApps)
         modelsCard.update(display.models)
-        statusStrip.setFlow(app: display.flowApp, model: display.flowModel)
         statusStrip.update(text: display.statusText,
                            state: display.statusState,
                            tooltip: display.statusTooltip)
@@ -6384,7 +6383,7 @@ final class PrefsEditor: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         loginCheck = NSButton(checkboxWithTitle: "Launch TokenBurn at login", target: nil, action: nil)
         loginCheck.state = SMAppService.mainApp.status == .enabled ? .on : .off
         let styleLabel = TB.label("Style:", size: 12, color: .labelColor)
-        enhancedCheck = NSButton(checkboxWithTitle: "Enhanced card glow & live flow chip", target: nil, action: nil)
+        enhancedCheck = NSButton(checkboxWithTitle: "Enhanced card glow", target: nil, action: nil)
         enhancedCheck.state = TB.enhanced ? .on : .off
         let islandLabel = TB.label("Island:", size: 12, color: .labelColor)
         notchCheck = NSButton(checkboxWithTitle: "Dynamic Island (notch pill)", target: nil, action: nil)
@@ -7857,34 +7856,81 @@ struct IslandState: Equatable {
     var streaming = false
 }
 
-/// Black capsule that hugs the notch (wings left/right of it) or floats top-center on
-/// notch-less displays. Compact = one header row; expanded adds the flow strip.
+/// Vilya-style single-row frosted capsule: glowing status orb + live tok/s & $/hr +
+/// subtle app/model peek, vertical divider, and icon-only quick actions.
 final class NotchIslandView: NSView {
     var state = IslandState() { didSet { if state != oldValue { needsDisplay = true } } }
     var expanded = false { didSet { needsDisplay = true } }
     var topInset: CGFloat = 0          // notch height (0 on notch-less displays)
     var notchWidth: CGFloat = 0
     var onClick: (() -> Void)?
+    var onPopover: (() -> Void)?
+    var onHide: (() -> Void)?
     var onHover: ((Bool) -> Void)?
 
+    private let blur = NSVisualEffectView()
+    private var hoveredAction: Int = -1
+
     override var isFlipped: Bool { true }
-    override func mouseDown(with event: NSEvent) { onClick?() }
+    override func mouseExited(with event: NSEvent) { hoveredAction = -1; needsDisplay = true; onHover?(false) }
     override func mouseEntered(with event: NSEvent) { onHover?(true) }
-    override func mouseExited(with event: NSEvent) { onHover?(false) }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        blur.material = .hudWindow
+        blur.blendingMode = .behindWindow
+        blur.state = .active
+        blur.wantsLayer = true
+        // In offscreen/layer-backed views, NSVisualEffectView can occlude sibling draw(_:); keep blur only on live windows.
+        if ProcessInfo.processInfo.environment["TOKENBURN_RENDER"] == nil { addSubview(blur, positioned: .below, relativeTo: nil) }
+    }
+    required init?(coder: NSCoder) { fatalError("unsupported") }
+
+    override func layout() {
+        super.layout()
+        blur.frame = bounds
+        blur.layer?.cornerRadius = notchWidth > 0 ? 18 : bounds.height / 2
+        blur.layer?.masksToBounds = true
+    }
+
     override func updateTrackingAreas() {
         trackingAreas.forEach(removeTrackingArea)
-        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
+        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect], owner: self))
         super.updateTrackingAreas()
     }
 
-    static let compactWing: CGFloat = 112
+    private func actionRects() -> [NSRect] {
+        let r = bounds
+        let cy = r.height / 2
+        let sz: CGFloat = 22
+        let rightPad: CGFloat = 10
+        return [
+            NSRect(x: r.width - rightPad - sz * 3 - 8, y: cy - sz / 2, width: sz, height: sz), // Dashboard
+            NSRect(x: r.width - rightPad - sz * 2 - 4, y: cy - sz / 2, width: sz, height: sz), // Popover
+            NSRect(x: r.width - rightPad - sz,          y: cy - sz / 2, width: sz, height: sz), // Dock/Hide
+        ]
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        let pt = convert(event.locationInWindow, from: nil)
+        let idx = actionRects().firstIndex(where: { $0.contains(pt) }) ?? -1
+        if idx != hoveredAction { hoveredAction = idx; needsDisplay = true }
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        let pt = convert(event.locationInWindow, from: nil)
+        let rects = actionRects()
+        if rects[0].contains(pt) { onClick?(); return }
+        if rects[1].contains(pt) { onPopover?(); return }
+        if rects[2].contains(pt) { onHide?(); return }
+        onClick?()
+    }
+
     static func size(expanded: Bool, notchWidth: CGFloat, topInset: CGFloat) -> NSSize {
-        let headerH = max(topInset, 30)
-        if notchWidth > 0 {
-            let w = expanded ? max(440, notchWidth + 2 * 130) : notchWidth + 2 * compactWing
-            return NSSize(width: w, height: expanded ? headerH + 78 : headerH)
-        }
-        return NSSize(width: expanded ? 380 : 250, height: expanded ? headerH + 78 : 32)
+        let h = max(topInset, 36)
+        if notchWidth > 0 { return NSSize(width: max(460, notchWidth + 270), height: h) }
+        return NSSize(width: 410, height: 38)
     }
 
     private func attr(_ s: String, _ size: CGFloat, _ color: NSColor, _ w: NSFont.Weight = .medium) -> NSAttributedString {
@@ -7894,82 +7940,70 @@ final class NotchIslandView: NSView {
     override func draw(_ dirty: NSRect) {
         let r = bounds
         let hasNotch = notchWidth > 0
-        let corner: CGFloat = hasNotch ? 18 : r.height / 2 > 20 ? 20 : r.height / 2
-        // Notch pills are flush with the top edge: square top corners, round bottom.
-        var path = NSBezierPath()
-        if hasNotch {
-            path.move(to: NSPoint(x: 0, y: 0))
-            path.line(to: NSPoint(x: r.width, y: 0))
-            path.line(to: NSPoint(x: r.width, y: r.height - corner))
-            path.appendArc(withCenter: NSPoint(x: r.width - corner, y: r.height - corner), radius: corner, startAngle: 0, endAngle: 90)
-            path.line(to: NSPoint(x: corner, y: r.height))
-            path.appendArc(withCenter: NSPoint(x: corner, y: r.height - corner), radius: corner, startAngle: 90, endAngle: 180)
-            path.close()
-        } else {
-            path = NSBezierPath(roundedRect: r.insetBy(dx: 0.5, dy: 0.5), xRadius: corner, yRadius: corner)
-        }
-        NSColor.black.setFill(); path.fill()
-        // Double ring: crisp accent border + faint inner ring.
-        let ring = TB.isLight ? NSColor(srgbRed: 0x4d/255.0, green: 0x63/255.0, blue: 1, alpha: 0.55) : TB.accentBorder
-        ring.setStroke(); path.lineWidth = 1; path.stroke()
-        let inner = NSBezierPath(roundedRect: r.insetBy(dx: 3.5, dy: 3.5), xRadius: max(corner - 3, 4), yRadius: max(corner - 3, 4))
-        NSColor.white.withAlphaComponent(0.07).setStroke(); inner.lineWidth = 1
-        if !hasNotch || expanded { inner.stroke() }
+        let corner: CGFloat = hasNotch ? 18 : r.height / 2
+        let path = NSBezierPath(roundedRect: r.insetBy(dx: 0.5, dy: 0.5), xRadius: corner, yRadius: corner)
+        let isLight = TB.isLight
+        (isLight ? NSColor.white.withAlphaComponent(0.72) : NSColor(srgbRed: 0.06, green: 0.07, blue: 0.10, alpha: 0.82)).setFill()
+        path.fill()
+        // Crisp outer border + Vilya-style top specular highlight.
+        (isLight ? NSColor.black.withAlphaComponent(0.12) : NSColor.white.withAlphaComponent(0.16)).setStroke()
+        path.lineWidth = 1; path.stroke()
+        let spec = NSBezierPath()
+        spec.move(to: NSPoint(x: corner, y: 1.5))
+        spec.line(to: NSPoint(x: r.width - corner, y: 1.5))
+        (isLight ? NSColor.white.withAlphaComponent(0.9) : NSColor.white.withAlphaComponent(0.22)).setStroke()
+        spec.lineWidth = 1; spec.stroke()
 
-        let headerH = hasNotch ? max(topInset, 30) : (expanded ? 30 : r.height)
-        let ink = NSColor.white
-        let dot = state.streaming ? TB.emerald : NSColor.white.withAlphaComponent(0.35)
-        let midY = headerH / 2
-        // Header: speed on the left wing, cost on the right wing (or one line when notch-less).
-        if hasNotch {
-            let wing = (r.width - notchWidth) / 2
-            dot.setFill(); NSBezierPath(ovalIn: NSRect(x: 16, y: midY - 3, width: 6, height: 6)).fill()
-            let s = attr(state.speed, 11, ink, .semibold)
-            s.draw(at: NSPoint(x: 28, y: midY - s.size().height / 2))
-            let c = attr(state.cost.isEmpty ? "idle" : state.cost, 11, state.cost.isEmpty ? NSColor.white.withAlphaComponent(0.5) : TB.amber, .medium)
-            c.draw(at: NSPoint(x: r.width - wing + (wing - c.size().width) / 2 + 6, y: midY - c.size().height / 2))
-        } else {
-            dot.setFill(); NSBezierPath(ovalIn: NSRect(x: 14, y: midY - 3, width: 6, height: 6)).fill()
-            let line = state.speed + (state.cost.isEmpty ? "" : " · " + state.cost)
-            let s = attr(line, 11, ink, .semibold)
-            s.draw(at: NSPoint(x: 26, y: midY - s.size().height / 2))
-        }
-        guard expanded else { return }
+        let cy = r.height / 2
+        let ink = isLight ? NSColor(srgbRed: 0.06, green: 0.09, blue: 0.16, alpha: 1) : NSColor(srgbRed: 0.96, green: 0.96, blue: 0.95, alpha: 1)
+        let muted = isLight ? NSColor(srgbRed: 0.39, green: 0.45, blue: 0.55, alpha: 1) : NSColor(srgbRed: 0.61, green: 0.61, blue: 0.65, alpha: 1)
 
-        // Flow strip: [app] o──o [LiteLLM] o──o [model]
-        let stripY = headerH + 22
-        let accent = TB.isLight ? NSColor(srgbRed: 0x85/255.0, green: 0x94/255.0, blue: 1, alpha: 1) : TB.accentText
-        let appText = attr(state.app ?? "No live app", 10.5, state.app == nil ? NSColor.white.withAlphaComponent(0.45) : ink)
-        let modelText = attr(state.model ?? "—", 10.5, NSColor.white.withAlphaComponent(0.85))
-        let pillText = attr("LiteLLM", 10.5, NSColor.white, .semibold)
-        let pillW = pillText.size().width + 22, pillH: CGFloat = 22
-        let cx = r.width / 2
-        let pill = NSRect(x: cx - pillW / 2, y: stripY - pillH / 2, width: pillW, height: pillH)
-        let pp = NSBezierPath(roundedRect: pill, xRadius: pillH / 2, yRadius: pillH / 2)
-        TB.accent.withAlphaComponent(0.9).setFill(); pp.fill()
-        accent.withAlphaComponent(0.6).setStroke(); pp.lineWidth = 1; pp.stroke()
-        pillText.draw(at: NSPoint(x: pill.minX + 11, y: stripY - pillText.size().height / 2))
-        let leftEnd = pill.minX - 8, rightStart = pill.maxX + 8
-        let aW = appText.size().width, mW = modelText.size().width
-        let aX = max(18, leftEnd - 70 - aW - 8)
-        appText.draw(at: NSPoint(x: aX, y: stripY - appText.size().height / 2))
-        modelText.draw(at: NSPoint(x: min(r.width - 18 - mW, rightStart + 70 + 8), y: stripY - modelText.size().height / 2))
-        func link(_ x0: CGFloat, _ x1: CGFloat) {
-            let p = NSBezierPath(); p.move(to: NSPoint(x: x0 + 4, y: stripY)); p.line(to: NSPoint(x: x1 - 4, y: stripY))
-            accent.setStroke(); p.lineWidth = 1.5; p.stroke()
-            for x in [x0, x1] {
-                let c = NSBezierPath(ovalIn: NSRect(x: x - 4, y: stripY - 4, width: 8, height: 8))
-                NSColor.black.setFill(); c.fill(); accent.setStroke(); c.lineWidth = 1.5; c.stroke()
-            }
-            if state.streaming {
-                let m = NSBezierPath(ovalIn: NSRect(x: (x0 + x1) / 2 - 2.5, y: stripY - 2.5, width: 5, height: 5))
-                TB.emerald.setFill(); m.fill()
+        // Glowing status orb
+        let orbColor = state.streaming ? TB.emerald : TB.accentText
+        let orbRect = NSRect(x: 14, y: cy - 4, width: 8, height: 8)
+        orbColor.withAlphaComponent(0.35).setFill()
+        NSBezierPath(ovalIn: orbRect.insetBy(dx: -2.5, dy: -2.5)).fill()
+        orbColor.setFill()
+        NSBezierPath(ovalIn: orbRect).fill()
+
+        // Left: live metric + cost + subtle peek
+        let metric = attr(state.speed + (state.cost.isEmpty ? "" : " · " + state.cost), 11.5, ink, .semibold)
+        metric.draw(at: NSPoint(x: 28, y: cy - metric.size().height / 2))
+
+        let peekStr = [state.app, state.model].compactMap { $0 }.joined(separator: " · ")
+        let rects = actionRects()
+        let divX = rects[0].minX - 10
+        if !peekStr.isEmpty {
+            let peekX = 28 + metric.size().width + 8
+            let maxW = divX - peekX - 8
+            if maxW > 40 {
+                let p = attr(peekStr, 10.5, muted, .regular)
+                p.draw(in: NSRect(x: peekX, y: cy - p.size().height / 2, width: maxW, height: 16))
             }
         }
-        link(aX + aW + 8 + 4, leftEnd)
-        link(rightStart, min(r.width - 18 - mW, rightStart + 70 + 8) - 8)
-        let hint = attr("Click to open dashboard  ⌘D", 9.5, NSColor.white.withAlphaComponent(0.4), .regular)
-        hint.draw(at: NSPoint(x: (r.width - hint.size().width) / 2, y: r.height - 20))
+
+        // Vilya vertical divider
+        let div = NSBezierPath()
+        div.move(to: NSPoint(x: divX, y: cy - 8))
+        div.line(to: NSPoint(x: divX, y: cy + 8))
+        (isLight ? NSColor.black.withAlphaComponent(0.12) : NSColor.white.withAlphaComponent(0.14)).setStroke()
+        div.lineWidth = 1; div.stroke()
+
+        // Right: 3 icon-only quick actions (Dashboard, Popover, Dock/Hide)
+        let icons = ["rectangle.grid.1x2", "chevron.down.circle", "menubar.arrow.up.rectangle"]
+        for (i, box) in rects.enumerated() {
+            if hoveredAction == i {
+                (isLight ? NSColor.black.withAlphaComponent(0.08) : NSColor.white.withAlphaComponent(0.12)).setFill()
+                NSBezierPath(roundedRect: box, xRadius: 6, yRadius: 6).fill()
+            }
+            if let img = NSImage(systemSymbolName: icons[i], accessibilityDescription: nil) {
+                let cfg = NSImage.SymbolConfiguration(pointSize: 11, weight: .medium).applying(.init(paletteColors: [ink]))
+                let tinted = img.withSymbolConfiguration(cfg) ?? img
+                let sz = tinted.size
+                tinted.draw(in: NSRect(x: box.midX - sz.width / 2, y: box.midY - sz.height / 2, width: sz.width, height: sz.height),
+                            from: .zero, operation: .sourceOver, fraction: hoveredAction == i ? 1.0 : 0.78)
+            }
+        }
     }
 }
 
@@ -8007,6 +8041,8 @@ final class NotchIslandController {
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         p.isMovable = false; p.hidesOnDeactivate = false
         view.onClick = { [weak self] in self?.app?.openDashboard() }
+        view.onPopover = { [weak self] in self?.app?.togglePopover(nil) }
+        view.onHide = { [weak self] in Config.defaults.set(false, forKey: Config.notchKey); self?.hide() }
         view.onHover = { [weak self] on in self?.setExpanded(on) }
         p.contentView = view
         panel = p
