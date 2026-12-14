@@ -7979,10 +7979,11 @@ final class NotchIslandView: NSView {
     var onHover: ((Bool) -> Void)?
 
     private var hoveredAction: Int = -1
+    private var isHovered = false
 
     override var isFlipped: Bool { true }
-    override func mouseExited(with event: NSEvent) { hoveredAction = -1; needsDisplay = true; onHover?(false) }
-    override func mouseEntered(with event: NSEvent) { onHover?(true) }
+    override func mouseExited(with event: NSEvent) { isHovered = false; hoveredAction = -1; needsDisplay = true; onHover?(false) }
+    override func mouseEntered(with event: NSEvent) { isHovered = true; needsDisplay = true; onHover?(true) }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -8013,7 +8014,7 @@ final class NotchIslandView: NSView {
         let idx = actionRects().firstIndex(where: { $0.contains(pt) }) ?? -1
         if idx != hoveredAction {
             hoveredAction = idx
-            let tips = ["Desktop Mode (Dashboard)", "Quick Popover", "Return to Menu Bar Pill"]
+            let tips = ["Desktop Mode (Dashboard)", "Open Quick Popover", "Dock to Menu Bar Pill"]
             toolTip = (0..<tips.count).contains(idx) ? tips[idx] : nil
             needsDisplay = true
         }
@@ -8066,27 +8067,35 @@ final class NotchIslandView: NSView {
         let corner: CGFloat = expanded ? 18 : r.height / 2
         let path = NSBezierPath(roundedRect: r.insetBy(dx: 1, dy: 1), xRadius: corner, yRadius: corner)
         let isLight = TB.isLight
-        (isLight ? NSColor.white.withAlphaComponent(0.82) : NSColor(srgbRed: 0.06, green: 0.07, blue: 0.10, alpha: 0.88)).setFill()
+        (isLight ? NSColor(srgbRed: 0.97, green: 0.98, blue: 0.99, alpha: 0.96)
+                 : NSColor(srgbRed: 0.055, green: 0.063, blue: 0.090, alpha: 0.96)).setFill()
         path.fill()
-        if expanded {
-            // Subtle prismatic/rainbow outline when drawer is dropped
+        if expanded || isHovered {
+            // Theme-matched prismatic outline on hover or when drawer is open
             NSGraphicsContext.saveGraphicsState()
             let strokePath = NSBezierPath(roundedRect: r.insetBy(dx: 1.2, dy: 1.2), xRadius: corner, yRadius: corner)
-            strokePath.lineWidth = 2.0
             let cgPath = strokePath.cgPath.copy(strokingWithWidth: 2.0, lineCap: .round, lineJoin: .round, miterLimit: 4)
             NSBezierPath(cgPath: cgPath).addClip()
-            let grad = NSGradient(colors: [
-                NSColor(srgbRed: 0.22, green: 0.74, blue: 0.97, alpha: 0.85),
-                NSColor(srgbRed: 0.51, green: 0.55, blue: 0.97, alpha: 0.85),
-                NSColor(srgbRed: 0.75, green: 0.52, blue: 0.99, alpha: 0.85),
-                NSColor(srgbRed: 0.96, green: 0.45, blue: 0.71, alpha: 0.85),
-                NSColor(srgbRed: 0.98, green: 0.75, blue: 0.14, alpha: 0.85),
-                NSColor(srgbRed: 0.20, green: 0.83, blue: 0.60, alpha: 0.85),
-            ])
-            grad?.draw(in: r, angle: 0)
+            let glowColors: [NSColor] = {
+                switch TB.theme {
+                case .ember:
+                    return [NSColor(srgbRed: 1.0, green: 0.70, blue: 0.28, alpha: 0.95),
+                            NSColor(srgbRed: 1.0, green: 0.84, blue: 0.20, alpha: 0.95),
+                            NSColor(srgbRed: 1.0, green: 0.50, blue: 0.31, alpha: 0.95)]
+                case .litellmLight:
+                    return [NSColor(srgbRed: 0.15, green: 0.39, blue: 0.92, alpha: 0.90),
+                            NSColor(srgbRed: 0.22, green: 0.74, blue: 0.97, alpha: 0.90),
+                            NSColor(srgbRed: 0.39, green: 0.40, blue: 0.95, alpha: 0.90)]
+                case .litellm:
+                    return [NSColor(srgbRed: 0.39, green: 0.40, blue: 0.95, alpha: 0.95),
+                            NSColor(srgbRed: 0.13, green: 0.83, blue: 0.93, alpha: 0.95),
+                            NSColor(srgbRed: 0.66, green: 0.33, blue: 0.97, alpha: 0.95)]
+                }
+            }()
+            NSGradient(colors: glowColors)?.draw(in: r, angle: 0)
             NSGraphicsContext.restoreGraphicsState()
         } else {
-            (isLight ? NSColor.black.withAlphaComponent(0.12) : NSColor.white.withAlphaComponent(0.16)).setStroke()
+            (isLight ? NSColor.black.withAlphaComponent(0.14) : NSColor.white.withAlphaComponent(0.18)).setStroke()
             path.lineWidth = 1; path.stroke()
         }
         let spec = NSBezierPath()
@@ -8151,7 +8160,7 @@ final class NotchIslandView: NSView {
         div.lineWidth = 1; div.stroke()
 
         // Right: 3 icon-only quick actions (Dashboard, Popover, Dock/Hide)
-        let icons = ["macwindow", "chevron.down.circle", "menubar.arrow.up.rectangle"]
+        let icons = ["macwindow.on.rectangle", "rectangle.expand.vertical", "menubar.dock.rectangle"]
         for (i, box) in rects.enumerated() {
             if hoveredAction == i {
                 (isLight ? NSColor.black.withAlphaComponent(0.08) : NSColor.white.withAlphaComponent(0.12)).setFill()
@@ -8162,7 +8171,7 @@ final class NotchIslandView: NSView {
                 let tinted = img.withSymbolConfiguration(cfg) ?? img
                 let sz = tinted.size
                 tinted.draw(in: NSRect(x: box.midX - sz.width / 2, y: box.midY - sz.height / 2, width: sz.width, height: sz.height),
-                            from: .zero, operation: .sourceOver, fraction: hoveredAction == i ? 1.0 : 0.78)
+                            from: .zero, operation: .sourceOver, fraction: hoveredAction == i ? 1.0 : 0.85, respectFlipped: true, hints: nil)
             }
         }
         guard expanded else { return }
@@ -8265,6 +8274,7 @@ final class NotchIslandController {
 
     private func hide() {
         timer?.invalidate(); timer = nil
+        app?.popoverController.popover.performClose(nil)
         panel?.orderOut(nil); panel = nil
         app?.item.isVisible = true
     }
