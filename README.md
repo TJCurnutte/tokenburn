@@ -18,7 +18,7 @@
 
 ⭐ If TokenBurn saves you from a surprise invoice, **[star the repo](https://github.com/TJCurnutte/tokenburn)** — it genuinely helps others find it.
 
-<img src="docs/app-menu.png" width="520" alt="TokenBurn's popover: a tokens-burned summary with stacked CoreGraphics bar chart, open AI apps, top models, LiteLLM connection status, and quick actions like Open Dashboard, Refresh, Copy, and Export CSV">
+<img src="docs/app-menu.png" width="520" alt="TokenBurn's popover: a tokens-burned summary with stacked CoreGraphics bar chart, open AI apps, top models, LiteLLM connection status, and a single-row action bar (Open Dashboard, Copy, Prefs, and a ⋯ menu)">
 
 </div>
 
@@ -61,8 +61,9 @@ One glance and you know: is this session a drip, a stream, or a firehose?
 | **Top models** | Top 5 most-used models for the selected period (proportional fill bars in Ember; `Model` / `Tokens` / `Spend` table in LiteLLM themes) |
 | **LiteLLM status** | Connection dot + poll age (full proxy URL and active local sources in tooltip) |
 | **Open Dashboard…** `⌘D` | Loopback-only dashboard (`127.0.0.1:48321`) with dual-axis charts, all retained apps & models, Direct API list price vs. actual spend, and CSV export |
-| **Refresh** `⌘R` / **Copy** `⌘C` | Flashes in place without closing the popover |
-| **Export CSV…** / **History File** | Your data, your file, whenever you want it |
+| **Refresh** `⌘R` (status-line icon) / **Copy** `⌘C` | Flashes in place without closing the popover |
+| **⋯ menu** → **Export CSV…** / **Quit** | Your data, your file, whenever you want it |
+| **Prefs…** `⌘,` | Theme, scope, spike alerts, notification settings, launch at login, and **Reveal History File** |
 | **Burn-spike alerts** | Local notification when uncached burn tops **200 tok/s & 3× 5m avg** OR **$/hr ≥ $5/hr**, naming the culprit app + model |
 | **Themes & Scope** | `Prefs…` (`⌘,`) → **Theme** (`Ember`, `LiteLLM Dark`, `LiteLLM Light`) and **Proxy Scope** (`All` or `Mine only`) |
 

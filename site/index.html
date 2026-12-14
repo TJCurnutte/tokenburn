@@ -201,23 +201,14 @@
                 <div class="pop-status">
                   <span class="sdot" aria-hidden="true"></span>
                   <span id="tbStatusLabel">LiteLLM</span> · polled <span id="tbPolled">0s</span> ago
+                  <button class="pb pb-icon pb-refresh" id="tbRefreshBtn" type="button" aria-label="Refresh (⌘R)" title="Refresh (⌘R)">↻</button>
                 </div>
 
                 <div class="pop-primary">
                   <button class="pb pb-amber" id="tbDashBtn" type="button">Open Dashboard…<span class="sc" aria-hidden="true">⌘D</span></button>
-                  <button class="pb" id="tbRefreshBtn" type="button">Refresh<span class="sc" aria-hidden="true">⌘R</span></button>
-                  <button class="pb" id="tbCopyBtn" type="button">Copy<span class="sc" aria-hidden="true">⌘C</span></button>
-                </div>
-                <div class="pop-util">
-                  <button class="pb pb-sm" type="button">Export CSV…</button>
-                  <button class="pb pb-sm" type="button">History File</button>
-                  <button class="pb pb-sm" type="button">Prefs…<span class="sc" aria-hidden="true">⌘,</span></button>
-                  <button class="pb pb-sm" type="button">Notifications…</button>
-                </div>
-                <div class="pop-util2">
-                  <button class="pb pb-sm pb-tog is-on" id="tbAlerts" type="button" aria-pressed="true"><span class="tick" aria-hidden="true">✓</span>Spike Alerts</button>
-                  <button class="pb pb-sm pb-tog is-on" id="tbLogin" type="button" aria-pressed="true"><span class="tick" aria-hidden="true">✓</span>Launch at Login</button>
-                  <button class="pb pb-sm pb-quit" type="button">Quit<span class="sc" aria-hidden="true">⌘Q</span></button>
+                  <button class="pb pb-icon" id="tbCopyBtn" type="button" aria-label="Copy summary (⌘C)" title="Copy (⌘C)">⧉</button>
+                  <button class="pb pb-icon" type="button" aria-label="Preferences (⌘,)" title="Prefs… (⌘,)">⚙</button>
+                  <button class="pb pb-icon" type="button" aria-label="More: Export CSV, Quit" title="Export CSV… · Quit TokenBurn">⋯</button>
                 </div>
               </div>
 
@@ -680,9 +671,9 @@
     var polled = 0;
     $("tbRefreshBtn").addEventListener("click", function () {
       var btn = $("tbRefreshBtn");
-      btn.childNodes[0].nodeValue = "Refreshing…";
+      btn.classList.add("is-spin");
       setTimeout(function () {
-        btn.childNodes[0].nodeValue = "Refresh";
+        btn.classList.remove("is-spin");
         polled = 0;
         $("tbPolled").textContent = "0s";
       }, 700);
@@ -695,19 +686,10 @@
         " · $" + p.burned.toFixed(2) + " · " + p.reqs + " reqs · top app: " + p.top;
       try { navigator.clipboard.writeText(text); } catch (err) { /* demo frame */ }
       var btn = $("tbCopyBtn");
-      btn.childNodes[0].nodeValue = "Copied!";
+      btn.textContent = "✓";
       setTimeout(function () {
-        btn.childNodes[0].nodeValue = "Copy";
+        btn.textContent = "⧉";
       }, 800);
-    });
-
-    // Toggle rows.
-    ["tbAlerts", "tbLogin"].forEach(function (id) {
-      var el = $(id);
-      el.addEventListener("click", function () {
-        var on = el.classList.toggle("is-on");
-        el.setAttribute("aria-pressed", on ? "true" : "false");
-      });
     });
 
     // Clock in the menu bar.

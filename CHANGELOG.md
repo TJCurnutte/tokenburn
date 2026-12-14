@@ -2,6 +2,15 @@
 
 All notable changes to TokenBurn are documented in this file.
 
+## [2.3] — 2026-12-14
+
+### Changed
+- **Decluttered popover footer:** collapsed 3 rows / 10 controls into **one row / 4 controls** — a wide `Open Dashboard… ⌘D` plus icon buttons `Copy` (`⌘C`), `Prefs…` (`⌘,`) and a `⋯` overflow menu holding `Export CSV…` and `Quit TokenBurn` (`⌘Q`).
+- **Inline Refresh:** `Refresh` (`⌘R`) is now an icon on the `LiteLLM · polled Xs ago` status line.
+- **`Prefs…` owns the rarely-used controls:** `Burn-spike alerts`, `Notification Settings…`, `Launch TokenBurn at login` and `Reveal History File` moved out of the popover into Preferences.
+- **Single-row `Open & live` chips:** chips never wrap to a second row; extra apps collapse into a `+N` chip whose tooltip lists the hidden apps. Streaming readouts are emerald.
+- Site demo, README and screenshots updated to match.
+
 ## [2.2] — 2026-12-14
 
 ### Added

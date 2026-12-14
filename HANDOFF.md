@@ -1,3 +1,10 @@
+# HANDOFF — TokenBurn v2.3 (2026-12-14, antigravity)
+
+**State:** v2.3 declutter shipped (see below). Popover footer is 1 row / 4 controls (`Open Dashboard…`, `Copy`, `Prefs…`, `⋯` menu with Export CSV + Quit); Refresh is an icon on the status line; Alerts/Notifications/Login/History live in Prefs; `Open & live` chips are single-row with `+N` overflow. Tests: `headline_check.py` 30/30, `ab_fixture_check.py` 4/4, `replay_check.py --check` 5/5. GUI click-through of `⋯` / Prefs was NOT automated — click-test once by hand.
+
+---
+(previous handoff, v2.2)
+
 # HANDOFF — TokenBurn `v2.2-cohort-fixes` (2026-12-14, antigravity)
 
 **State:** SHIPPED as v2.2 (2026-12-14): merged to `main`, `./build.sh --release` (app running v2.2), tagged `v2.2` + published GitHub Release, deployed Vercel prod (`tokenburn.neural-forge.io`), and verified via `./scripts/release-verify.sh --live`.

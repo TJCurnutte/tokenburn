@@ -828,7 +828,10 @@ code {
 .pop-status { display: flex; align-items: center; gap: 6px; font: 400 10.5px var(--mono); color: #8f8f98; margin-bottom: 8px; }
 .sdot { width: 6px; height: 6px; border-radius: 50%; background: #34d399; flex: none; }
 
-.pop-primary { display: grid; grid-template-columns: 1.75fr 1fr 0.9fr; gap: 5px; margin-bottom: 5px; }
+.pop-primary { display: grid; grid-template-columns: 1fr 34px 34px 34px; gap: 5px; margin-bottom: 2px; }
+.demo .pb-icon { padding: 0; justify-content: center; font-size: 14px; line-height: 1; }
+.demo .pb-refresh { margin-left: auto; width: 28px; height: 20px; font-size: 13px; }
+.demo .pb-refresh.is-spin { opacity: .5; }
 .pop-util { display: grid; grid-template-columns: repeat(4, auto); gap: 4px; margin-bottom: 5px; }
 .pop-util2 { display: grid; grid-template-columns: auto auto 1fr; gap: 5px; }
 .pop-util2 .pb-quit { justify-self: end; }
