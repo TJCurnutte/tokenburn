@@ -7998,14 +7998,15 @@ final class NotchIslandView: NSView {
     }
 
     private func actionRects() -> [NSRect] {
-        let r = bounds
-        let cy: CGFloat = 19
+        let g = Self.glowPad
+        let r = bounds.insetBy(dx: g, dy: g)
+        let cy: CGFloat = r.minY + 19
         let sz: CGFloat = 22
         let rightPad: CGFloat = 10
         return [
-            NSRect(x: r.width - rightPad - sz * 3 - 8, y: cy - sz / 2, width: sz, height: sz), // Dashboard
-            NSRect(x: r.width - rightPad - sz * 2 - 4, y: cy - sz / 2, width: sz, height: sz), // Popover
-            NSRect(x: r.width - rightPad - sz,          y: cy - sz / 2, width: sz, height: sz), // Dock/Hide
+            NSRect(x: r.maxX - rightPad - sz * 3 - 8, y: cy - sz / 2, width: sz, height: sz), // Dashboard
+            NSRect(x: r.maxX - rightPad - sz * 2 - 4, y: cy - sz / 2, width: sz, height: sz), // Popover
+            NSRect(x: r.maxX - rightPad - sz,          y: cy - sz / 2, width: sz, height: sz), // Dock/Hide
         ]
     }
 
@@ -8022,12 +8023,14 @@ final class NotchIslandView: NSView {
 
     private func drawerActionRects() -> [(id: String, rect: NSRect)] {
         guard expanded else { return [] }
-        let y = bounds.height - 34
+        let g = Self.glowPad
+        let r = bounds.insetBy(dx: g, dy: g)
+        let y = r.maxY - 34
         let labels = [("glow", "Glow"), ("alerts", "Alerts"), ("theme", "Theme"), ("copy", "Copy"), ("desktop", "Desktop"), ("pill", "Pill")]
         var out: [(String, NSRect)] = []
-        var x: CGFloat = 14
+        var x: CGFloat = r.minX + 14
         let gap: CGFloat = 6
-        let w = (bounds.width - 28 - gap * CGFloat(labels.count - 1)) / CGFloat(labels.count)
+        let w = (r.width - 28 - gap * CGFloat(labels.count - 1)) / CGFloat(labels.count)
         for (id, _) in labels {
             out.append((id, NSRect(x: x, y: y, width: w, height: 22)))
             x += w + gap
@@ -8038,7 +8041,7 @@ final class NotchIslandView: NSView {
     override func mouseDown(with event: NSEvent) {
         let pt = convert(event.locationInWindow, from: nil)
         let rects = actionRects()
-        if pt.y <= 38 {
+        if pt.y <= Self.glowPad + 38 {
             if rects[0].contains(pt) { onClick?(); return }
             if rects[1].contains(pt) { onPopover?(); return }
             if rects[2].contains(pt) { onHide?(); return }
@@ -8052,65 +8055,76 @@ final class NotchIslandView: NSView {
         onToggleDrawer?()
     }
 
+    static let glowPad: CGFloat = 14
     static func size(expanded: Bool, notchWidth: CGFloat, topInset: CGFloat, appCount: Int = 4) -> NSSize {
         let h = expanded ? CGFloat(44 + min(max(appCount, 1), 6) * 24 + 54) : 38
-        return NSSize(width: 460, height: h)
+        return NSSize(width: 460 + glowPad * 2, height: h + glowPad * 2)
     }
 
-    private func attr(_ s: String, _ size: CGFloat, _ color: NSColor, _ w: NSFont.Weight = .medium) -> NSAttributedString {
-        NSAttributedString(string: s, attributes: [.font: TB.mono(size, w), .foregroundColor: color])
+    private func attr(_ s: String, _ size: CGFloat, _ color: NSColor, _ w: NSFont.Weight = .medium, mono: Bool = false) -> NSAttributedString {
+        let f = mono ? NSFont.monospacedDigitSystemFont(ofSize: size, weight: w) : NSFont.systemFont(ofSize: size, weight: w)
+        return NSAttributedString(string: s, attributes: [.font: f, .foregroundColor: color])
     }
 
     override func draw(_ dirty: NSRect) {
-        let r = bounds
-        let hasNotch = notchWidth > 0
+        let g = Self.glowPad
+        let r = bounds.insetBy(dx: g, dy: g)
         let corner: CGFloat = expanded ? 18 : r.height / 2
-        let path = NSBezierPath(roundedRect: r.insetBy(dx: 1, dy: 1), xRadius: corner, yRadius: corner)
+        let path = NSBezierPath(roundedRect: r, xRadius: corner, yRadius: corner)
         let isLight = TB.isLight
-        (isLight ? NSColor(srgbRed: 0.97, green: 0.98, blue: 0.99, alpha: 0.96)
-                 : NSColor(srgbRed: 0.055, green: 0.063, blue: 0.090, alpha: 0.96)).setFill()
-        path.fill()
+        let glowColors: [NSColor] = {
+            switch TB.theme {
+            case .ember:
+                return [NSColor(srgbRed: 1.0, green: 0.70, blue: 0.28, alpha: 1.0),
+                        NSColor(srgbRed: 1.0, green: 0.86, blue: 0.28, alpha: 1.0),
+                        NSColor(srgbRed: 1.0, green: 0.48, blue: 0.28, alpha: 1.0)]
+            case .litellmLight:
+                // Blue-and-white gradient glow for LiteLLM Light
+                return [NSColor(srgbRed: 0.01, green: 0.09, blue: 0.75, alpha: 1.0),
+                        NSColor(srgbRed: 0.92, green: 0.96, blue: 1.00, alpha: 1.0),
+                        NSColor(srgbRed: 0.22, green: 0.74, blue: 0.97, alpha: 1.0),
+                        NSColor(srgbRed: 0.01, green: 0.09, blue: 0.75, alpha: 1.0)]
+            case .litellm:
+                return [NSColor(srgbRed: 0.39, green: 0.40, blue: 0.95, alpha: 1.0),
+                        NSColor(srgbRed: 0.13, green: 0.83, blue: 0.93, alpha: 1.0),
+                        NSColor(srgbRed: 0.66, green: 0.33, blue: 0.97, alpha: 1.0)]
+            }
+        }()
+        // Prominent outer halo around the capsule when hovered or expanded
+        NSGraphicsContext.saveGraphicsState()
+        let shadow = NSShadow()
         if expanded || isHovered {
-            // Theme-matched prismatic outline on hover or when drawer is open
+            shadow.shadowColor = glowColors[0].withAlphaComponent(isLight ? 0.55 : 0.70)
+            shadow.shadowBlurRadius = 14
+        } else {
+            shadow.shadowColor = NSColor.black.withAlphaComponent(isLight ? 0.18 : 0.45)
+            shadow.shadowBlurRadius = 8
+        }
+        shadow.shadowOffset = NSSize(width: 0, height: -2)
+        shadow.set()
+        (isLight ? NSColor(srgbRed: 0.97, green: 0.98, blue: 0.99, alpha: 0.97)
+                 : NSColor(srgbRed: 0.06, green: 0.07, blue: 0.10, alpha: 0.97)).setFill()
+        path.fill()
+        NSGraphicsContext.restoreGraphicsState()
+
+        if expanded || isHovered {
             NSGraphicsContext.saveGraphicsState()
-            let strokePath = NSBezierPath(roundedRect: r.insetBy(dx: 1.2, dy: 1.2), xRadius: corner, yRadius: corner)
-            let cgPath = strokePath.cgPath.copy(strokingWithWidth: 2.0, lineCap: .round, lineJoin: .round, miterLimit: 4)
+            let strokePath = NSBezierPath(roundedRect: r.insetBy(dx: 0.5, dy: 0.5), xRadius: corner, yRadius: corner)
+            let cgPath = strokePath.cgPath.copy(strokingWithWidth: 2.6, lineCap: .round, lineJoin: .round, miterLimit: 4)
             NSBezierPath(cgPath: cgPath).addClip()
-            let glowColors: [NSColor] = {
-                switch TB.theme {
-                case .ember:
-                    return [NSColor(srgbRed: 1.0, green: 0.70, blue: 0.28, alpha: 0.95),
-                            NSColor(srgbRed: 1.0, green: 0.84, blue: 0.20, alpha: 0.95),
-                            NSColor(srgbRed: 1.0, green: 0.50, blue: 0.31, alpha: 0.95)]
-                case .litellmLight:
-                    return [NSColor(srgbRed: 0.15, green: 0.39, blue: 0.92, alpha: 0.90),
-                            NSColor(srgbRed: 0.22, green: 0.74, blue: 0.97, alpha: 0.90),
-                            NSColor(srgbRed: 0.39, green: 0.40, blue: 0.95, alpha: 0.90)]
-                case .litellm:
-                    return [NSColor(srgbRed: 0.39, green: 0.40, blue: 0.95, alpha: 0.95),
-                            NSColor(srgbRed: 0.13, green: 0.83, blue: 0.93, alpha: 0.95),
-                            NSColor(srgbRed: 0.66, green: 0.33, blue: 0.97, alpha: 0.95)]
-                }
-            }()
-            NSGradient(colors: glowColors)?.draw(in: r, angle: 0)
+            NSGradient(colors: glowColors)?.draw(in: r.insetBy(dx: -2, dy: -2), angle: 0)
             NSGraphicsContext.restoreGraphicsState()
         } else {
             (isLight ? NSColor.black.withAlphaComponent(0.14) : NSColor.white.withAlphaComponent(0.18)).setStroke()
             path.lineWidth = 1; path.stroke()
         }
-        let spec = NSBezierPath()
-        spec.move(to: NSPoint(x: corner, y: 1.5))
-        spec.line(to: NSPoint(x: r.width - corner, y: 1.5))
-        (isLight ? NSColor.white.withAlphaComponent(0.9) : NSColor.white.withAlphaComponent(0.22)).setStroke()
-        spec.lineWidth = 1; spec.stroke()
-
-        let cy: CGFloat = 19
+        let cy: CGFloat = r.minY + 19
         let ink = isLight ? NSColor(srgbRed: 0.06, green: 0.09, blue: 0.16, alpha: 1) : NSColor(srgbRed: 0.96, green: 0.96, blue: 0.95, alpha: 1)
         let muted = isLight ? NSColor(srgbRed: 0.39, green: 0.45, blue: 0.55, alpha: 1) : NSColor(srgbRed: 0.61, green: 0.61, blue: 0.65, alpha: 1)
 
         // Glowing status orb
         let orbColor = state.streaming ? TB.emerald : TB.accentText
-        let orbRect = NSRect(x: 14, y: cy - 4, width: 8, height: 8)
+        let orbRect = NSRect(x: r.minX + 14, y: cy - 4, width: 8, height: 8)
         orbColor.withAlphaComponent(0.35).setFill()
         NSBezierPath(ovalIn: orbRect.insetBy(dx: -2.5, dy: -2.5)).fill()
         orbColor.setFill()
@@ -8118,10 +8132,10 @@ final class NotchIslandView: NSView {
 
         // Left: live metric + mini-sparkline + todaySpend + subtle peek
         let metricStr = state.speed + (state.cost.isEmpty ? "" : " · " + state.cost) + (state.todaySpend.isEmpty ? "" : " (" + state.todaySpend + ")")
-        let metric = attr(metricStr, 11.5, ink, .semibold)
-        metric.draw(at: NSPoint(x: 28, y: cy - metric.size().height / 2))
+        let metric = attr(metricStr, 12, ink, .semibold, mono: true)
+        metric.draw(at: NSPoint(x: r.minX + 28, y: cy - metric.size().height / 2))
 
-        var curX = 28 + metric.size().width + 8
+        var curX = r.minX + 28 + metric.size().width + 8
         let bars = state.sparkline
         if !bars.isEmpty {
             let maxV = max(bars.max() ?? 1, 1)
@@ -8176,19 +8190,19 @@ final class NotchIslandView: NSView {
         }
         guard expanded else { return }
         // Hairline divider under top bar
-        let hdiv = NSBezierPath(); hdiv.move(to: NSPoint(x: 14, y: 39)); hdiv.line(to: NSPoint(x: r.width - 14, y: 39))
+        let hdiv = NSBezierPath(); hdiv.move(to: NSPoint(x: r.minX + 14, y: r.minY + 39)); hdiv.line(to: NSPoint(x: r.maxX - 14, y: r.minY + 39))
         (isLight ? NSColor.black.withAlphaComponent(0.08) : NSColor.white.withAlphaComponent(0.10)).setStroke()
         hdiv.lineWidth = 1; hdiv.stroke()
 
         // Active apps list
-        var ry: CGFloat = 46
+        var ry: CGFloat = r.minY + 46
         for row in state.apps.prefix(6) {
             let dotC = row.streaming ? TB.emerald : TB.accentText
-            dotC.setFill(); NSBezierPath(ovalIn: NSRect(x: 16, y: ry + 6, width: 6, height: 6)).fill()
-            let nm = attr(row.name, 11, ink, .medium)
-            nm.draw(at: NSPoint(x: 28, y: ry + 2))
-            let dt = attr(row.detail, 10.5, muted, .regular)
-            dt.draw(at: NSPoint(x: r.width - 16 - dt.size().width, y: ry + 2))
+            dotC.setFill(); NSBezierPath(ovalIn: NSRect(x: r.minX + 16, y: ry + 6, width: 6, height: 6)).fill()
+            let nm = attr(row.name, 12, ink, .semibold)
+            nm.draw(at: NSPoint(x: r.minX + 28, y: ry + 2))
+            let dt = attr(row.detail, 11, muted, .medium, mono: true)
+            dt.draw(at: NSPoint(x: r.maxX - 16 - dt.size().width, y: ry + 2))
             ry += 24
         }
 
