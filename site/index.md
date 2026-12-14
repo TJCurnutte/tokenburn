@@ -27,7 +27,7 @@ TokenBurn shows your LiteLLM token usage live in the macOS menu bar: live tok/s 
 - Free and open source (MIT License): <https://github.com/TJCurnutte/tokenburn>
 - Requires macOS 13 or later (Apple silicon)
 - The whole app is one Swift file (`main.swift`); build with `./build.sh`
-- Current version: 2.2 Not notarized — see the Gatekeeper note on the site.
+- Current version: 2.3 Not notarized — see the Gatekeeper note on the site.
 
 ## Frequently asked questions
 
