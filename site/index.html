@@ -42,11 +42,22 @@ h1,h2{line-height:.99;letter-spacing:-.042em;text-wrap:balance}
 h1{font-size:min(17.3vw,224px);font-weight:730;padding-right:.055em}
 .hero p{font-size:clamp(17px,1.65vw,24px);letter-spacing:-.035em;margin:22px auto 27px;max-width:92%}
 .actions,.switch{justify-content:center}
-.actions{gap:26px}
-.actions a{gap:9px;font-size:16px;font-weight:550;letter-spacing:-.025em}
-.actions a:first-child{color:white;background:#0117be;border-radius:50px;padding:14px 24px}
-.actions a:first-child:hover{background:#0a0f32}
-.actions a:last-child:hover{color:#0117be}
+.cli{display:inline-flex;align-items:center;gap:10px;max-width:min(92vw,720px);margin:0 auto 18px;padding:6px 6px 6px 8px;background:#f5f7fb;border:1px solid #dfe3f0;border-radius:999px}
+.cli-tabs{display:inline-flex;background:#e8ecf6;border-radius:999px;padding:2px;flex-shrink:0}
+.cli-tabs button{font-size:12px;font-weight:600;color:#555866;padding:6px 12px;border-radius:999px;letter-spacing:-.01em}
+.cli-tabs button[aria-selected=true]{background:white;color:#080809;box-shadow:0 1px 3px #0001}
+.cli code{font-size:13px;color:#0a0f32;white-space:nowrap;overflow-x:auto;scrollbar-width:none;padding:0 6px;min-width:0}
+.cli code::-webkit-scrollbar{display:none}
+.cli-copy{flex-shrink:0;color:white;background:#0117be;border-radius:999px;padding:9px 18px;font-size:13.5px;font-weight:600;letter-spacing:-.015em}
+.cli-copy:hover{background:#0a0f32}
+.actions{gap:24px}
+.actions a{gap:7px;font-size:15px;font-weight:550;letter-spacing:-.02em;color:#474750}
+.actions a:hover{color:#0117be}
+.gk-tip{max-width:min(92vw,680px);margin:14px auto 0;padding:10px 14px;background:#f8f9fc;border:1px solid #dfe3f0;border-radius:14px;font-size:12.5px;color:#474750}
+.gk-tip[hidden]{display:none}
+.gk-tip button{display:inline-flex;align-items:center;gap:8px;max-width:100%;margin-top:6px;padding:6px 10px;background:white;border:1px solid #d5daea;border-radius:8px}
+.gk-tip button code{white-space:nowrap;overflow-x:auto;min-width:0;scrollbar-width:none;color:#0a0f32}
+.gk-tip button b{color:#0117be;flex-shrink:0;font-size:12px}
 .switch{margin:clamp(48px,5vw,80px) auto 22px;gap:clamp(16px,3vw,48px)}
 .switch button{font-size:14px;color:#626269;letter-spacing:-.02em;padding:10px 0;border-bottom:2px solid transparent;font-weight:550}
 .switch button[aria-pressed=true]{border-color:#0117be;color:#0117be}
@@ -117,7 +128,8 @@ footer p{margin-top:20px;font-size:12px}
 @media(prefers-reduced-motion:reduce){#intro,header button{display:none!important}}
 @media(max-width:720px){
 header{height:68px}.hero{padding-top:54px}.hero p{max-width:325px;text-wrap:balance}
-.actions{gap:18px}.actions a{font-size:14px}.actions a:first-child{padding:13px 17px}
+.cli{max-width:92vw;gap:6px;padding:5px}.cli-tabs button{padding:5px 9px;font-size:11.5px}.cli code{font-size:11.5px}.cli-copy{padding:8px 13px;font-size:12.5px}
+.actions{gap:18px}.actions a{font-size:14px}
 .switch{gap:0;justify-content:space-evenly}.switch button{font-size:12px;max-width:31%;line-height:1.25;padding:10px 4px}
 .screen{aspect-ratio:1.36;border-radius:16px 16px 0 0}.bar{font-size:2.45cqw;height:5.6cqw;gap:1em}.optional{display:none}
 .island{width:94%;top:15%}.window{width:96%;top:10%;height:88%}
@@ -148,9 +160,21 @@ if(new URLSearchParams(location.search).get('skipIntro')!=='1')replay();
 <section class="hero">
 <h1>TokenBurn</h1>
 <p>Live tok/s and $/hr for LiteLLM and AI harnesses.</p>
+<div class="cli" role="region" aria-label="Terminal install">
+<div class="cli-tabs" role="tablist" aria-label="Install method">
+<button type="button" role="tab" aria-selected="true" data-cmd="curl -fsSL https://tokenburn.neural-forge.io/install.sh | sh">curl</button>
+<button type="button" role="tab" aria-selected="false" data-cmd="brew install --cask TJCurnutte/tap/tokenburn">Homebrew</button>
+</div>
+<code id="cli-cmd">curl -fsSL https://tokenburn.neural-forge.io/install.sh | sh</code>
+<button type="button" class="cli-copy" id="cli-copy">Copy</button>
+</div>
 <div class="actions">
-<a href="downloads/TokenBurn.zip" download><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"><path d="M12 3v13m-5-5 5 5 5-5M4 16v5h16v-5"/></svg>Download for Mac</a>
+<a href="https://github.com/TJCurnutte/tokenburn/releases/latest/download/TokenBurn.zip" id="zip-dl"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"><path d="M12 3v13m-5-5 5 5 5-5M4 16v5h16v-5"/></svg>Download .zip</a>
 <a href="https://github.com/TJCurnutte/tokenburn">GitHub <svg width="16" height="16" viewBox="0 0 16 16" stroke="currentColor" fill="none" stroke-width="1.6"><path d="M2 14 14 2M3 2h11v11"/></svg></a>
+</div>
+<div class="gk-tip" id="gk-tip" hidden>
+<span>Direct <code>.zip</code> is ad-hoc signed — after moving to Applications, clear quarantine once:</span><br>
+<button type="button" id="gk-copy"><code>xattr -dr com.apple.quarantine /Applications/TokenBurn.app &amp;&amp; open /Applications/TokenBurn.app</code> <b>Copy</b></button>
 </div>
 <div class="switch" role="group" aria-label="Mac preview">
 <button aria-pressed="true">Floating Dynamic Island</button>
@@ -199,11 +223,11 @@ if(new URLSearchParams(location.search).get('skipIntro')!=='1')replay();
 <section class="wrap setup" id="setup">
 <div><h2>Get started</h2><p>Free &amp; open source · MIT · macOS 13+ · Universal (Apple silicon &amp; Intel)</p></div>
 <div><ol>
-<li>Unzip the download, move TokenBurn to Applications and open it.</li>
+<li>Install from GitHub Releases via Terminal — <code>curl -fsSL https://tokenburn.neural-forge.io/install.sh | sh</code> or <code>brew install --cask TJCurnutte/tap/tokenburn</code> (verifies SHA-256 and opens without Gatekeeper warnings).</li>
 <li>Open Preferences (⌘,). Enter your LiteLLM proxy URL and paste your <code>sk-...</code> API key (or pick an existing <code>.env</code> file).</li>
 <li>Click <strong>Test Connection</strong>, then <strong>Save</strong>.</li>
 </ol>
-<p>Version 2.5.1 is not notarized. On first launch, click <strong>Done</strong> on the macOS prompt and allow TokenBurn in <strong>System Settings → Privacy &amp; Security → Open Anyway</strong> (or run <code>xattr -dr com.apple.quarantine /Applications/TokenBurn.app</code>).</p>
+<p>Version 2.5.1 is not notarized. Installing via <code>curl</code> or Homebrew clears quarantine automatically; if you download the raw <code>.zip</code> in a browser, click <strong>Done</strong> on the macOS prompt and allow TokenBurn in <strong>System Settings → Privacy &amp; Security → Open Anyway</strong> (or run <code>xattr -dr com.apple.quarantine /Applications/TokenBurn.app</code>).</p>
 <details><summary>SHA-256 checksum</summary>
 <code id="sha-line">04e87c6ff66bcec38fb3a54be54296528ba0b9eda79ab06d63518d1f50fd7481</code>
 </details></div>
@@ -225,6 +249,19 @@ if(new URLSearchParams(location.search).get('skipIntro')!=='1')replay();
 </footer>
 <script>
 document.getElementById('replay').onclick=replay;
+const cliTabs=document.querySelectorAll('.cli-tabs button'),cliCmd=document.getElementById('cli-cmd'),cliCopy=document.getElementById('cli-copy');
+cliTabs.forEach(tab=>tab.onclick=()=>{
+ cliTabs.forEach(t=>t.setAttribute('aria-selected',String(t===tab)));
+ cliCmd.textContent=tab.dataset.cmd;
+ cliCopy.textContent='Copy';
+});
+cliCopy.onclick=()=>navigator.clipboard.writeText(cliCmd.textContent).then(()=>{cliCopy.textContent='Copied ✓';setTimeout(()=>cliCopy.textContent='Copy',1600)});
+const zipDl=document.getElementById('zip-dl'),gkTip=document.getElementById('gk-tip'),gkCopy=document.getElementById('gk-copy');
+if(zipDl)zipDl.onclick=()=>{gkTip.hidden=false};
+if(gkCopy)gkCopy.onclick=()=>{
+ const b=gkCopy.querySelector('b');
+ navigator.clipboard.writeText('xattr -dr com.apple.quarantine /Applications/TokenBurn.app && open /Applications/TokenBurn.app').then(()=>{b.textContent='Copied ✓';setTimeout(()=>b.textContent='Copy',1600)});
+};
 const buttons=document.querySelectorAll('.switch button');
 const modes=['.island','.pill','.window'].map(selector=>document.querySelector(selector));
 const [island,pill,win]=modes;

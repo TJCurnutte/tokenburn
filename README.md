@@ -75,10 +75,23 @@ One glance and you know: is this session a drip, a stream, or a firehose?
 
 ## 🚀 Quick Start
 
-1. [Download TokenBurn](https://tokenburn.neural-forge.io/downloads/TokenBurn.zip) → unzip → drag **TokenBurn** to **Applications** and open it (Universal binary: Apple Silicon & Intel, macOS 13.0+).
-   - **First launch (un-notarized open-source build):** Click **Done** on the macOS Gatekeeper prompt, then open **System Settings → Privacy & Security → Open Anyway** — or run `xattr -dr com.apple.quarantine /Applications/TokenBurn.app` in Terminal.
-2. Open **Prefs… (`⌘,`)** → enter your LiteLLM proxy URL (or leave blank to auto-discover from `LITELLM_BASE_URL` / `OPENAI_BASE_URL` / `ANTHROPIC_BASE_URL` / `~/.claude/settings.json`) and paste your `sk-...` API key directly (saves `0600` to `~/.config/tokenburn/.env`, or auto-discovers existing `.env` files).
-3. Click **Test Connection**, then **Save**. Done — the pill or Dynamic Island goes live immediately.
+**Option 1 — 1-Line Install from GitHub Releases (recommended, verifies SHA-256 & opens with zero Gatekeeper prompt):**
+```bash
+curl -fsSL https://tokenburn.neural-forge.io/install.sh | sh
+```
+
+**Option 2 — Homebrew Cask:**
+```bash
+brew install --cask TJCurnutte/tap/tokenburn
+```
+
+**Option 3 — Manual `.zip` Download:**
+1. [Download `TokenBurn.zip` from GitHub Releases](https://github.com/TJCurnutte/tokenburn/releases/latest/download/TokenBurn.zip) → unzip → drag **TokenBurn** to **Applications** (Universal binary: Apple Silicon & Intel, macOS 13.0+).
+   - **First launch (browser `.zip` downloads only):** Click **Done** on the macOS Gatekeeper prompt, then open **System Settings → Privacy & Security → Open Anyway** — or run `xattr -dr com.apple.quarantine /Applications/TokenBurn.app`.
+
+**Connect LiteLLM:**
+1. Open **Prefs… (`⌘,`)** → enter your LiteLLM proxy URL (or leave blank to auto-discover from `LITELLM_BASE_URL` / `OPENAI_BASE_URL` / `ANTHROPIC_BASE_URL` / `~/.claude/settings.json`) and paste your `sk-...` API key directly (saves `0600` to `~/.config/tokenburn/.env`, or auto-discovers existing `.env` files).
+2. Click **Test Connection**, then **Save**. Done — the pill or Dynamic Island goes live immediately.
 
 > **Using a non-admin LiteLLM virtual key?** If TokenBurn reports `HTTP 403 — virtual key needs get_spend_routes permission`, grant spend-log read access when generating or updating the key:
 > ```bash

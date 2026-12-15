@@ -180,6 +180,8 @@ do_release() {
   grep -q "badge/version-$VERSION-blue" README.md || die "release stamp missed: README.md version badge"
   echo "Release artifacts:"
   echo "  $ZIP (+ .sha256 + version.json)"
+  [ -f install.sh ] && cp install.sh site/install.sh
+  [ -x scripts/sync-homebrew-tap.sh ] && ./scripts/sync-homebrew-tap.sh || true
   echo "  site/index.html, site/sitemap.xml, site/index.md, site/llms.txt, README.md stamped v$VERSION ($TODAY)"
   ./scripts/release-verify.sh || die "scripts/release-verify.sh failed"
   TOKENBURN_BIN="$BIN" python3 tests/virtual_env_matrix.py >/dev/null || die "tests/virtual_env_matrix.py failed"

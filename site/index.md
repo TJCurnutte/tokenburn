@@ -13,9 +13,10 @@ TokenBurn shows your LiteLLM and local AI harness token usage live on macOS acro
 
 ## Install
 
-1. Download: <https://tokenburn.neural-forge.io/downloads/TokenBurn.zip>
-2. Unzip, move **TokenBurn** to **Applications**, and open it.
-   - **First launch (un-notarized open-source build):** Click **Done** on the macOS prompt, then go to **System Settings → Privacy & Security → Open Anyway** (or run `xattr -dr com.apple.quarantine /Applications/TokenBurn.app`).
+1. **1-Line Terminal Install (verifies SHA-256 from GitHub Releases, zero Gatekeeper prompt):**
+   `curl -fsSL https://tokenburn.neural-forge.io/install.sh | sh`
+   *(or via Homebrew: `brew install --cask TJCurnutte/tap/tokenburn`)*
+2. **Or manual `.zip` download:** <https://github.com/TJCurnutte/tokenburn/releases/latest/download/TokenBurn.zip> — unzip, move **TokenBurn** to **Applications**, and on first launch click **Done** → **System Settings → Privacy & Security → Open Anyway** (or run `xattr -dr com.apple.quarantine /Applications/TokenBurn.app`).
 3. In **Prefs… (`⌘,`)**, enter your LiteLLM proxy URL and paste your `sk-...` API key (or rely on automatic `.env` discovery).
 4. Click **Test Connection**, then **Save**.
 5. Verify the download with its SHA-256: <https://tokenburn.neural-forge.io/downloads/TokenBurn.zip.sha256>
