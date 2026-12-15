@@ -118,6 +118,8 @@ withApp { app in
           "no-spend accessibility omits the cost phrase")
     // Popover: brand + live rate pill header, summary card, models card, status strip,
     // and wired controls. The pill above is untouched by the v2.0 redesign.
+    check(app.applicationShouldTerminateAfterLastWindowClosed(NSApp) == false,
+          "closing last window (Prefs/Dashboard) must not terminate app")
     check(TBTheme.stored == .litellmLight, "default theme is LiteLLM Light")
     check(fgRuns(app.item.button?.attributedTitle)
         .contains { (text, color) in color == NSColor.systemBlue && text.hasPrefix("\u{26A1}\u{FE0E}") },

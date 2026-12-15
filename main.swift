@@ -6000,6 +6000,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         super.init()
     }
 
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
     private func isOffline(at now: Date) -> Bool {
         if let s = litellm.lastSuccess { return now.timeIntervalSince(s) > 10 }
         return true  // never succeeded
@@ -7002,6 +7004,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             _ = self.refresh()
             self.popoverController.content.update(self.popoverDisplay(self.liveRates(window: self.windowSpan())))
+            if themeChanged && !Config.defaults.bool(forKey: Config.notchKey) {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, !self.popoverController.isOpen else { return }
+                    self.togglePopover(nil)
+                }
+            }
             self.litellm.forcePoll()
             self.history.fetchIfNeeded()
         }

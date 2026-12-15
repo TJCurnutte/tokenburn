@@ -2,6 +2,11 @@
 
 All notable changes to TokenBurn are documented in this file.
 
+## [2.5.4] — 2026-12-15
+
+### Fixed
+- **Stay Running When Closing Preferences / Switching Themes:** Implemented `applicationShouldTerminateAfterLastWindowClosed(_:) -> false` on `AppDelegate` so closing `Prefs…` or the Expanded Dashboard never terminates TokenBurn, and automatically reopen the popover in the newly selected theme when saving a theme change.
+
 ## [2.5.3] — 2026-12-15
 
 ### Changed
