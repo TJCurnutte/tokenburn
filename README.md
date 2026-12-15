@@ -10,7 +10,7 @@
 
 [![macOS](https://img.shields.io/badge/macOS-13%2B%20Universal-black?logo=apple&logoColor=white)](https://tokenburn.neural-forge.io)
 [![Swift](https://img.shields.io/badge/Swift-5-orange?logo=swift&logoColor=white)](/main.swift)
-[![Version](https://img.shields.io/badge/version-2.5.6-blue)](https://tokenburn.neural-forge.io)
+[![Version](https://img.shields.io/badge/version-2.6.0-blue)](https://tokenburn.neural-forge.io)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](/LICENSE)
 [![Download](https://img.shields.io/badge/download-zip-success)](https://github.com/TJCurnutte/tokenburn/releases/latest/download/TokenBurn.zip)
 [![Stars](https://img.shields.io/github/stars/TJCurnutte/tokenburn?style=social)](https://github.com/TJCurnutte/tokenburn/stargazers)
@@ -86,7 +86,7 @@ brew install --cask TJCurnutte/tap/tokenburn
 ```
 *(No Homebrew? `curl -fsSL https://tokenburn.neural-forge.io/install.sh | sh`)*
 
-Press **`⌘,`** (Prefs) → enter your LiteLLM proxy URL and `sk-...` API key (or leave blank to auto-detect from `.env`) → **Save**.
+Press **`⌘,`** (Prefs) only if needed — TokenBurn **auto-detects** your LiteLLM URL & key from Factory Droid, Claude Code, Hermes, Codex, OpenCode, Continue, Aider, `.env`, or `~/.zshrc` (and runs cleanly in **Local-Only Mode** tracking Antigravity, Claude Code, and Codex when no proxy is configured).
 
 <details>
 <summary><b>Manual <code>.zip</code> download</b></summary>

@@ -139,14 +139,6 @@ enum Config {
         }
         return normHost(ahRaw) == normHost(bhRaw) && effPort(a) == effPort(b)
     }
-    private static func claudeSettingsProxyURL() -> String? {
-        let path = homeDir + "/.claude/settings.json"
-        guard let data = FileManager.default.contents(atPath: path),
-              let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-              let env = obj["env"] as? [String: Any],
-              let base = env["ANTHROPIC_BASE_URL"] as? String, !base.isEmpty else { return nil }
-        return base
-    }
     private static func normalizeProxyCandidate(_ raw: String) -> String? {
         let s = stripProxyEndpointSuffixes(raw)
         guard !s.isEmpty,
@@ -160,31 +152,424 @@ enum Config {
         }
         return s
     }
+
+    struct ProxyDiscovery {
+        let baseURL: String?
+        let apiKey: String?
+        let origin: String?
+        let hasExplicitLiteLLMKey: Bool
+    }
+
     private static let baseURLLock = NSLock()
-    private static var cachedBaseURL: (value: String, explicit: String, envPath: String, envMtime: Date?, claudeMtime: Date?)?
+    private static var _localDefaultAlive = false
+    static var localDefaultAlive: Bool {
+        get { baseURLLock.lock(); defer { baseURLLock.unlock() }; return _localDefaultAlive }
+        set {
+            baseURLLock.lock()
+            let changed = (_localDefaultAlive != newValue)
+            _localDefaultAlive = newValue
+            if changed { cachedDiscovery = nil }
+            baseURLLock.unlock()
+        }
+    }
+    private static var cachedDiscovery: (result: ProxyDiscovery, checkedAt: TimeInterval, home: String, explicitURL: String, explicitEnv: String)?
+
+    private static var dotenvCandidates: [String] {
+        let home = homeDir
+        return [
+            home + "/.config/tokenburn/.env",
+            home + "/.litellm/.env",
+            home + "/.config/litellm/.env",
+            home + "/litellm/.env",
+            home + "/.env",
+            home + "/.hermes/.env"
+        ]
+    }
+
+    private static var shellProfileCandidates: [String] {
+        let home = homeDir
+        return [
+            home + "/.zshrc",
+            home + "/.zprofile",
+            home + "/.bashrc",
+            home + "/.bash_profile"
+        ]
+    }
+
+    /// Resolves a raw token/key value from a harness config file, expanding `$VAR` or `${VAR}`
+    /// references against process env, `.env` files, and static shell profile exports without
+    /// executing a shell. Rejects unexpanded `$...` placeholders.
+    private static func resolveKeyCandidate(_ raw: String?, files: [String]) -> String? {
+        guard var s = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !s.isEmpty else { return nil }
+        if (s.hasPrefix("\"") && s.hasSuffix("\"")) || (s.hasPrefix("'") && s.hasSuffix("'")), s.count >= 2 {
+            s = String(s.dropFirst().dropLast()).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        guard !s.isEmpty else { return nil }
+        if s.hasPrefix("$") {
+            var varName = String(s.dropFirst())
+            if varName.hasPrefix("{") && varName.hasSuffix("}") && varName.count >= 2 {
+                varName = String(varName.dropFirst().dropLast())
+            }
+            let validName = !varName.isEmpty && varName.unicodeScalars.allSatisfy {
+                ($0.value >= 0x30 && $0.value <= 0x39) || ($0.value >= 0x41 && $0.value <= 0x5A)
+                || ($0.value >= 0x61 && $0.value <= 0x7A) || $0.value == 0x5F
+            }
+            guard validName else { return nil }
+            if let envVal = ProcessInfo.processInfo.environment[varName]?.trimmingCharacters(in: .whitespacesAndNewlines), !envVal.isEmpty {
+                return envVal
+            }
+            for f in files {
+                if let val = envValue([varName], from: f) { return val }
+            }
+            return nil
+        }
+        return s
+    }
+
+    private static func discoverFromClaude(home: String, lookupFiles: [String]) -> (url: String, key: String?, origin: String)? {
+        let path = home + "/.claude/settings.json"
+        guard let data = FileManager.default.contents(atPath: path),
+              let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let env = obj["env"] as? [String: Any],
+              let rawBase = env["ANTHROPIC_BASE_URL"] as? String,
+              let url = normalizeProxyCandidate(rawBase) else { return nil }
+        let rawKey = (env["ANTHROPIC_AUTH_TOKEN"] as? String) ?? (env["ANTHROPIC_API_KEY"] as? String)
+        return (url, resolveKeyCandidate(rawKey, files: lookupFiles), "~/.claude/settings.json")
+    }
+
+    private static func discoverFromFactory(home: String, lookupFiles: [String]) -> (url: String, key: String?, origin: String)? {
+        for rel in ["/.factory/settings.json", "/.factory/config.json"] {
+            let path = home + rel
+            guard let data = FileManager.default.contents(atPath: path),
+                  let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+                  let models = obj["customModels"] as? [[String: Any]] else { continue }
+            for m in models {
+                let rawBase = (m["baseUrl"] as? String) ?? (m["base_url"] as? String) ?? ""
+                guard let url = normalizeProxyCandidate(rawBase) else { continue }
+                let rawKey = (m["apiKey"] as? String) ?? (m["api_key"] as? String)
+                return (url, resolveKeyCandidate(rawKey, files: lookupFiles), "~" + rel)
+            }
+        }
+        return nil
+    }
+
+    private static func discoverFromHermes(home: String, lookupFiles: [String]) -> (url: String, key: String?, origin: String)? {
+        let path = home + "/.hermes/config.yaml"
+        if let attrs = try? FileManager.default.attributesOfItem(atPath: path),
+           let n = (attrs[.size] as? NSNumber)?.intValue, n > 2_000_000 { return nil }
+        guard let text = try? String(contentsOfFile: path, encoding: .utf8) else { return nil }
+        var pendingURL: String?
+        var pendingKey: String?
+        func parseYAMLVal(_ line: String, after key: String) -> String? {
+            guard line.hasPrefix(key) else { return nil }
+            var rest = String(line.dropFirst(key.count)).trimmingCharacters(in: .whitespaces)
+            guard rest.hasPrefix(":") else { return nil }
+            rest = String(rest.dropFirst()).trimmingCharacters(in: .whitespaces)
+            if let q = rest.first, q == "\"" || q == "'" {
+                rest.removeFirst()
+                if let end = rest.firstIndex(of: q) { rest = String(rest[..<end]) }
+            } else if let c = rest.range(of: " #") ?? rest.range(of: "\t#") {
+                rest = String(rest[..<c.lowerBound]).trimmingCharacters(in: .whitespaces)
+            }
+            return rest.isEmpty ? nil : rest
+        }
+        for raw in text.components(separatedBy: .newlines) {
+            var line = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            if line.isEmpty || line.hasPrefix("#") { continue }
+            if line.hasPrefix("- ") { line = String(line.dropFirst(2)).trimmingCharacters(in: .whitespaces) }
+            if let u = parseYAMLVal(line, after: "base_url") ?? parseYAMLVal(line, after: "api_base") {
+                if let prev = pendingURL, let pk = pendingKey {
+                    return (prev, pk, "~/.hermes/config.yaml")
+                }
+                pendingURL = normalizeProxyCandidate(u)
+                if let valid = pendingURL, let pk = pendingKey {
+                    return (valid, pk, "~/.hermes/config.yaml")
+                }
+            } else if let k = parseYAMLVal(line, after: "api_key") {
+                let resolved = resolveKeyCandidate(k, files: lookupFiles)
+                if let valid = pendingURL, resolved != nil {
+                    return (valid, resolved, "~/.hermes/config.yaml")
+                }
+                pendingKey = resolved
+            }
+        }
+        if let valid = pendingURL { return (valid, pendingKey, "~/.hermes/config.yaml") }
+        return nil
+    }
+
+    private static func discoverFromCodex(home: String, lookupFiles: [String]) -> (url: String, key: String?, origin: String)? {
+        let path = home + "/.codex/config.toml"
+        if let attrs = try? FileManager.default.attributesOfItem(atPath: path),
+           let n = (attrs[.size] as? NSNumber)?.intValue, n > 1_000_000 { return nil }
+        guard let text = try? String(contentsOfFile: path, encoding: .utf8) else { return nil }
+        var secURL: String?
+        var secKey: String?
+        var secEnvKey: String?
+        func finalizeSection() -> (url: String, key: String?, origin: String)? {
+            guard let u = secURL else { return nil }
+            let k = secKey ?? secEnvKey.flatMap { resolveKeyCandidate("$" + $0, files: lookupFiles) }
+            return (u, k, "~/.codex/config.toml")
+        }
+        for raw in text.components(separatedBy: .newlines) {
+            let line = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            if line.isEmpty || line.hasPrefix("#") { continue }
+            if line.hasPrefix("[") && line.hasSuffix("]") {
+                if let hit = finalizeSection() { return hit }
+                secURL = nil; secKey = nil; secEnvKey = nil
+                continue
+            }
+            guard let eq = line.firstIndex(of: "=") else { continue }
+            let lhs = line[..<eq].trimmingCharacters(in: .whitespaces)
+            var rhs = String(line[line.index(after: eq)...]).trimmingCharacters(in: .whitespaces)
+            if let q = rhs.first, q == "\"" || q == "'" {
+                rhs.removeFirst()
+                if let end = rhs.firstIndex(of: q) { rhs = String(rhs[..<end]) }
+            } else if let c = rhs.range(of: " #") ?? rhs.range(of: "\t#") {
+                rhs = String(rhs[..<c.lowerBound]).trimmingCharacters(in: .whitespaces)
+            }
+            if lhs == "base_url" { secURL = normalizeProxyCandidate(rhs) }
+            else if lhs == "api_key" { secKey = resolveKeyCandidate(rhs, files: lookupFiles) }
+            else if lhs == "env_key" && !rhs.isEmpty { secEnvKey = rhs }
+        }
+        return finalizeSection()
+    }
+
+    private static func discoverFromOtherHarnesses(home: String, lookupFiles: [String]) -> (url: String, key: String?, origin: String)? {
+        // OpenCode (~/.config/opencode/opencode.json)
+        let ocPath = home + "/.config/opencode/opencode.json"
+        if let data = FileManager.default.contents(atPath: ocPath),
+           let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+           let providers = obj["provider"] as? [String: Any] {
+            for (_, val) in providers {
+                guard let p = val as? [String: Any],
+                      let opts = p["options"] as? [String: Any],
+                      let rawBase = (opts["baseURL"] as? String) ?? (opts["baseUrl"] as? String),
+                      let url = normalizeProxyCandidate(rawBase) else { continue }
+                let key = resolveKeyCandidate(opts["apiKey"] as? String, files: lookupFiles)
+                return (url, key, "~/.config/opencode/opencode.json")
+            }
+        }
+        // Continue (~/.continue/config.json)
+        let contPath = home + "/.continue/config.json"
+        if let data = FileManager.default.contents(atPath: contPath),
+           let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+           let models = obj["models"] as? [[String: Any]] {
+            for m in models {
+                guard let rawBase = (m["apiBase"] as? String) ?? (m["baseUrl"] as? String),
+                      let url = normalizeProxyCandidate(rawBase) else { continue }
+                let key = resolveKeyCandidate(m["apiKey"] as? String, files: lookupFiles)
+                return (url, key, "~/.continue/config.json")
+            }
+        }
+        // Aider (~/.aider.conf.yml)
+        let aiderPath = home + "/.aider.conf.yml"
+        if let rawBase = envValue(["openai-api-base"], from: aiderPath) ?? yamlSimpleValue("openai-api-base", from: aiderPath),
+           let url = normalizeProxyCandidate(rawBase) {
+            let rawKey = envValue(["openai-api-key"], from: aiderPath) ?? yamlSimpleValue("openai-api-key", from: aiderPath)
+            return (url, resolveKeyCandidate(rawKey, files: lookupFiles), "~/.aider.conf.yml")
+        }
+        return nil
+    }
+
+    private static func yamlSimpleValue(_ key: String, from path: String) -> String? {
+        if let attrs = try? FileManager.default.attributesOfItem(atPath: path),
+           let n = (attrs[.size] as? NSNumber)?.intValue, n > 1_000_000 { return nil }
+        guard let text = try? String(contentsOfFile: path, encoding: .utf8) else { return nil }
+        for raw in text.components(separatedBy: .newlines) {
+            let line = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard line.hasPrefix(key) else { continue }
+            var rest = String(line.dropFirst(key.count)).trimmingCharacters(in: .whitespaces)
+            guard rest.hasPrefix(":") else { continue }
+            rest = String(rest.dropFirst()).trimmingCharacters(in: .whitespaces)
+            if let q = rest.first, q == "\"" || q == "'" {
+                rest.removeFirst()
+                if let end = rest.firstIndex(of: q) { rest = String(rest[..<end]) }
+            }
+            if !rest.isEmpty { return rest }
+        }
+        return nil
+    }
+
+    static func proxyDiscovery() -> ProxyDiscovery {
+        let now = ProcessInfo.processInfo.systemUptime
+        let home = homeDir
+        let explicitURL = (defaults.string(forKey: "baseURL") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let explicitEnv = (defaults.string(forKey: "envFile") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+
+        baseURLLock.lock()
+        if let c = cachedDiscovery,
+           c.home == home, c.explicitURL == explicitURL, c.explicitEnv == explicitEnv,
+           (now - c.checkedAt) < 2.0 {
+            let res = c.result
+            baseURLLock.unlock()
+            return res
+        }
+        baseURLLock.unlock()
+
+        let procEnv = ProcessInfo.processInfo.environment
+        let dotenvs = explicitEnv.isEmpty ? dotenvCandidates : [expandPath(explicitEnv)] + dotenvCandidates
+        let shells = shellProfileCandidates
+        let allLookupFiles = dotenvs + shells
+
+        func firstEnv(_ names: Set<String>, in files: [String]) -> (val: String, file: String)? {
+            for f in files {
+                if let v = envValue(names, from: f) { return (v, f) }
+            }
+            return nil
+        }
+
+        // 1. Explicit LiteLLM key (from explicit envFile, process env, .env files, or shell profiles)
+        var explicitLiteLLMKey: String?
+        if !explicitEnv.isEmpty {
+            explicitLiteLLMKey = keyFromFile(expandPath(explicitEnv))
+                ?? procEnv["LITELLM_API_KEY"]
+                ?? procEnv["LITELLM_MASTER_KEY"]
+        } else {
+            explicitLiteLLMKey = procEnv["LITELLM_API_KEY"]
+                ?? procEnv["LITELLM_MASTER_KEY"]
+                ?? firstEnv(["LITELLM_API_KEY", "LITELLM_MASTER_KEY"], in: dotenvs)?.val
+                ?? firstEnv(["LITELLM_API_KEY", "LITELLM_MASTER_KEY"], in: shells)?.val
+        }
+
+        // 2. Discover proxy baseURL + paired key across env, .env, AI harnesses, and shell profiles
+        var foundURL: String?
+        var pairedKey: String?
+        var foundOrigin: String?
+
+        // 2a. Explicit LITELLM_BASE_URL / LITELLM_PROXY_URL in process env or .env files
+        let rawLiteURL = procEnv["LITELLM_BASE_URL"]
+            ?? procEnv["LITELLM_PROXY_URL"]
+            ?? firstEnv(["LITELLM_BASE_URL", "LITELLM_PROXY_URL"], in: dotenvs)?.val
+        if let raw = rawLiteURL?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
+            let trimmed = stripProxyEndpointSuffixes(raw)
+            if let comps = URLComponents(string: trimmed),
+               let sc = comps.scheme?.lowercased(), (sc == "http" || sc == "https"),
+               !(comps.host ?? "").isEmpty {
+                foundURL = trimmed
+                foundOrigin = "LITELLM_BASE_URL"
+            }
+        }
+
+        // 2b. Non-direct OPENAI_BASE_URL / ANTHROPIC_BASE_URL in process env or .env files
+        if foundURL == nil {
+            let envOpenAI = procEnv["OPENAI_BASE_URL"] ?? firstEnv(["OPENAI_BASE_URL"], in: dotenvs)?.val
+            if let raw = envOpenAI, let norm = normalizeProxyCandidate(raw) {
+                foundURL = norm
+                pairedKey = procEnv["OPENAI_API_KEY"] ?? firstEnv(["OPENAI_API_KEY"], in: dotenvs)?.val
+                foundOrigin = "OPENAI_BASE_URL"
+            }
+        }
+        if foundURL == nil {
+            let envAnth = procEnv["ANTHROPIC_BASE_URL"] ?? firstEnv(["ANTHROPIC_BASE_URL"], in: dotenvs)?.val
+            if let raw = envAnth, let norm = normalizeProxyCandidate(raw) {
+                foundURL = norm
+                pairedKey = procEnv["ANTHROPIC_AUTH_TOKEN"] ?? procEnv["ANTHROPIC_API_KEY"]
+                    ?? firstEnv(["ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY"], in: dotenvs)?.val
+                foundOrigin = "ANTHROPIC_BASE_URL"
+            }
+        }
+
+        // 2c. AI Harnesses: Claude Code, Factory Droid, Hermes, Codex, OpenCode, Continue, Aider
+        let harnessDiscoveries: [() -> (url: String, key: String?, origin: String)?] = [
+            { discoverFromClaude(home: home, lookupFiles: allLookupFiles) },
+            { discoverFromFactory(home: home, lookupFiles: allLookupFiles) },
+            { discoverFromHermes(home: home, lookupFiles: allLookupFiles) },
+            { discoverFromCodex(home: home, lookupFiles: allLookupFiles) },
+            { discoverFromOtherHarnesses(home: home, lookupFiles: allLookupFiles) }
+        ]
+        if foundURL == nil {
+            for probe in harnessDiscoveries {
+                if let hit = probe() {
+                    foundURL = hit.url
+                    pairedKey = hit.key
+                    foundOrigin = hit.origin
+                    break
+                }
+            }
+        } else if explicitLiteLLMKey == nil && pairedKey == nil {
+            // URL was set via LITELLM_BASE_URL without a .env key: borrow matching harness key if pointing at same proxy!
+            for probe in harnessDiscoveries {
+                if let hit = probe(), let k = hit.key, let u = foundURL, isSameProxyEndpoint(hit.url, as: u) {
+                    pairedKey = k
+                    break
+                }
+            }
+        }
+
+        // 2d. macOS Shell Profiles (~/.zshrc, ~/.zprofile, ~/.bashrc, ~/.bash_profile) for GUI launches
+        if foundURL == nil {
+            if let raw = firstEnv(["LITELLM_BASE_URL", "LITELLM_PROXY_URL"], in: shells)?.val {
+                let trimmed = stripProxyEndpointSuffixes(raw)
+                if let comps = URLComponents(string: trimmed),
+                   let sc = comps.scheme?.lowercased(), (sc == "http" || sc == "https"),
+                   !(comps.host ?? "").isEmpty {
+                    foundURL = trimmed
+                    foundOrigin = "shell profile"
+                }
+            }
+        }
+        if foundURL == nil {
+            if let hit = firstEnv(["OPENAI_BASE_URL"], in: shells), let norm = normalizeProxyCandidate(hit.val) {
+                foundURL = norm
+                pairedKey = firstEnv(["OPENAI_API_KEY"], in: shells)?.val
+                foundOrigin = (hit.file as NSString).lastPathComponent
+            }
+        }
+        if foundURL == nil {
+            if let hit = firstEnv(["ANTHROPIC_BASE_URL"], in: shells), let norm = normalizeProxyCandidate(hit.val) {
+                foundURL = norm
+                pairedKey = firstEnv(["ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY"], in: shells)?.val
+                foundOrigin = (hit.file as NSString).lastPathComponent
+            }
+        }
+
+        // 3. Final key selection: never send a bare direct OPENAI_API_KEY to unconfigured localhost:4000!
+        let proxyIntended = !explicitURL.isEmpty || foundURL != nil || explicitLiteLLMKey != nil
+        let finalKey: String?
+        if !explicitEnv.isEmpty {
+            finalKey = explicitLiteLLMKey
+                ?? (proxyIntended ? (pairedKey ?? procEnv["OPENAI_API_KEY"] ?? envValue(["OPENAI_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY"], from: expandPath(explicitEnv))) : nil)
+        } else if let lk = explicitLiteLLMKey {
+            finalKey = lk
+        } else if let pk = pairedKey {
+            finalKey = pk
+        } else if proxyIntended {
+            finalKey = procEnv["OPENAI_API_KEY"]
+                ?? procEnv["ANTHROPIC_AUTH_TOKEN"]
+                ?? procEnv["ANTHROPIC_API_KEY"]
+                ?? firstEnv(["OPENAI_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY"], in: allLookupFiles)?.val
+        } else {
+            finalKey = nil
+        }
+
+        let res = ProxyDiscovery(
+            baseURL: foundURL,
+            apiKey: finalKey,
+            origin: foundOrigin,
+            hasExplicitLiteLLMKey: explicitLiteLLMKey != nil
+        )
+        baseURLLock.lock()
+        cachedDiscovery = (res, now, home, explicitURL, explicitEnv)
+        baseURLLock.unlock()
+        return res
+    }
+
+    /// True when the user configured a LiteLLM proxy OR TokenBurn auto-discovered one from
+    /// any AI harness / env / shell profile (or detected a live local LiteLLM on :4000).
+    /// When false, TokenBurn runs in zero-error Local-Only Mode tracking local AI harnesses.
+    static var hasConfiguredProxy: Bool {
+        let explicit = (defaults.string(forKey: "baseURL") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if !explicit.isEmpty { return true }
+        let d = proxyDiscovery()
+        return d.baseURL != nil || d.hasExplicitLiteLLMKey || localDefaultAlive
+    }
+
+    static var discoveredOrigin: String? {
+        proxyDiscovery().origin
+    }
 
     static var autoDetectedBaseURL: String {
-        let envFallback = (envValue(["LITELLM_BASE_URL", "LITELLM_PROXY_URL"], from: envFile)
-            ?? ProcessInfo.processInfo.environment["LITELLM_BASE_URL"]
-            ?? ProcessInfo.processInfo.environment["LITELLM_PROXY_URL"]
-            ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        if !envFallback.isEmpty {
-            let trimmed = stripProxyEndpointSuffixes(envFallback)
-            let comps = URLComponents(string: trimmed)
-            let ok = (comps?.scheme?.lowercased() == "http" || comps?.scheme?.lowercased() == "https")
-                     && !(comps?.host ?? "").isEmpty
-            if ok { return trimmed }
-        }
-        let proxyCandidates = [
-            envValue(["OPENAI_BASE_URL", "ANTHROPIC_BASE_URL"], from: envFile),
-            ProcessInfo.processInfo.environment["OPENAI_BASE_URL"],
-            ProcessInfo.processInfo.environment["ANTHROPIC_BASE_URL"],
-            claudeSettingsProxyURL()
-        ]
-        for raw in proxyCandidates {
-            if let r = raw, let norm = normalizeProxyCandidate(r) { return norm }
-        }
-        return defaultBaseURL
+        proxyDiscovery().baseURL ?? defaultBaseURL
     }
 
     static var baseURL: String {
@@ -196,21 +581,7 @@ enum Config {
                      && !(comps?.host ?? "").isEmpty
             return ok ? trimmed : defaultBaseURL
         }
-        let ef = envFile
-        let envMtime = (try? FileManager.default.attributesOfItem(atPath: ef))?[.modificationDate] as? Date
-        let claudeMtime = (try? FileManager.default.attributesOfItem(atPath: homeDir + "/.claude/settings.json"))?[.modificationDate] as? Date
-        baseURLLock.lock()
-        if let c = cachedBaseURL, c.explicit == explicit, c.envPath == ef, c.envMtime == envMtime, c.claudeMtime == claudeMtime {
-            let val = c.value
-            baseURLLock.unlock()
-            return val
-        }
-        baseURLLock.unlock()
-        let resolved = autoDetectedBaseURL
-        baseURLLock.lock()
-        cachedBaseURL = (resolved, explicit, ef, envMtime, claudeMtime)
-        baseURLLock.unlock()
-        return resolved
+        return autoDetectedBaseURL
     }
 
     /// Validates a user-entered base URL. Returns the canonical string to store
@@ -403,45 +774,14 @@ enum Config {
     /// Longest per-source label stored (aliases/UA products can be long; the menu truncates).
     static let maxSourceLabelChars = 64
 
-    private static var cachedKey: (value: String?, mtime: Date, size: Int)?
-
-    /// Force the next apiKey() call to re-read the env file even if its mtime looks unchanged
-    /// (mtime granularity is coarse on some filesystems, and the file may be swapped
-    /// atomically with a preserved timestamp). Called when the server rejects the key.
-    ///
-    /// Thread-safe: the 401/403 handlers run on URLSession completion queues, while
-    /// apiKey() reads/writes cachedKey on the main thread. The cache is main-confined,
-    /// so off-main callers hop to the main queue; a main-thread caller (Preferences)
-    /// clears synchronously so a follow-up forcePoll in the same call re-reads at once.
     static func invalidateKeyCache() {
         baseURLLock.lock()
-        cachedBaseURL = nil
+        cachedDiscovery = nil
         baseURLLock.unlock()
-        if Thread.isMainThread {
-            cachedKey = nil
-        } else {
-            DispatchQueue.main.async { cachedKey = nil }
-        }
     }
 
     static func apiKey() -> String? {
-        // Re-read only when the env file changes (mtime+size cache); used every second.
-        // Shares keyFromFile() with Preferences validation, so a file the connection test
-        // accepts (export prefix, quotes, comments) is the same file the poller reads.
-        if let attrs = try? FileManager.default.attributesOfItem(atPath: envFile),
-           let mtime = attrs[.modificationDate] as? Date {
-            let size = (attrs[.size] as? NSNumber)?.intValue ?? -1
-            if let cached = cachedKey, cached.mtime == mtime, cached.size == size { return cached.value }
-            let resolved = keyFromFile(envFile)
-                ?? ProcessInfo.processInfo.environment["LITELLM_API_KEY"]
-                ?? ProcessInfo.processInfo.environment["LITELLM_MASTER_KEY"]
-                ?? ProcessInfo.processInfo.environment["OPENAI_API_KEY"]
-            cachedKey = (resolved, mtime, size)
-            return resolved
-        }
-        return ProcessInfo.processInfo.environment["LITELLM_API_KEY"]
-            ?? ProcessInfo.processInfo.environment["LITELLM_MASTER_KEY"]
-            ?? ProcessInfo.processInfo.environment["OPENAI_API_KEY"]
+        return proxyDiscovery().apiKey
     }
 
     /// Human label for a (key alias, User-Agent) pair. The shared key
@@ -907,8 +1247,10 @@ final class LiteLLMSource {
     private(set) var recoverStreak = 0
     /// When recovery was confirmed; the menu shows "Reconnected ✓" briefly after this.
     private(set) var recoveredAt: Date?
+    var isFastPollInFlight: Bool { fastBusy }
+    private var lastUnconfiguredLocalProbe = Date.distantPast
     /// Whole seconds until the next fast attempt (0 once a poll may run) — feeds the
-    /// "Reconnecting · next try Ns" menu banner.
+    /// "Reconnecting · retry in Ns" menu banner.
     func secondsToNextAttempt(at now: Date) -> Int {
         max(0, Int(nextFastAttempt.timeIntervalSince(now).rounded(.up)))
     }
@@ -970,7 +1312,32 @@ final class LiteLLMSource {
         return match.output
     }
 
+    /// Silent background probe when no LiteLLM proxy is configured anywhere: if a user
+    /// starts `litellm --port 4000` locally on localhost:4000, auto-detect it with zero errors.
+    private func probeUnconfiguredLocalhostIfNeeded(force: Bool = false) {
+        if Config.isCLIMode || ProcessInfo.processInfo.environment["TOKENBURN_HOME"] != nil { return }
+        let now = Date()
+        guard force || now.timeIntervalSince(lastUnconfiguredLocalProbe) > 60 else { return }
+        lastUnconfiguredLocalProbe = now
+        guard let url = URL(string: Config.defaultBaseURL + "/health/liveliness") else { return }
+        var r = URLRequest(url: url)
+        r.timeoutInterval = 1.5
+        session.dataTask(with: r) { _, resp, err in
+            let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            if err == nil && code == 200 {
+                DispatchQueue.main.async { Config.localDefaultAlive = true }
+            }
+        }.resume()
+    }
+
     func poll() {
+        if !Config.hasConfiguredProxy {
+            lastError = nil
+            reconnecting = false
+            recoverStreak = 0
+            probeUnconfiguredLocalhostIfNeeded()
+            return
+        }
         // When ProxyScope is .mine, resolve /key/info FIRST before polling /spend/logs/ui
         // so team-wide rows are never ingested before user_id is known.
         if Config.ProxyScope.stored == .mine && !Config.keyInfoResolved {
@@ -1076,6 +1443,13 @@ final class LiteLLMSource {
         for t in fastTasks { t.cancel() }
         fastTasks = []
         fastBusy = false   // superseded completion is fastGen-guarded: no late clear of the new cycle
+        if !Config.hasConfiguredProxy {
+            lastError = nil
+            reconnecting = false
+            recoverStreak = 0
+            probeUnconfiguredLocalhostIfNeeded(force: true)
+            return
+        }
         if Config.ProxyScope.stored == .mine && !Config.keyInfoResolved {
             pollKeyInfo(force: true)
             return
@@ -1297,7 +1671,8 @@ final class LiteLLMSource {
     /// deep sweeps).
     private func fetchPages(from: Date, to: Date, key: String, maxPages: Int, fast: Bool,
                             done: @escaping (String?) -> Void) {
-        let first = fetchOne(page: 1, from: from, to: to, key: key, timeout: fast ? 20 : 60, useFastSession: fast) { [weak self] res in
+        let reqTimeout: TimeInterval = fast ? (lastSuccess == nil ? 6 : 20) : 60
+        let first = fetchOne(page: 1, from: from, to: to, key: key, timeout: reqTimeout, useFastSession: fast) { [weak self] res in
             DispatchQueue.main.async {
                 guard let self else { return }
                 switch res {
@@ -3094,7 +3469,7 @@ final class HistoryStore {
     private let maxFirstRunPages = 40
 
     func fetch() {
-        guard !busy, let key = Config.apiKey() else { return }
+        guard Config.hasConfiguredProxy, !busy, let key = Config.apiKey() else { return }
         busy = true
         let firstRun = days.isEmpty && !firstRunPaged
         fetchHistoryPage(1, key: key) { [weak self] res in
@@ -5369,26 +5744,30 @@ final class StatusStripView: NSView {
     }
     required init?(coder: NSCoder) { fatalError("unsupported") }
 
+    private var isInteractiveLink: Bool {
+        (state != .healthy || label.stringValue.contains("Prefs")) && onAttentionClick != nil
+    }
+
     func update(text: String, state: State, tooltip: String) {
         self.state = state
         label.stringValue = text
         label.textColor = state == .attention ? TB.rose : TB.muted
         dot.layer?.backgroundColor = (state == .healthy ? TB.emerald
                                       : state == .reconnecting ? TB.amber : TB.rose).cgColor
-        toolTip = state == .attention ? (tooltip + " — Click to open Preferences") : tooltip
+        toolTip = (state != .healthy || text.contains("Prefs")) ? (tooltip + " — Click to open Preferences") : tooltip
         window?.invalidateCursorRects(for: self)
     }
 
     override func resetCursorRects() {
         super.resetCursorRects()
-        if state == .attention, onAttentionClick != nil {
+        if isInteractiveLink {
             let hitWidth = max(0, bounds.width - (trailingAccessory?.frame.width ?? 0) - 8)
             addCursorRect(NSRect(x: 0, y: 0, width: hitWidth, height: bounds.height), cursor: .pointingHand)
         }
     }
 
     override func mouseDown(with event: NSEvent) {
-        if state == .attention, let action = onAttentionClick {
+        if isInteractiveLink, let action = onAttentionClick {
             let pt = convert(event.locationInWindow, from: nil)
             if let acc = trailingAccessory, acc.frame.contains(pt) {
                 super.mouseDown(with: event)
@@ -6037,7 +6416,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
+    private var isLocalOnlyMode: Bool {
+        !Config.hasConfiguredProxy && litellm.lastSuccess == nil
+    }
+
     private func isOffline(at now: Date) -> Bool {
+        if isLocalOnlyMode { return false }
         if let s = litellm.lastSuccess { return now.timeIntervalSince(s) > 10 }
         return true  // never succeeded
     }
@@ -6286,10 +6670,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if !Config.isCLIMode && ProcessInfo.processInfo.environment["TOKENBURN_HOME"] == nil {
             if !Config.defaults.bool(forKey: "hasLaunchedBefore") {
                 Config.defaults.set(true, forKey: "hasLaunchedBefore")
-                if Config.apiKey() == nil {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self] in
-                        self?.surfaceUIOnReopen()
-                    }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self] in
+                    self?.surfaceUIOnReopen()
                 }
             }
         }
@@ -6814,12 +7196,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// hostname out of the visible text and surfaces it in the status tooltip instead.
     private func statusLine(_ window: RateWindow, withHost: Bool) -> String {
         if window.warmingUp { return "Waking up · waiting for fresh logs" }
+        if isLocalOnlyMode { return "Local harnesses · Add LiteLLM in Prefs… (⌘,)" }
         let error = litellm.lastError
         if litellm.reconnecting, error?.contains("auth rejected") != true, error?.contains("permission denied") != true {
             if litellm.recoverStreak > 0 {
                 return "Reconnecting · confirming recovery \(litellm.recoverStreak)/\(Config.recoverStreakNeeded)"
             }
-            return "Reconnecting · next try \(litellm.secondsToNextAttempt(at: window.now))s"
+            let host = URLComponents(string: Config.baseURL)?.host ?? Config.baseURL
+            let secs = litellm.secondsToNextAttempt(at: window.now)
+            if litellm.isFastPollInFlight || secs <= 0 {
+                return "Reconnecting to \(host)…"
+            }
+            return "Reconnecting to \(host) · retry in \(secs)s"
         }
         let pollAge = litellm.lastSuccess.map { max(0, Int(window.now.timeIntervalSince($0))) }
         if let error {
@@ -6847,9 +7235,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusLine(window, withHost: false)
     }
 
-    /// Status strip dot state: healthy (proxy answering), reconnecting (self-heal,
-    /// waking or never connected), attention (error / waiting on the proxy).
+    /// Status strip dot state: healthy (proxy answering or local-only mode), reconnecting
+    /// (self-heal, waking or never connected), attention (error / waiting on the proxy).
     func statusState(_ window: RateWindow) -> StatusStripView.State {
+        if isLocalOnlyMode { return .healthy }
         if litellm.lastError != nil { return .attention }
         if window.warmingUp || litellm.reconnecting || litellm.lastSuccess == nil { return .reconnecting }
         return .healthy
@@ -6858,10 +7247,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Full connection details for the status line's tooltip: the configured base URL
     /// plus any local (non-proxy) sources streaming in the live window.
     private func statusTooltip(_ window: RateWindow, _ rates: LiveRates) -> String {
-        var text = "LiteLLM · \(Config.baseURL)"
         let localNames = Set([AntigravitySource.sourceName, LocalAgentsSource.factorySourceName,
                               LocalAgentsSource.codexSourceName, LocalAgentsSource.claudeSourceName])
         let locals = rates.totals.groups.keys.filter { localNames.contains($0) }.sorted()
+        if isLocalOnlyMode {
+            var text = "Local-only mode (Antigravity, Claude Code, Codex, Factory)"
+            if !locals.isEmpty { text += " · streaming: " + locals.joined(separator: ", ") }
+            return text
+        }
+        var text = "LiteLLM · \(Config.baseURL)"
+        if let err = litellm.lastError { text += " (\(err))" }
         if !locals.isEmpty {
             text += " · local: " + locals.joined(separator: ", ")
         }
@@ -7334,10 +7729,7 @@ final class PrefsEditor: NSObject, NSTextFieldDelegate, NSWindowDelegate {
                 ?? ProcessInfo.processInfo.environment["LITELLM_MASTER_KEY"]
                 ?? ProcessInfo.processInfo.environment["OPENAI_API_KEY"]
         }
-        return Config.keyFromFile(Config.envFile)
-            ?? ProcessInfo.processInfo.environment["LITELLM_API_KEY"]
-            ?? ProcessInfo.processInfo.environment["LITELLM_MASTER_KEY"]
-            ?? ProcessInfo.processInfo.environment["OPENAI_API_KEY"]
+        return Config.apiKey()
     }
 
     /// Full check of the staged values: save gate + human-readable status.
@@ -7347,14 +7739,20 @@ final class PrefsEditor: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         var parts: [String] = []
         if let r = reason { parts.append(r) }
         let pasted = apiKeyField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let typedURL = baseURLField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let typedEnv = envFileField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         if !pasted.isEmpty {
             parts.append("API key staged — Save writes it (0600) to ~/.config/tokenburn/.env.")
-        } else if !FileManager.default.fileExists(atPath: stagedEnvPath) {
-            if stagedKey() == nil {
-                parts.append("Paste an API key above or choose an existing .env file.")
-            }
-        } else if !Config.envFileHasAPIKey(stagedEnvPath) && stagedKey() == nil {
+        } else if !Config.hasConfiguredProxy && typedURL.isEmpty && typedEnv.isEmpty {
+            parts.append("Local-only mode active (Antigravity / Claude / Codex). Optional: enter a LiteLLM URL & key above.")
+        } else if !typedEnv.isEmpty && !FileManager.default.fileExists(atPath: stagedEnvPath) && stagedKey() == nil {
+            parts.append("Env file not found — paste an API key above or choose an existing .env file.")
+        } else if !typedEnv.isEmpty && !Config.envFileHasAPIKey(stagedEnvPath) && stagedKey() == nil {
             parts.append("No LITELLM_API_KEY in \(stagedEnvPath) — paste an API key above.")
+        } else if stagedKey() == nil {
+            parts.append("Paste a LiteLLM sk-... API key above or choose an existing .env file.")
+        } else if typedURL.isEmpty, let origin = Config.discoveredOrigin {
+            parts.append("Auto-detected LiteLLM proxy from \(origin) ✓")
         }
         if parts.isEmpty { parts.append("Ready — Save applies the staged values.") }
         statusField.stringValue = parts.joined(separator: " ")

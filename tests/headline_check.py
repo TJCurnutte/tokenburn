@@ -1440,6 +1440,16 @@ do {
         app.toggleNotchIsland()
         check(app.island.enabled == false && app.item.isVisible == true, "Disabling Dynamic Island restores Menu Bar Pill")
     }
+
+    // v2.6.0: StatusStripView clickability across reconnecting / Local-Only Prefs prompt
+    let stripTest = StatusStripView()
+    var stripClicks = 0
+    stripTest.onAttentionClick = { stripClicks += 1 }
+    stripTest.update(text: "Reconnecting to localhost…", state: .reconnecting, tooltip: "LiteLLM")
+    check(stripTest.toolTip?.contains("Click to open Preferences") == true, "reconnecting strip advertises Preferences click")
+    stripTest.update(text: "Local harnesses · Add LiteLLM in Prefs… (⌘,)", state: .healthy, tooltip: "Local")
+    check(stripTest.toolTip?.contains("Click to open Preferences") == true, "Local-Only strip advertises Preferences click")
+    _ = stripClicks
 }
 print("PASS: v2.2/v2.3/v2.5.2 — budget bar, Host+CSRF guard, GitHub redirect pinning, Dynamic Island lifecycle & 3-theme rendering verified")
 '''

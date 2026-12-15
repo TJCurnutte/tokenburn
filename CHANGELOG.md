@@ -2,6 +2,13 @@
 
 All notable changes to TokenBurn are documented in this file.
 
+## [2.6.0] — 2026-12-15
+
+### Added
+- **Zero-Setup Multi-Harness & Shell-Profile Auto-Discovery:** Automatically discovers paired LiteLLM proxy URLs and API keys across **Factory Droid** (`~/.factory/settings.json` / `config.json`), **Claude Code** (`~/.claude/settings.json` `ANTHROPIC_BASE_URL` + `ANTHROPIC_AUTH_TOKEN`), **Hermes** (`~/.hermes/config.yaml`), **Codex** (`~/.codex/config.toml` + `env_key`), **OpenCode** (`~/.config/opencode/opencode.json`), **Continue** (`~/.continue/config.json`), **Aider** (`~/.aider.conf.yml`), `.env` files, and static macOS shell exports (`~/.zshrc`, `~/.zprofile`, `~/.bashrc`, `~/.bash_profile`) for GUI launches.
+- **Zero-Error Local-Only Mode & Silent `:4000` Auto-Wake:** Macs without a LiteLLM proxy now run cleanly out of the box tracking local AI harnesses (`Antigravity`, `Claude Code`, `Codex`, `Factory Direct`) with zero `"Reconnecting"` or `"offline"` errors, never leak direct `OPENAI_API_KEY` values to `localhost:4000`, and silently auto-detect if a local LiteLLM server starts on `:4000`.
+- **Clean Reconnect Status UX:** Eliminated the frozen `"Reconnecting · next try 0s"` banner during in-flight retries (now shows `"Reconnecting to <host>…"` / `"retry in Ns"` and opens `Prefs…` on click).
+
 ## [2.5.6] — 2026-12-15
 
 ### Added

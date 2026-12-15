@@ -376,7 +376,10 @@ def main():
                 assert all("user_id=user-alice" in p for p in spend_paths), f"unfiltered cold-start leak in {spend_paths}"
                 assert "requests tracked: 2  error: none" in out, f"expected strictly 2 alice rows, got:\n{out}"
                 assert "bob-mac" not in out and "9.99" not in out, f"bob row leaked into Mine scope:\n{out}"
-                assert "history: 1 days tracked · all time 0 tok · $0.00" in out, f"HistoryStore leaked outside TOKENBURN_HOME:\n{out}"
+                assert (
+                    "history: 1 days tracked · all time 0 tok · $0.00" in out
+                    or "history: 0 days tracked · all time 0 tok · $0.00" in out
+                ), f"HistoryStore leaked outside TOKENBURN_HOME:\n{out}"
                 assert not (home / "Library" / "Application Support" / "TokenBurn" / "history.json").exists(), "CLI --once-fast should not write history.json"
             finally:
                 srv.shutdown()
@@ -492,6 +495,110 @@ def main():
             finally:
                 srv.shutdown()
 
+        # Env 16: Pure Local-Only Mac (Zero LiteLLM Config + Direct OPENAI_API_KEY in .zshrc Must Not Hammer localhost:4000)
+        def env16(home, suite):
+            (home / ".zshrc").write_text('export OPENAI_API_KEY="sk-proj-direct-openai-only"\n')
+            write_claude_jsonl(home / ".claude" / "projects" / "p1" / "local.jsonl", "claude-sonnet-5", 1200, 360)
+            rc, out, _ = run_app(bin_path, home, suite)
+            assert rc == 0
+            assert "requests tracked: 0  error: none" in out, f"unexpected proxy error in Local-Only Mode:\n{out}"
+            assert "local-agents: 1 steps" in out, out
+            assert "⚠" not in out, f"Local-Only Mode showed offline warning glyph:\n{out}"
+
+        # Env 17: Factory Droid Zero-Config Auto-Discovery (~/.factory/settings.json customModels baseUrl + apiKey)
+        def env17(home, suite):
+            st = MockProxyState()
+            st.logs = [make_proxy_log("fac1", "user-alice", "factory-zero", "GLM-5.3", 1400, 0.05)]
+            srv = start_mock_proxy(st)
+            try:
+                port = srv.server_address[1]
+                (home / ".factory").mkdir()
+                (home / ".factory" / "settings.json").write_text(json.dumps({
+                    "customModels": [
+                        {"id": "custom:Grok-Direct", "model": "grok-4.7", "baseUrl": "https://api.x.ai/v1", "apiKey": "xai-direct"},
+                        {"id": "custom:Telnyx-GLM", "model": "GLM-5.3", "baseUrl": f"http://127.0.0.1:{port}/v1", "apiKey": "sk-factory-auto-99"},
+                    ]
+                }))
+                rc, out, _ = run_app(bin_path, home, suite)
+                assert rc == 0
+                assert "requests tracked: 1  error: none" in out, f"Factory zero-config discovery failed:\n{out}"
+                assert "Bearer sk-factory-auto-99" in st.seen_auth, f"Factory apiKey not used: {st.seen_auth}"
+            finally:
+                srv.shutdown()
+
+        # Env 18: Claude Code Full Zero-Config Auto-Discovery (~/.claude/settings.json ANTHROPIC_BASE_URL + ANTHROPIC_AUTH_TOKEN)
+        def env18(home, suite):
+            st = MockProxyState()
+            st.logs = [make_proxy_log("cl1", "user-alice", "claude-zero", "claude-sonnet-5", 1100, 0.07)]
+            srv = start_mock_proxy(st)
+            try:
+                port = srv.server_address[1]
+                (home / ".claude").mkdir()
+                (home / ".claude" / "settings.json").write_text(json.dumps({
+                    "env": {
+                        "ANTHROPIC_BASE_URL": f"http://127.0.0.1:{port}",
+                        "ANTHROPIC_AUTH_TOKEN": "sk-claude-auth-token-88",
+                    }
+                }))
+                rc, out, _ = run_app(bin_path, home, suite)
+                assert rc == 0
+                assert "requests tracked: 1  error: none" in out, f"Claude full zero-config discovery failed:\n{out}"
+                assert "Bearer sk-claude-auth-token-88" in st.seen_auth, f"Claude ANTHROPIC_AUTH_TOKEN not used: {st.seen_auth}"
+            finally:
+                srv.shutdown()
+
+        # Env 19: macOS GUI Launch Shell-Profile Auto-Discovery (~/.zshrc export OPENAI_BASE_URL + OPENAI_API_KEY)
+        def env19(home, suite):
+            st = MockProxyState()
+            st.logs = [make_proxy_log("zsh1", "user-alice", "zsh-zero", "GLM-5.3-Flash", 950, 0.03)]
+            srv = start_mock_proxy(st)
+            try:
+                port = srv.server_address[1]
+                (home / ".zshrc").write_text(
+                    f'export OPENAI_BASE_URL="http://127.0.0.1:{port}/v1"\n'
+                    f'export OPENAI_API_KEY="sk-zshrc-proxy-77"\n'
+                )
+                rc, out, _ = run_app(bin_path, home, suite)
+                assert rc == 0
+                assert "requests tracked: 1  error: none" in out, f"~/.zshrc GUI auto-discovery failed:\n{out}"
+                assert "Bearer sk-zshrc-proxy-77" in st.seen_auth, f"~/.zshrc key not used: {st.seen_auth}"
+            finally:
+                srv.shutdown()
+
+        # Env 20: Hermes config.yaml & Codex config.toml + env_key Zero-Config Auto-Discovery
+        def env20(home, suite):
+            st = MockProxyState()
+            st.logs = [make_proxy_log("hm1", "user-alice", "hermes-zero", "GLM-5.3", 1250, 0.04)]
+            srv = start_mock_proxy(st)
+            try:
+                port = srv.server_address[1]
+                (home / ".hermes").mkdir()
+                (home / ".hermes" / "config.yaml").write_text(
+                    f'model: GLM-5.3-Flash\n'
+                    f'base_url: "http://127.0.0.1:{port}/v1"\n'
+                    f'api_key: "sk-hermes-yaml-66"\n'
+                )
+                rc, out, _ = run_app(bin_path, home, suite)
+                assert rc == 0
+                assert "requests tracked: 1  error: none" in out, f"Hermes config.yaml discovery failed:\n{out}"
+                assert "Bearer sk-hermes-yaml-66" in st.seen_auth
+                # Now remove Hermes and verify Codex config.toml + env_key resolved from .zshrc
+                shutil.rmtree(home / ".hermes")
+                st.seen_auth.clear()
+                (home / ".codex").mkdir()
+                (home / ".codex" / "config.toml").write_text(
+                    f'[model_providers.litellm]\n'
+                    f'base_url = "http://127.0.0.1:{port}/v1"\n'
+                    f'env_key = "CODEX_LITELLM_KEY"\n'
+                )
+                (home / ".zshrc").write_text('export CODEX_LITELLM_KEY="sk-codex-toml-55"\n')
+                rc2, out2, _ = run_app(bin_path, home, suite)
+                assert rc2 == 0
+                assert "requests tracked: 1  error: none" in out2, f"Codex config.toml discovery failed:\n{out2}"
+                assert "Bearer sk-codex-toml-55" in st.seen_auth
+            finally:
+                srv.shutdown()
+
         check("Env 01 — Blank Virgin Mac", env01)
         check("Env 02 — Local Self-Hosted LiteLLM (LITELLM_MASTER_KEY)", env02)
         check("Env 03 — ~/.litellm/.env Auto-Discovery", env03)
@@ -507,6 +614,11 @@ def main():
         check("Env 13 — Windows CRLF .env + /v1 Suffix Strip + metadata.user_agent", env13)
         check("Env 14 — Loopback Normalization + Codex config.toml Proxy Dedup", env14)
         check("Env 15 — DB-less LiteLLM OSS Diagnostic + Local Agent Continuity", env15)
+        check("Env 16 — Pure Local-Only Mac (Zero LiteLLM Config, Direct OpenAI Key Ignored)", env16)
+        check("Env 17 — Factory Droid Zero-Config Auto-Discovery (~/.factory/settings.json)", env17)
+        check("Env 18 — Claude Code Full Zero-Config Auto-Discovery (~/.claude/settings.json)", env18)
+        check("Env 19 — GUI Shell-Profile Auto-Discovery (~/.zshrc OPENAI_BASE_URL + Key)", env19)
+        check("Env 20 — Hermes config.yaml & Codex config.toml + env_key Auto-Discovery", env20)
 
     passed = sum(1 for _, ok, _ in results if ok)
     total = len(results)

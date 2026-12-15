@@ -1,6 +1,6 @@
 # TokenBurn: Live LiteLLM Token Usage & Cost for Mac
 
-> TokenBurn (v2.5.4) is a free, MIT-licensed native macOS app (Universal `arm64` + `x86_64`, macOS 13.0+) written in a single Swift file (`main.swift`). It tracks live LiteLLM proxy and local AI harness token usage (`tok/s` and `$/hr`) across three native surfaces with zero telemetry.
+> TokenBurn (v2.6.0) is a free, MIT-licensed native macOS app (Universal `arm64` + `x86_64`, macOS 13.0+) written in a single Swift file (`main.swift`). It tracks live LiteLLM proxy and local AI harness token usage (`tok/s` and `$/hr`) across three native surfaces with zero telemetry and zero required configuration.
 
 ## Three Native Surfaces
 
@@ -22,12 +22,11 @@ curl -fsSL https://tokenburn.neural-forge.io/install.sh | sh
 
 Manual `.zip` download: <https://github.com/TJCurnutte/tokenburn/releases/latest/download/TokenBurn.zip>
 
-## Connect LiteLLM
+## Zero-Config Auto-Discovery & Local-Only Mode
 
-1. Press **`⌘,`** to open **Preferences**.
-2. Enter your LiteLLM proxy URL (or leave blank to auto-discover `LITELLM_BASE_URL`, `OPENAI_BASE_URL`, `ANTHROPIC_BASE_URL`, or `~/.claude/settings.json`).
-3. Paste your `sk-...` API key directly (saved `0600` to `~/.config/tokenburn/.env`, or auto-discovered from `~/.litellm/.env`, `~/.config/litellm/.env`, `~/litellm/.env`, `~/.env`, or `~/.hermes/.env`).
-4. Click **Save**.
+- **Automatic Proxy + Key Discovery:** On launch, TokenBurn automatically discovers your LiteLLM proxy URL and API key from Factory Droid (`~/.factory/settings.json`), Claude Code (`~/.claude/settings.json`), Hermes (`~/.hermes/config.yaml`), Codex (`~/.codex/config.toml`), OpenCode, Continue, Aider, `.env` files, and macOS shell profiles (`~/.zshrc`, `~/.zprofile`, `~/.bashrc`).
+- **Zero-Error Local-Only Mode:** If no LiteLLM proxy is configured on the Mac, TokenBurn automatically runs in Local-Only Mode tracking Antigravity, Claude Code, Codex, and Factory Direct with zero errors (and silently wakes up proxy tracking if a local LiteLLM server starts on `localhost:4000`).
+- **Manual Override (`⌘,`):** Open **Preferences (`⌘,`)** anytime to paste or override a LiteLLM proxy URL and `sk-...` key (`0600` `~/.config/tokenburn/.env`).
 
 ## Privacy & Security Model
 

@@ -111,8 +111,8 @@ do_build() {
   <key>CFBundleIdentifier</key><string>local.tokenburn</string>
   <key>CFBundleExecutable</key><string>TokenBurn</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>2.5.6</string>
-  <key>CFBundleVersion</key><string>26</string>
+  <key>CFBundleShortVersionString</key><string>2.6.0</string>
+  <key>CFBundleVersion</key><string>27</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>LSUIElement</key><true/>
@@ -166,6 +166,7 @@ do_release() {
   /usr/bin/sed -i '' -e "s/<lastmod>[0-9-]*<\/lastmod>/<lastmod>$TODAY<\/lastmod>/g" site/sitemap.xml
   /usr/bin/sed -i '' -e "s/Current version: [0-9][0-9.]*/Current version: $VERSION/" site/index.md
   /usr/bin/sed -i '' -e "s/TokenBurn\.zip): v[0-9][0-9.]*,/TokenBurn.zip): v$VERSION,/" site/llms.txt
+  [ -f site/llms-full.txt ] && /usr/bin/sed -i '' -e "s/TokenBurn (v[0-9][0-9.]*)/TokenBurn (v$VERSION)/" site/llms-full.txt
   /usr/bin/sed -i '' -e "s/badge\/version-[0-9.]*-blue/badge\/version-$VERSION-blue/" README.md
   # sed never fails on a missed pattern, so assert each stamp actually landed —
   # otherwise a copy drift would ship a stale release with --release reporting success.
