@@ -10,7 +10,7 @@
 
 [![macOS](https://img.shields.io/badge/macOS-13%2B%20Universal-black?logo=apple&logoColor=white)](https://tokenburn.neural-forge.io)
 [![Swift](https://img.shields.io/badge/Swift-5-orange?logo=swift&logoColor=white)](/main.swift)
-[![Version](https://img.shields.io/badge/version-2.5.2-blue)](https://tokenburn.neural-forge.io)
+[![Version](https://img.shields.io/badge/version-2.5.3-blue)](https://tokenburn.neural-forge.io)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](/LICENSE)
 [![Download](https://img.shields.io/badge/download-zip-success)](https://github.com/TJCurnutte/tokenburn/releases/latest/download/TokenBurn.zip)
 [![Stars](https://img.shields.io/github/stars/TJCurnutte/tokenburn?style=social)](https://github.com/TJCurnutte/tokenburn/stargazers)
@@ -41,7 +41,7 @@ No dashboard tab to babysit. No `kubectl get wallet`. Just the menu bar you're a
 ## 🎨 LiteLLM-Inspired Themes & Virtual-Key Budgets
 
 Click the menu bar pill → **Prefs… (`⌘,`) → Theme → LiteLLM Dark** (or **LiteLLM Light**) → **Save**:
-- **LiteLLM Dark & LiteLLM Light:** `#0117BE` primary controls paired with neutral dark-slate (`#090b10` / `#111420`) or clean light (`#f1f5f9` / `#ffffff`) surfaces, a blue menu-bar bolt, a table-style Top models card (`Model` / `Tokens` / `Spend`), and a matching `⌘D` web dashboard. **Ember** (dark obsidian + amber) remains the default.
+- **LiteLLM Light (default), LiteLLM Dark & Ember:** `LiteLLM Light` (`#f1f5f9` / `#ffffff` + `#0117BE` LiteLLM Blue) is now the default theme, with a blue menu-bar bolt, a table-style Top models card (`Model` / `Tokens` / `Spend`), and a matching `⌘D` web dashboard. `LiteLLM Dark` (`#090b10` / `#111420`) and `Ember` (dark obsidian + amber) remain available in **Prefs… (`⌘,`)**.
 - **Virtual-key budget & rate-limit bar (`/key/info`):** When your LiteLLM virtual key has a `max_budget`, `rpm_limit`, or `tpm_limit`, TokenBurn automatically shows a live budget burn-down bar (`Budget (7d) $184.20 / $500.00`), time until `budget_reset_at`, and `RPM` / `TPM` headroom.
 - **`Mine / All` proxy scope:** On shared team proxies, switch **Prefs… → Proxy Scope → Mine only** to filter `/spend/logs/ui` and `/user/daily/activity` to your own `user_id` resolved from `/key/info`.
 

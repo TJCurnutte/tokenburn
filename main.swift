@@ -40,7 +40,7 @@ enum Config {
     static let historyRangeKey = "historyRange"
     /// Persisted burn-spike alert toggle.
     static let spikeAlertsKey = "spikeAlerts"
-    /// Persisted popover theme (TBTheme raw value; default ember).
+    /// Persisted popover theme (TBTheme raw value; default litellm-light).
     static let themeKey = "theme"
     /// v2.4 prototype: LiteLLM-style double-ring card chrome + flow chip (default on; env TOKENBURN_ENHANCED=0|1 overrides).
     static let enhancedKey = "enhancedChrome"
@@ -4090,20 +4090,20 @@ final class SpikeNotifier: NSObject, UNUserNotificationCenterDelegate {
 /// (#0117BE) with shadcn/ui dark-slate or white surfaces and a table-first data layout.
 /// Persisted under Config.themeKey.
 enum TBTheme: String, CaseIterable {
-    case ember
-    case litellm
     case litellmLight = "litellm-light"
+    case litellm
+    case ember
 
     var displayName: String {
         switch self {
-        case .ember: return "Ember (default)"
+        case .litellmLight: return "LiteLLM Light (default)"
         case .litellm: return "LiteLLM Dark"
-        case .litellmLight: return "LiteLLM Light"
+        case .ember: return "Ember"
         }
     }
     static var stored: TBTheme {
         if let env = ProcessInfo.processInfo.environment["TOKENBURN_THEME"], let t = TBTheme(rawValue: env) { return t }
-        return TBTheme(rawValue: Config.defaults.string(forKey: Config.themeKey) ?? "") ?? .ember
+        return TBTheme(rawValue: Config.defaults.string(forKey: Config.themeKey) ?? "") ?? .litellmLight
     }
 }
 

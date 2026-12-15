@@ -2,6 +2,11 @@
 
 All notable changes to TokenBurn are documented in this file.
 
+## [2.5.3] — 2026-12-15
+
+### Changed
+- **Default Theme (`LiteLLM Light`):** Made `LiteLLM Light` (`litellm-light`) the default theme on fresh installs, with `LiteLLM Dark` and `Ember` available in `Prefs… (⌘,)`.
+
 ## [2.5.2] — 2026-12-14
 
 ### Added

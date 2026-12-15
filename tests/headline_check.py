@@ -118,9 +118,10 @@ withApp { app in
           "no-spend accessibility omits the cost phrase")
     // Popover: brand + live rate pill header, summary card, models card, status strip,
     // and wired controls. The pill above is untouched by the v2.0 redesign.
+    check(TBTheme.stored == .litellmLight, "default theme is LiteLLM Light")
     check(fgRuns(app.item.button?.attributedTitle)
-        .contains { (text, color) in color == NSColor.systemOrange && text.hasPrefix("\u{26A1}\u{FE0E}") },
-          "status bolt run is systemOrange")
+        .contains { (text, color) in color == NSColor.systemBlue && text.hasPrefix("\u{26A1}\u{FE0E}") },
+          "status bolt run is systemBlue for default LiteLLM Light theme")
     check(app.item.button?.attributedTitle.string == app.item.button?.title,
           "status title and attributed title agree")
     check(app.item.button?.layer != nil, "status pill layer exists")
@@ -136,9 +137,9 @@ withApp { app in
     check(bar.buttons.map { $0.title } == ["1D", "1W", "1M", "1Y"], "period segments 1D/1W/1M/1Y")
     check(bar.buttons.allSatisfy { $0.onPress != nil }, "period segments wired")
     let summary = summaryCard(app)
-    check(summary.micro.stringValue == "TOKENS BURNED · 1 WEEK", "micro label carries the period")
+    check(summary.micro.stringValue == "Tokens burned · 1 week", "micro label carries the period")
     check(summary.hero.stringValue == "0 tok", "empty history reads 0 tok")
-    check(summary.hero.textColor == TB.amber, "hero value is amber")
+    check(summary.hero.textColor == (TB.isLiteLLM ? TB.ink : TB.amber), "hero value uses active theme ink/amber")
     check(summary.chart.chartModel.proxy.isEmpty && summary.chart.chartModel.local.isEmpty,
           "empty history renders no chart bars")
     check(modelsCard(app).rows.isEmpty && modelsCard(app).isHidden, "empty period renders no model rows")
@@ -192,8 +193,8 @@ withApp { app in
     check(app.item.button?.attributedTitle.string == app.item.button?.title,
           "cost segment rides the same title/attributed gate")
     check(fgRuns(app.item.button?.attributedTitle).contains { (text, color) in
-        color == NSColor.systemOrange && text.hasPrefix("\u{26A1}\u{FE0E}")
-    }, "dual pill keeps the amber bolt run")
+        color == NSColor.systemBlue && text.hasPrefix("\u{26A1}\u{FE0E}")
+    }, "dual pill keeps the blue bolt run")
     check(app.item.button?.attributedTitle.string.hasSuffix("$0.60/hr") == true,
           "cost segment rides inside the styled value run")
     check((app.item.button?.accessibilityValue() as? String)?.contains("$0.60 per hour") == true,
@@ -233,8 +234,8 @@ withApp { app in
     }, "≥$5/hr cost run is systemRed")
     // The tier tint is scoped to the cost run: the bolt keeps its own amber.
     check(fgRuns(app.item.button?.attributedTitle).contains { (text, color) in
-        color == NSColor.systemOrange && text.hasPrefix("\u{26A1}\u{FE0E}")
-    }, "hot tier keeps the amber bolt run")
+        color == NSColor.systemBlue && text.hasPrefix("\u{26A1}\u{FE0E}")
+    }, "hot tier keeps the blue bolt run")
 }
 print("PASS: pill $/hr tiers — ink below $1/hr, systemOrange $1–$5/hr, systemRed ≥ $5/hr")
 
@@ -484,7 +485,7 @@ withApp { app in
     for raw in ["1 Week", "1 Month", "1 Year", "1 Day"] {
         app.cycleSummarySpan()
         check(UserDefaults.standard.string(forKey: "historyRange") == raw, "cycle persists \(raw)")
-        check(content.summaryCard.micro.stringValue == "TOKENS BURNED · \(raw.uppercased())",
+        check(content.summaryCard.micro.stringValue == "Tokens burned · \(raw.lowercased())",
               "summary follows \(raw) after the cycle")
     }
     // Segment clicks select the period, persist it, and keep the popover open.
@@ -493,7 +494,7 @@ withApp { app in
         check(UserDefaults.standard.string(forKey: "historyRange") == raw, "segment click persists \(raw)")
         check(app.summarySpan == HistoryStore.Span(rawValue: raw)!, "summarySpan follows \(raw)")
         check(app.popoverOpen, "period click keeps the popover open")
-        check(content.summaryCard.micro.stringValue == "TOKENS BURNED · \(raw.uppercased())",
+        check(content.summaryCard.micro.stringValue == "Tokens burned · \(raw.lowercased())",
               "summary follows \(raw) after the click")
     }
     UserDefaults.standard.set("1 Week", forKey: "historyRange")
@@ -536,7 +537,7 @@ do {
         app.popoverOpen = true
         let view: ModelsCardView = content.modelsCard
         check(!view.isHidden, "models card visible with data")
-        check(view.headerLabel.stringValue == "TOP MODELS", "muted top-models header")
+        check(view.headerLabel.stringValue == (TB.isLiteLLM ? "Model" : "TOP MODELS"), "muted top-models header")
         check(view.columnLabel.stringValue == "TOKENS · SPEND", "tokens · spend column header")
         check(view.rows.count == 5, "popover card renders five compact model rows")
         check(view.rows[0].nameLabel.stringValue == "claude-opus-4-1", "first model row shows the short name")
