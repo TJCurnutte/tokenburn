@@ -4777,7 +4777,8 @@ private enum TB {
     /// "TOKENS BURNED · 1 WEEK" -> "Tokens burned · 1 week" (LiteLLM card-title style).
     static func sentenceCase(_ s: String) -> String {
         let lower = s.lowercased()
-        return lower.prefix(1).uppercased() + lower.dropFirst()
+        let out = lower.prefix(1).uppercased() + lower.dropFirst()
+        return out.replacingOccurrences(of: "· last ", with: "· Last ")
     }
     static func activateWindow(_ window: NSWindow?) {
         window?.collectionBehavior.insert(.moveToActiveSpace)
@@ -4818,8 +4819,20 @@ private enum TB {
     }
 }
 
-/// Small drawn amber bolt (the dashboard brand mark) for the popover header.
+/// Small drawn amber bolt (the dashboard brand mark) or 3D glass bolt in LiteLLM themes.
 final class BoltView: NSView {
+    private static var glassBolt: NSImage? = {
+        let candidates: [URL?] = [
+            Bundle.main.url(forResource: "tokenburn", withExtension: "png", subdirectory: "icons"),
+            URL(fileURLWithPath: FileManager.default.currentDirectoryPath + "/icons/tokenburn.png"),
+            URL(fileURLWithPath: FileManager.default.currentDirectoryPath + "/site/tokenburn-glass.png"),
+        ]
+        for u in candidates.compactMap({ $0 }) {
+            if let img = NSImage(contentsOf: u) { return img }
+        }
+        return nil
+    }()
+
     init(size: CGFloat) {
         super.init(frame: NSRect(x: 0, y: 0, width: size, height: size))
         translatesAutoresizingMaskIntoConstraints = false
@@ -4830,6 +4843,10 @@ final class BoltView: NSView {
     }
     required init?(coder: NSCoder) { fatalError("unsupported") }
     override func draw(_ dirtyRect: NSRect) {
+        if TB.isLiteLLM, let img = Self.glassBolt {
+            img.draw(in: bounds, from: .zero, operation: .sourceOver, fraction: 1.0)
+            return
+        }
         let s = bounds.width
         // The dashboard's bolt path (24x24 SVG box), y flipped for AppKit coordinates.
         func pt(_ x: CGFloat, _ y: CGFloat) -> NSPoint {
@@ -4902,6 +4919,8 @@ final class PillButton: NSView {
     private let iconView = NSImageView()
     /// SF Symbol name when this pill is an icon button (label hidden); nil for text pills.
     private(set) var symbolName: String?
+    var displayTitle: String? = nil { didSet { syncDisplayMode(); renderTitle() } }
+    var showKeyHint: Bool = true { didSet { renderTitle() } }
 
     init(title: String,
          fill: NSColor,
@@ -4989,6 +5008,21 @@ final class PillButton: NSView {
         renderTitle()
     }
 
+    func setFont(_ font: NSFont) {
+        label.font = font
+        renderTitle()
+    }
+
+    private func syncDisplayMode() {
+        if displayTitle != nil {
+            label.isHidden = false
+            iconView.isHidden = true
+        } else if symbolName != nil {
+            label.isHidden = true
+            iconView.isHidden = false
+        }
+    }
+
     func setInk(_ color: NSColor) {
         inkColor = color
         renderTitle()
@@ -5014,12 +5048,26 @@ final class PillButton: NSView {
 
     private func renderTitle() {
         let ink = hoverInkColor != nil && (hover || pressed) ? hoverInkColor! : inkColor
+        if let dt = displayTitle {
+            let t = NSMutableAttributedString(string: dt, attributes: [
+                .font: label.font ?? TB.sans(12),
+                .foregroundColor: ink,
+            ])
+            if showKeyHint && !keyHint.isEmpty {
+                t.append(NSAttributedString(string: "  " + keyHint, attributes: [
+                    .font: TB.sans(11),
+                    .foregroundColor: hintColor,
+                ]))
+            }
+            label.attributedStringValue = t
+            return
+        }
         if symbolName != nil { iconView.contentTintColor = ink; return }
         let t = NSMutableAttributedString(string: title, attributes: [
             .font: label.font ?? TB.sans(12),
             .foregroundColor: ink,
         ])
-        if !keyHint.isEmpty {
+        if showKeyHint && !keyHint.isEmpty {
             t.append(NSAttributedString(string: "  " + keyHint, attributes: [
                 .font: TB.sans(11),
                 .foregroundColor: hintColor,
@@ -5237,19 +5285,22 @@ final class SparkChartView: NSView {
         let proxy = chartModel.proxy
         let local = chartModel.local
         let count = max(proxy.count, local.count)
-        let baseline = NSBezierPath(rect: NSRect(x: 0, y: 0, width: bounds.width, height: 1))
-        TB.line.setFill()
-        baseline.fill()
+        if !TB.isLiteLLM {
+            let baseline = NSBezierPath(rect: NSRect(x: 0, y: 0, width: bounds.width, height: 1))
+            TB.line.setFill()
+            baseline.fill()
+        }
         guard count > 0 else { return }
-        let drawH = bounds.height - 4
-        // Subtle 50% and 100% dashed reference gridlines
-        for frac: CGFloat in [0.5, 1.0] {
-            let gy = floor(1 + drawH * frac) + 0.5
+        let drawH = bounds.height - (TB.isLiteLLM ? 14 : 4)
+        // Subtle dashed reference gridlines
+        let fracs: [CGFloat] = TB.isLiteLLM ? [0.0, 0.45, 0.88] : [0.5, 1.0]
+        for frac in fracs {
+            let gy = floor((TB.isLiteLLM ? 2 : 1) + drawH * frac) + 0.5
             let g = NSBezierPath()
-            g.move(to: NSPoint(x: 0, y: gy))
-            g.line(to: NSPoint(x: bounds.width, y: gy))
-            g.lineWidth = 0.5
-            g.setLineDash([2, 3], count: 2, phase: 0)
+            g.move(to: NSPoint(x: TB.isLiteLLM ? 4 : 0, y: gy))
+            g.line(to: NSPoint(x: TB.isLiteLLM ? bounds.width - 4 : bounds.width, y: gy))
+            g.lineWidth = TB.isLiteLLM ? 0.75 : 0.5
+            g.setLineDash(TB.isLiteLLM ? [2, 4] : [2, 3], count: 2, phase: 0)
             TB.line.setStroke()
             g.stroke()
         }
@@ -5257,6 +5308,63 @@ final class SparkChartView: NSView {
             (i < proxy.count ? proxy[i] : 0) + (i < local.count ? local[i] : 0)
         }
         guard let maximum = totals.max(), maximum.isFinite, maximum > 0 else { return }
+        if TB.isLiteLLM {
+            let color = TB.accentText
+            let x0: CGFloat = 4
+            let x1: CGFloat = max(x0 + 4, bounds.width - 4)
+            let path = NSBezierPath()
+            var lastPt = NSPoint(x: x1, y: 4 + drawH * 0.62)
+            if count == 1 {
+                let y0 = 4 + drawH * 0.62
+                path.move(to: NSPoint(x: x0, y: y0))
+                path.line(to: NSPoint(x: x1, y: y0))
+                lastPt = NSPoint(x: x1, y: y0)
+            } else {
+                var prev = NSPoint.zero
+                for (i, value) in totals.enumerated() {
+                    let x = x0 + (x1 - x0) * CGFloat(i) / CGFloat(count - 1)
+                    let pt = NSPoint(x: x, y: 4 + CGFloat(value / maximum) * drawH)
+                    if i == 0 { path.move(to: pt) }
+                    else {
+                        let mid = (prev.x + x) / 2
+                        path.curve(to: pt, controlPoint1: NSPoint(x: mid, y: prev.y), controlPoint2: NSPoint(x: mid, y: pt.y))
+                    }
+                    prev = pt
+                }
+                lastPt = prev
+            }
+            let fillPath = path.copy() as! NSBezierPath
+            fillPath.line(to: NSPoint(x: lastPt.x, y: 2))
+            fillPath.line(to: NSPoint(x: x0, y: 2))
+            fillPath.close()
+            if let grad = NSGradient(starting: color.withAlphaComponent(TB.isLight ? 0.25 : 0.30),
+                                     ending: color.withAlphaComponent(0.01)) {
+                NSGraphicsContext.saveGraphicsState()
+                fillPath.addClip()
+                grad.draw(in: NSRect(x: x0, y: 2, width: x1 - x0, height: bounds.height - 2), angle: 270)
+                NSGraphicsContext.restoreGraphicsState()
+            }
+            path.lineWidth = 2.25
+            path.lineCapStyle = .round
+            path.lineJoinStyle = .round
+            color.setStroke()
+            path.stroke()
+            color.setFill()
+            NSBezierPath(ovalIn: NSRect(x: lastPt.x - 3.75, y: lastPt.y - 3.75, width: 7.5, height: 7.5)).fill()
+            if let x = pointerX {
+                let i = min(count - 1, max(0, Int((x / max(bounds.width, 1) * CGFloat(count - 1)).rounded())))
+                let label = (bigFmt(totals[i]) + " tokens") as NSString
+                let attributes: [NSAttributedString.Key: Any] = [.font: TB.mono(10.5, .semibold), .foregroundColor: NSColor.white]
+                let w = label.size(withAttributes: attributes).width + 14
+                let r = NSRect(x: max(0, min(x - w / 2, max(0, bounds.width - w))), y: bounds.height - 20, width: w, height: 20)
+                TB.muted.setFill()
+                NSRect(x: x, y: 0, width: 0.75, height: bounds.height).fill()
+                TB.hex(0x0a0f32).setFill()
+                NSBezierPath(roundedRect: r, xRadius: 6, yRadius: 6).fill()
+                label.draw(at: NSPoint(x: r.minX + 7, y: r.minY + 3), withAttributes: attributes)
+            }
+            return
+        }
         func trace(_ series:[Double], _ color:NSColor) {
             guard !series.isEmpty else { return }
             let path = NSBezierPath()
@@ -5367,10 +5475,18 @@ final class BudgetStripView: NSView {
     private(set) var rightLabel: NSTextField!
     private(set) var subNoteLabel: NSTextField!
     private(set) var fraction: Double = 0
+    var onPress: (() -> Void)?
     private let divider = NSView()
     private let ring = BudgetRingView()
     private let bar = BudgetProgressBarView()
     private var barHeight: NSLayoutConstraint!
+    private let washCard = NSView()
+    private let pillTitleLabel = TB.label("", size: 12.5, color: TB.ink, weight: .semibold)
+    private let pillSubLabel = TB.label("", size: 11.5, color: TB.muted, mono: true)
+    private let pillRightLabel = TB.label("", size: 12.5, color: TB.ink, weight: .semibold, mono: true)
+    private let legacyRow = NSStackView()
+    private var hover = false { didSet { syncWashFill() } }
+    private var tracking: NSTrackingArea?
 
     init() {
         super.init(frame: .zero)
@@ -5387,10 +5503,9 @@ final class BudgetStripView: NSView {
         rightLabel.lineBreakMode = .byTruncatingTail
         rightLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        let row = NSStackView(views: [ring, leftLabel, TB.spacer(), rightLabel])
-        row.orientation = .horizontal
-        row.alignment = .centerY
-        row.spacing = 8
+        legacyRow.orientation = .horizontal
+        legacyRow.alignment = .centerY
+        legacyRow.spacing = 8
 
         bar.translatesAutoresizingMaskIntoConstraints = false
         barHeight = bar.heightAnchor.constraint(equalToConstant: 5)
@@ -5400,25 +5515,102 @@ final class BudgetStripView: NSView {
         subNoteLabel.lineBreakMode = .byTruncatingTail
         subNoteLabel.isHidden = true
 
-        let outer = NSStackView(views: [divider, row, bar, subNoteLabel])
-        outer.orientation = .vertical
-        outer.alignment = .leading
-        outer.spacing = 6
-        outer.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(outer)
-        NSLayoutConstraint.activate([
-            divider.widthAnchor.constraint(equalTo: outer.widthAnchor),
-            row.widthAnchor.constraint(equalTo: outer.widthAnchor),
-            bar.widthAnchor.constraint(equalTo: outer.widthAnchor),
-            subNoteLabel.widthAnchor.constraint(equalTo: outer.widthAnchor),
-            outer.leadingAnchor.constraint(equalTo: leadingAnchor),
-            outer.trailingAnchor.constraint(equalTo: trailingAnchor),
-            outer.topAnchor.constraint(equalTo: topAnchor, constant: 2),
-            outer.bottomAnchor.constraint(equalTo: bottomAnchor),
-        ])
+        if TB.isLiteLLM {
+            washCard.wantsLayer = true
+            washCard.layer?.cornerRadius = 14
+            washCard.layer?.backgroundColor = TB.wash.cgColor
+            washCard.translatesAutoresizingMaskIntoConstraints = false
+
+            let midCol = NSStackView(views: [pillTitleLabel, pillSubLabel])
+            midCol.orientation = .vertical
+            midCol.alignment = .leading
+            midCol.spacing = 1
+            pillRightLabel.alignment = .right
+            pillRightLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+            let pillRow = NSStackView(views: [ring, midCol, TB.spacer(), pillRightLabel])
+            pillRow.orientation = .horizontal
+            pillRow.alignment = .centerY
+            pillRow.spacing = 10
+            pillRow.translatesAutoresizingMaskIntoConstraints = false
+            washCard.addSubview(pillRow)
+            NSLayoutConstraint.activate([
+                pillRow.leadingAnchor.constraint(equalTo: washCard.leadingAnchor, constant: 12),
+                pillRow.trailingAnchor.constraint(equalTo: washCard.trailingAnchor, constant: -12),
+                pillRow.topAnchor.constraint(equalTo: washCard.topAnchor, constant: 10),
+                pillRow.bottomAnchor.constraint(equalTo: washCard.bottomAnchor, constant: -10),
+            ])
+
+            // Keep legacy views in a zero-height hidden container so test assertions on
+            // leftLabel / rightLabel / subNoteLabel keep exact string parity.
+            legacyRow.addArrangedSubview(leftLabel)
+            legacyRow.addArrangedSubview(rightLabel)
+            legacyRow.isHidden = true
+            divider.isHidden = true
+            bar.isHidden = true
+
+            let outer = NSStackView(views: [washCard, subNoteLabel, legacyRow])
+            outer.orientation = .vertical
+            outer.alignment = .leading
+            outer.spacing = 5
+            outer.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(outer)
+            NSLayoutConstraint.activate([
+                washCard.widthAnchor.constraint(equalTo: outer.widthAnchor),
+                subNoteLabel.widthAnchor.constraint(equalTo: outer.widthAnchor),
+                outer.leadingAnchor.constraint(equalTo: leadingAnchor),
+                outer.trailingAnchor.constraint(equalTo: trailingAnchor),
+                outer.topAnchor.constraint(equalTo: topAnchor, constant: 2),
+                outer.bottomAnchor.constraint(equalTo: bottomAnchor),
+            ])
+        } else {
+            legacyRow.addArrangedSubview(ring)
+            legacyRow.addArrangedSubview(leftLabel)
+            legacyRow.addArrangedSubview(TB.spacer())
+            legacyRow.addArrangedSubview(rightLabel)
+
+            let outer = NSStackView(views: [divider, legacyRow, bar, subNoteLabel])
+            outer.orientation = .vertical
+            outer.alignment = .leading
+            outer.spacing = 6
+            outer.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(outer)
+            NSLayoutConstraint.activate([
+                divider.widthAnchor.constraint(equalTo: outer.widthAnchor),
+                legacyRow.widthAnchor.constraint(equalTo: outer.widthAnchor),
+                bar.widthAnchor.constraint(equalTo: outer.widthAnchor),
+                subNoteLabel.widthAnchor.constraint(equalTo: outer.widthAnchor),
+                outer.leadingAnchor.constraint(equalTo: leadingAnchor),
+                outer.trailingAnchor.constraint(equalTo: trailingAnchor),
+                outer.topAnchor.constraint(equalTo: topAnchor, constant: 2),
+                outer.bottomAnchor.constraint(equalTo: bottomAnchor),
+            ])
+        }
         isHidden = true
     }
     required init?(coder: NSCoder) { fatalError("unsupported") }
+
+    private func syncWashFill() {
+        guard TB.isLiteLLM else { return }
+        washCard.layer?.backgroundColor = (hover ? TB.hoverFill : TB.wash).cgColor
+    }
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let t = tracking { removeTrackingArea(t) }
+        let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self, userInfo: nil)
+        addTrackingArea(area)
+        tracking = area
+    }
+    override func mouseEntered(with event: NSEvent) { if onPress != nil { hover = true } }
+    override func mouseExited(with event: NSEvent) { hover = false }
+    override func mouseUp(with event: NSEvent) {
+        let inside = NSPointInRect(convert(event.locationInWindow, from: nil), bounds)
+        if inside { onPress?() }
+    }
+    override func resetCursorRects() {
+        super.resetCursorRects()
+        if onPress != nil { addCursorRect(bounds, cursor: .pointingHand) }
+    }
 
     func configure(budget: KeyBudgetInfo?, liveRPM: Double, liveTPM: Double,
                    subscription: SubscriptionPopoverSummary? = nil, now: Date = Date()) {
@@ -5439,8 +5631,12 @@ final class BudgetStripView: NSView {
                 bar.barColor = fraction >= 0.90 ? TB.rose : (fraction >= 0.75 ? TB.amber : TB.accentText)
                 ring.fraction = fraction
                 ring.ringColor = bar.barColor
-                bar.isHidden = false
-                barHeight.constant = 5
+                bar.isHidden = TB.isLiteLLM ? true : false
+                barHeight.constant = TB.isLiteLLM ? 0 : 5
+                pillTitleLabel.stringValue = "Monthly budget"
+                pillSubLabel.stringValue = "\(compactMoney(sub.mtdTotalUSD)) of \(compactMoney(cap))"
+                let rem = max(0, cap - sub.mtdTotalUSD)
+                pillRightLabel.stringValue = "\(compactMoney(rem)) left  ›"
             } else {
                 let prefix = TB.isLiteLLM ? "Monthly AI spend" : "MONTHLY AI SPEND"
                 leftLabel.stringValue = "\(prefix) \(compactMoney(sub.mtdTotalUSD))"
@@ -5449,6 +5645,9 @@ final class BudgetStripView: NSView {
                 ring.fraction = 0
                 bar.isHidden = true
                 barHeight.constant = 0
+                pillTitleLabel.stringValue = "Monthly AI spend"
+                pillSubLabel.stringValue = "\(compactMoney(sub.monthlySubsUSD)) subs + \(compactMoney(sub.mtdAPISpendUSD)) API"
+                pillRightLabel.stringValue = "\(compactMoney(sub.mtdTotalUSD))  ›"
             }
             rightLabel.stringValue = "\(compactMoney(sub.monthlySubsUSD)) subs + \(compactMoney(sub.mtdAPISpendUSD)) API"
             rightLabel.isHidden = false
@@ -5465,8 +5664,20 @@ final class BudgetStripView: NSView {
             bar.barColor = fraction >= 0.90 ? TB.rose : (fraction >= 0.75 ? TB.amber : TB.accentText)
             ring.fraction = fraction
             ring.ringColor = bar.barColor
-            bar.isHidden = false
-            barHeight.constant = 5
+            bar.isHidden = TB.isLiteLLM ? true : false
+            barHeight.constant = TB.isLiteLLM ? 0 : 5
+            let durTitle: String = {
+                switch b.budgetDuration?.lowercased() {
+                case "1d", "24h": return "Daily budget"
+                case "7d", "1w": return "Weekly budget"
+                case "30d", "1m": return "Monthly budget"
+                default: return "Key budget"
+                }
+            }()
+            pillTitleLabel.stringValue = durTitle
+            pillSubLabel.stringValue = "\(compactMoney(b.spend)) of \(compactMoney(maxB))"
+            let rem = max(0, maxB - b.spend)
+            pillRightLabel.stringValue = "\(compactMoney(rem)) left  ›"
         } else {
             leftLabel.stringValue = TB.isLiteLLM ? "Key limits" : "KEY LIMITS"
             fraction = 0
@@ -5474,6 +5685,9 @@ final class BudgetStripView: NSView {
             ring.fraction = 0
             bar.isHidden = true
             barHeight.constant = 0
+            pillTitleLabel.stringValue = "Key limits"
+            pillSubLabel.stringValue = "Active rate limits"
+            pillRightLabel.stringValue = "Details  ›"
         }
         var rightParts: [String] = []
         if let reset = b.budgetResetAt {
@@ -5519,9 +5733,13 @@ final class SummaryCardView: CardView {
     private(set) var rangeLabel: NSTextField!
     private(set) var detailLabel: NSTextField!
     private let costRow = NSStackView()
-    private let proxySpendVal = TB.label("$0.00", size: 14, color: TB.ink, weight: .bold, mono: true)
-    private let directEstVal = TB.label("$0.00", size: 14, color: TB.ink, weight: .bold, mono: true)
-    private let savingsVal = TB.label("$0.00", size: 14, color: TB.emerald, weight: .bold, mono: true)
+    private let metricsCol = NSStackView()
+    private let localTopLabel = TB.label("", size: 12, color: TB.muted, weight: .regular, mono: true)
+    private let axisRow = NSStackView()
+    private let bottomRow = NSStackView()
+    private let proxySpendVal = TB.label("$0.00", size: 16, color: TB.ink, weight: .bold, mono: true)
+    private let directEstVal = TB.label("$0.00", size: 16, color: TB.ink, weight: .bold, mono: true)
+    private let savingsVal = TB.label("$0.00", size: 16, color: TB.emerald, weight: .bold, mono: true)
 
     init() {
         super.init(edge: TB.isLiteLLM ? 0 : 12, spacing: 8)
@@ -5529,7 +5747,7 @@ final class SummaryCardView: CardView {
             layer?.borderWidth = 0
             layer?.backgroundColor = NSColor.clear.cgColor
         }
-        micro = TB.isLiteLLM ? TB.label("", size: 11, color: TB.muted, weight: .semibold) : TB.micro("")
+        micro = TB.isLiteLLM ? TB.label("", size: 12, color: TB.muted, weight: .regular) : TB.micro("")
         hero = TB.label("", size: TB.isLiteLLM ? 32 : 27, color: TB.isLiteLLM ? TB.ink : TB.amber, weight: .bold)
         hero.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         rangeLabel = TB.label("", size: 10.5, color: TB.muted, mono: true)
@@ -5541,7 +5759,6 @@ final class SummaryCardView: CardView {
         leftCol.orientation = .vertical
         leftCol.alignment = .leading
         leftCol.spacing = 2
-        let metricsCol = NSStackView()
         metricsCol.orientation = .vertical
         metricsCol.alignment = .trailing
         metricsCol.spacing = 1
@@ -5551,21 +5768,33 @@ final class SummaryCardView: CardView {
             metricLabels.append(l)
             metricsCol.addArrangedSubview(l)
         }
-        let topRow = NSStackView(views: [leftCol, TB.spacer(), metricsCol])
+        metricsCol.isHidden = TB.isLiteLLM
+        localTopLabel.alignment = .right
+        localTopLabel.isHidden = true
+        let rightCol = NSStackView(views: [metricsCol, localTopLabel])
+        rightCol.orientation = .vertical
+        rightCol.alignment = .trailing
+        rightCol.spacing = 2
+        let topRow = NSStackView(views: [leftCol, TB.spacer(), rightCol])
         topRow.orientation = .horizontal
         topRow.alignment = .top
         topRow.spacing = 8
-        let bottomRow = NSStackView(views: [rangeLabel, TB.spacer(), detailLabel])
+        axisRow.orientation = .horizontal
+        axisRow.distribution = .equalSpacing
+        axisRow.alignment = .centerY
+        axisRow.isHidden = !TB.isLiteLLM
+        bottomRow.setViews([rangeLabel, TB.spacer(), detailLabel], in: .leading)
         bottomRow.orientation = .horizontal
         bottomRow.alignment = .centerY
         bottomRow.spacing = 8
+        bottomRow.isHidden = TB.isLiteLLM
 
         func costCol(_ title: String, _ val: NSTextField) -> NSView {
-            let l = TB.label(title, size: 10.5, color: TB.muted, weight: .medium)
+            let l = TB.label(title, size: 11.5, color: TB.muted, weight: .regular)
             let s = NSStackView(views: [l, val])
             s.orientation = .vertical
             s.alignment = .leading
-            s.spacing = 2
+            s.spacing = 3
             return s
         }
         func vDiv() -> NSView {
@@ -5574,26 +5803,29 @@ final class SummaryCardView: CardView {
             v.layer?.backgroundColor = TB.line.cgColor
             v.translatesAutoresizingMaskIntoConstraints = false
             v.widthAnchor.constraint(equalToConstant: 1).isActive = true
-            v.heightAnchor.constraint(equalToConstant: 28).isActive = true
+            v.heightAnchor.constraint(equalToConstant: 32).isActive = true
             return v
         }
         costRow.orientation = .horizontal
         costRow.alignment = .centerY
         costRow.distribution = .fill
-        costRow.spacing = 10
+        costRow.spacing = 12
         let c1 = costCol("Proxy spend", proxySpendVal)
         let c2 = costCol("Direct API est.", directEstVal)
         let c3 = costCol("Est. savings", savingsVal)
-        for c in [c1, c2, c3] { c.setContentHuggingPriority(.init(1), for: .horizontal) }
         costRow.addArrangedSubview(c1)
         costRow.addArrangedSubview(vDiv())
         costRow.addArrangedSubview(c2)
         costRow.addArrangedSubview(vDiv())
         costRow.addArrangedSubview(c3)
+        NSLayoutConstraint.activate([
+            c2.widthAnchor.constraint(equalTo: c1.widthAnchor),
+            c3.widthAnchor.constraint(equalTo: c1.widthAnchor),
+        ])
         costRow.isHidden = true
 
         stack.alignment = .leading
-        for sub in [topRow, chart, bottomRow, costRow, budgetStrip] {
+        for sub in [topRow, chart, axisRow, bottomRow, costRow, budgetStrip] {
             sub.translatesAutoresizingMaskIntoConstraints = false
             stack.addArrangedSubview(sub)
             sub.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
@@ -5602,11 +5834,40 @@ final class SummaryCardView: CardView {
 
     required init?(coder: NSCoder) { fatalError("unsupported") }
 
+    private static func axisLabels(for period: HistoryStore.Span, now: Date = Date()) -> [String] {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "UTC")!
+        let fmt = DateFormatter()
+        fmt.calendar = cal
+        fmt.timeZone = cal.timeZone
+        fmt.locale = Locale(identifier: "en_US_POSIX")
+        switch period {
+        case .day:
+            return ["00:00", "06:00", "12:00", "18:00", "Now"]
+        case .week:
+            fmt.dateFormat = "MMM d"
+            return (0..<7).reversed().map { off in
+                fmt.string(from: cal.date(byAdding: .day, value: -off, to: now) ?? now)
+            }
+        case .month:
+            fmt.dateFormat = "MMM d"
+            return [28, 21, 14, 7, 0].map { off in
+                fmt.string(from: cal.date(byAdding: .day, value: -off, to: now) ?? now)
+            }
+        case .year, .all:
+            fmt.dateFormat = "MMM"
+            return [9, 6, 3, 1, 0].map { off in
+                fmt.string(from: cal.date(byAdding: .month, value: -off, to: now) ?? now)
+            }
+        }
+    }
+
     func update(microText: String, heroText: String, metrics: [(String, NSColor?)],
                 chart: HistoryStore.Chart, rangeText: String, detailText: String,
                 keyBudget: KeyBudgetInfo? = nil, liveRPM: Double = 0, liveTPM: Double = 0,
                 subscriptionBudget: SubscriptionPopoverSummary? = nil,
-                directEstUSD: Double = 0, estSavingsUSD: Double = 0) {
+                directEstUSD: Double = 0, estSavingsUSD: Double = 0,
+                period: HistoryStore.Span = .week) {
         micro.stringValue = TB.isLiteLLM ? TB.sentenceCase(microText) : microText
         hero.stringValue = heroText
         for (i, l) in metricLabels.enumerated() {
@@ -5618,11 +5879,32 @@ final class SummaryCardView: CardView {
                 l.isHidden = true
             }
         }
+        let localTot = chart.localBuckets.reduce(0, +)
+        if TB.isLiteLLM && localTot > 0 {
+            localTopLabel.stringValue = "\(bigFmt(localTot)) local"
+            localTopLabel.isHidden = false
+        } else {
+            localTopLabel.isHidden = true
+        }
         self.chart.configure(proxy: chart.proxyBuckets, local: chart.localBuckets, peakIdx: chart.peakIdx)
+        if TB.isLiteLLM {
+            let ticks = Self.axisLabels(for: period)
+            if axisRow.arrangedSubviews.count != ticks.count {
+                for v in axisRow.arrangedSubviews { axisRow.removeArrangedSubview(v); v.removeFromSuperview() }
+                for t in ticks {
+                    axisRow.addArrangedSubview(TB.label(t, size: 11.5, color: TB.muted))
+                }
+            } else {
+                for (v, t) in zip(axisRow.arrangedSubviews, ticks) {
+                    (v as? NSTextField)?.stringValue = t
+                }
+            }
+            axisRow.isHidden = chart.proxyBuckets.isEmpty && chart.localBuckets.isEmpty
+        }
         rangeLabel.stringValue = rangeText
         detailLabel.stringValue = detailText
         detailLabel.isHidden = detailText.isEmpty
-        if TB.isLiteLLM && (chart.rangeSpend > 0 || directEstUSD > 0) {
+        if TB.isLiteLLM && (chart.rangeTok > 0 || chart.rangeSpend > 0 || directEstUSD > 0) {
             proxySpendVal.stringValue = compactMoney(chart.rangeSpend)
             directEstVal.stringValue = compactMoney(directEstUSD)
             savingsVal.stringValue = compactMoney(estSavingsUSD)
@@ -5812,6 +6094,68 @@ final class AppChipView: NSView {
     }
 }
 
+/// One full-width Live activity app row (26x26 circular badge + name + tok/s or Idle + $/hr).
+final class LiveAppRowView: NSView {
+    private let badge = LogoBadgePreviewView(diameter: 26)
+    private let nameLabel = TB.label("", size: 13.5, color: TB.ink, weight: .semibold)
+    private let rateLabel = TB.label("", size: 12.5, color: TB.muted, weight: .regular, mono: true)
+    private let costLabel = TB.label("", size: 13, color: TB.ink, weight: .bold, mono: true)
+
+    init() {
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        heightAnchor.constraint(equalToConstant: 36).isActive = true
+        nameLabel.lineBreakMode = .byTruncatingTail
+        nameLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        rateLabel.alignment = .right
+        rateLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+        costLabel.alignment = .right
+        costLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+        costLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: 66).isActive = true
+
+        let row = NSStackView(views: [badge, nameLabel, TB.spacer(), rateLabel, costLabel])
+        row.orientation = .horizontal
+        row.alignment = .centerY
+        row.spacing = 10
+        row.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(row)
+        NSLayoutConstraint.activate([
+            row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 2),
+            row.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -2),
+            row.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+    }
+    required init?(coder: NSCoder) { fatalError("unsupported") }
+
+    func configure(_ app: [String: Any]) {
+        let rawName = app["name"] as? String ?? ""
+        let dispName = rawName == "Factory" ? "Factory Droid" : rawName
+        let bundleID = app["bundleID"] as? String
+        let streaming = app["streaming"] as? Bool ?? false
+        let running = app["running"] as? Bool ?? false
+        let tokPerSec = app["tokPerSec"] as? Double ?? 0
+        let perHour = app["perHour"] as? Double ?? 0
+        let todayTokens = app["todayTokens"] as? Double ?? 0
+        let mode = app["trackingMode"] as? String ?? "proxy"
+
+        let resolved = AppIconLibrary.shared.resolve(name: rawName, bundleID: bundleID)
+        badge.image = resolved.image
+        badge.monogram = resolved.monogram
+        badge.ringState = streaming ? .streaming : (running ? .running : .idle)
+
+        nameLabel.stringValue = dispName
+        rateLabel.stringValue = (streaming && tokPerSec > 0) ? "\(fmt(tokPerSec)) tok/s" : "Idle"
+        costLabel.stringValue = "\(money(perHour))/hr"
+
+        var tip = dispName
+        if streaming && tokPerSec > 0 { tip += " · \(fmt(tokPerSec)) tok/s" }
+        if todayTokens > 0 { tip += " · \(bigFmt(todayTokens)) tok today" }
+        if !streaming && running && todayTokens == 0 { tip += " · open" }
+        tip += " · tracking: \(mode)"
+        toolTip = tip
+    }
+}
+
 /// The open & live apps strip: a vertical stack of Auto-Layout chip rows fed by
 /// openAppsSnapshot. Chips are reused in place (identity is stable across ticks)
 /// and the strip collapses cleanly when nothing is open, streaming, or active today.
@@ -5819,10 +6163,19 @@ final class OpenAppsView: NSView {
     private(set) var chips: [AppChipView] = []
     private(set) var header: NSTextField!
     private let rowsStack = NSStackView()
+    private let listRowsStack = NSStackView()
+    private var listRows: [LiveAppRowView] = []
     private var rowStacks: [NSStackView] = []
     private var lastWidth: CGFloat = 408
     private var lastLayoutSig = ""
     private static let gap: CGFloat = 8
+    var useListRows: Bool = false {
+        didSet {
+            header.isHidden = useListRows
+            rowsStack.isHidden = useListRows
+            listRowsStack.isHidden = !useListRows
+        }
+    }
 
     init() {
         super.init(frame: .zero)
@@ -5833,13 +6186,19 @@ final class OpenAppsView: NSView {
         rowsStack.alignment = .leading
         rowsStack.spacing = Self.gap
         rowsStack.translatesAutoresizingMaskIntoConstraints = false
-        let outer = NSStackView(views: [header, rowsStack])
+        listRowsStack.orientation = .vertical
+        listRowsStack.alignment = .width
+        listRowsStack.spacing = 2
+        listRowsStack.translatesAutoresizingMaskIntoConstraints = false
+        listRowsStack.isHidden = true
+        let outer = NSStackView(views: [header, rowsStack, listRowsStack])
         outer.orientation = .vertical
         outer.alignment = .leading
         outer.spacing = 7
         outer.translatesAutoresizingMaskIntoConstraints = false
         addSubview(outer)
         NSLayoutConstraint.activate([
+            listRowsStack.widthAnchor.constraint(equalTo: outer.widthAnchor),
             outer.leadingAnchor.constraint(equalTo: leadingAnchor),
             outer.trailingAnchor.constraint(equalTo: trailingAnchor),
             outer.topAnchor.constraint(equalTo: topAnchor),
@@ -5871,6 +6230,15 @@ final class OpenAppsView: NSView {
         while chips.count > visible.count { chips.removeLast().removeFromSuperview() }
         while chips.count < visible.count { chips.append(AppChipView()) }
         for (i, app) in visible.enumerated() { chips[i].configure(app) }
+        let topList = Array(visible.prefix(5))
+        while listRows.count > topList.count { listRows.removeLast().removeFromSuperview() }
+        while listRows.count < topList.count {
+            let r = LiveAppRowView()
+            listRows.append(r)
+            listRowsStack.addArrangedSubview(r)
+            r.widthAnchor.constraint(equalTo: listRowsStack.widthAnchor).isActive = true
+        }
+        for (i, app) in topList.enumerated() { listRows[i].configure(app) }
         isHidden = visible.isEmpty
         relayout(width: lastWidth)
     }
@@ -6046,11 +6414,6 @@ final class ModelsCardView: CardView {
             columnLabel.isHidden = true
             let tok = TB.label("Tokens", size: 10.5, color: TB.muted, weight: .medium); tok.alignment = .right
             let spend = TB.label("Spend", size: 10.5, color: TB.muted, weight: .medium); spend.alignment = .right
-            let title = TB.label("Top models", size: 13, color: TB.ink, weight: .semibold)
-            let titleRow = NSStackView(views: [title, TB.spacer()])
-            titleRow.orientation = .horizontal
-            stack.addArrangedSubview(titleRow)
-            titleRow.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
             let cols = NSStackView(views: [headerLabel, TB.spacer(), tok, spend])
             cols.orientation = .horizontal
             cols.alignment = .centerY
@@ -6364,16 +6727,24 @@ final class MenuItemAction: NSObject {
 /// hugs its content with no dead space.
 final class PopoverViewController: NSViewController {
     static let width: CGFloat = 432
-    private static let margin: CGFloat = 12
+    private static var margin: CGFloat { TB.isLiteLLM ? 17 : 12 }
 
     private(set) var stack: NSStackView!
     private(set) var brandLabel: NSTextField!
     private(set) var ratePill: NSTextField!
     private(set) var periodBar: SegmentedPeriodBar!
     private(set) var summaryCard: SummaryCardView!
+    private(set) var activityTab: Int = 0
+    private var activityHeaderRow: NSView!
+    private var appsTabBtn: PillButton!
+    private var modelsTabBtn: PillButton!
+    private var lastHasApps = false
+    private var lastHasModels = false
     private(set) var openApps: OpenAppsView!
+    private var modelsContainer = NSView()
     private(set) var modelsCard: ModelsCardView!
     private(set) var statusStrip: StatusStripView!
+    private var spikeAlertsButton: PillButton!
     private(set) var deepWarning: WarningBannerView!
     private(set) var baseWarning: WarningBannerView!
     private(set) var dashboardButton: PillButton!
@@ -6420,17 +6791,45 @@ final class PopoverViewController: NSViewController {
                            liveTPM: display.liveTPM,
                            subscriptionBudget: display.subscriptionBudget,
                            directEstUSD: display.directEstUSD,
-                           estSavingsUSD: display.estSavingsUSD)
+                           estSavingsUSD: display.estSavingsUSD,
+                           period: display.period)
         openApps.update(display.openApps)
         modelsCard.update(display.models)
+        lastHasApps = !openApps.isEmpty
+        lastHasModels = !display.models.isEmpty
+        syncActivityTab()
+        spikeAlertsButton?.setTitle(display.spikeAlertsOn ? "Spike alerts ✓" : "Spike alerts off")
         islandButton?.layer?.borderColor = (Config.defaults.bool(forKey: Config.notchKey) ? TB.accentBorder : TB.line).cgColor
         statusStrip.update(text: display.statusText,
                            state: display.statusState,
                            tooltip: display.statusTooltip)
-        statusStrip.setFlow(app: display.flowApp, model: display.flowModel)
+        statusStrip.setFlow(app: TB.isLiteLLM ? nil : display.flowApp, model: TB.isLiteLLM ? nil : display.flowModel)
         deepWarning.update(display.warningDeep ?? "", rose: false)
         baseWarning.update(display.warningBase ?? "", rose: true)
         relayout()
+    }
+
+    private func syncActivityTab() {
+        guard TB.isLiteLLM else { return }
+        activityHeaderRow?.isHidden = !(lastHasApps || lastHasModels)
+        if let appsTabBtn, let modelsTabBtn {
+            let activeFill = TB.isLight ? NSColor.white : TB.hex(0x282f46)
+            appsTabBtn.setColors(fill: activityTab == 0 ? activeFill : .clear,
+                                 hoverFill: activityTab == 0 ? activeFill : TB.hoverFill,
+                                 pressedFill: TB.pressedFill,
+                                 ink: activityTab == 0 ? TB.accentText : TB.muted)
+            modelsTabBtn.setColors(fill: activityTab == 1 ? activeFill : .clear,
+                                   hoverFill: activityTab == 1 ? activeFill : TB.hoverFill,
+                                   pressedFill: TB.pressedFill,
+                                   ink: activityTab == 1 ? TB.accentText : TB.muted)
+        }
+        if activityTab == 0 && lastHasApps {
+            openApps.isHidden = false
+            modelsContainer.isHidden = true
+        } else {
+            openApps.isHidden = true
+            modelsContainer.isHidden = !lastHasModels
+        }
     }
 
     func flashRefreshing() {
@@ -6538,8 +6937,8 @@ final class PopoverViewController: NSViewController {
     }
 
     private func buildHeader() {
-        let bolt = BoltView(size: TB.isLiteLLM ? 15 : 13)
-        brandLabel = TB.label("TokenBurn", size: 16.5, color: TB.ink, weight: .bold)
+        let bolt = BoltView(size: TB.isLiteLLM ? 23 : 13)
+        brandLabel = TB.label("TokenBurn", size: 17, color: TB.ink, weight: .bold)
         ratePill = TB.label("", size: 11, color: TB.ink, weight: .semibold, mono: true)
         ratePill.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         periodBar = SegmentedPeriodBar()
@@ -6563,11 +6962,58 @@ final class PopoverViewController: NSViewController {
 
     private func buildCards() {
         summaryCard = SummaryCardView()
+        summaryCard.budgetStrip.onPress = { [weak self] in self?.onPlans?() }
         stack.addArrangedSubview(summaryCard)
+
+        let actTitle = TB.label("Live activity", size: 13.5, color: TB.ink, weight: .bold)
+        let segWrap = NSView()
+        segWrap.wantsLayer = true
+        segWrap.layer?.cornerRadius = 10
+        segWrap.layer?.backgroundColor = TB.wash.cgColor
+        segWrap.translatesAutoresizingMaskIntoConstraints = false
+        appsTabBtn = PillButton(title: "Apps", fill: .clear, ink: TB.accentText, hoverFill: TB.hoverFill, pressedFill: TB.pressedFill, corner: 8, height: 24)
+        appsTabBtn.layer?.borderWidth = 0
+        appsTabBtn.onPress = { [weak self] in self?.activityTab = 0; self?.syncActivityTab(); self?.relayout() }
+        modelsTabBtn = PillButton(title: "Models", fill: .clear, ink: TB.muted, hoverFill: TB.hoverFill, pressedFill: TB.pressedFill, corner: 8, height: 24)
+        modelsTabBtn.layer?.borderWidth = 0
+        modelsTabBtn.onPress = { [weak self] in self?.activityTab = 1; self?.syncActivityTab(); self?.relayout() }
+        let segStack = NSStackView(views: [appsTabBtn, modelsTabBtn])
+        segStack.orientation = .horizontal
+        segStack.distribution = .fillEqually
+        segStack.spacing = 2
+        segStack.translatesAutoresizingMaskIntoConstraints = false
+        segWrap.addSubview(segStack)
+        NSLayoutConstraint.activate([
+            segStack.leadingAnchor.constraint(equalTo: segWrap.leadingAnchor, constant: 2),
+            segStack.trailingAnchor.constraint(equalTo: segWrap.trailingAnchor, constant: -2),
+            segStack.topAnchor.constraint(equalTo: segWrap.topAnchor, constant: 2),
+            segStack.bottomAnchor.constraint(equalTo: segWrap.bottomAnchor, constant: -2),
+            segWrap.widthAnchor.constraint(equalToConstant: 120),
+        ])
+        let actRow = NSStackView(views: [actTitle, TB.spacer(), segWrap])
+        actRow.orientation = .horizontal
+        actRow.alignment = .centerY
+        actRow.isHidden = !TB.isLiteLLM
+        activityHeaderRow = actRow
+        stack.addArrangedSubview(actRow)
+
         openApps = OpenAppsView()
+        openApps.useListRows = TB.isLiteLLM
         stack.addArrangedSubview(openApps)
         modelsCard = ModelsCardView()
-        stack.addArrangedSubview(modelsCard)
+        if TB.isLiteLLM {
+            modelsContainer.translatesAutoresizingMaskIntoConstraints = false
+            modelsContainer.addSubview(modelsCard)
+            NSLayoutConstraint.activate([
+                modelsCard.leadingAnchor.constraint(equalTo: modelsContainer.leadingAnchor),
+                modelsCard.trailingAnchor.constraint(equalTo: modelsContainer.trailingAnchor),
+                modelsCard.topAnchor.constraint(equalTo: modelsContainer.topAnchor),
+                modelsCard.bottomAnchor.constraint(equalTo: modelsContainer.bottomAnchor),
+            ])
+            stack.addArrangedSubview(modelsContainer)
+        } else {
+            stack.addArrangedSubview(modelsCard)
+        }
     }
 
     private func buildStatus() {
@@ -6590,56 +7036,95 @@ final class PopoverViewController: NSViewController {
     }
 
     private func buildFooter() {
-        let c: CGFloat = TB.isLiteLLM ? 8 : 8
+        let c: CGFloat = TB.isLiteLLM ? 10 : 8
+        let btnH: CGFloat = TB.isLiteLLM ? 34 : 32
         dashboardButton = PillButton(title: "Expand Dashboard",
                                      fill: TB.accent, ink: TB.accentInk,
                                      hoverFill: TB.accentHover, pressedFill: TB.accentPress,
-                                     corner: c, height: 32,
+                                     corner: c, height: btnH,
                                      keyHint: "⌘D",
                                      hintColor: TB.accentInk.withAlphaComponent(0.86),
                                      axLabel: "Open Dashboard…")
+        if TB.isLiteLLM {
+            dashboardButton.displayTitle = "Open dashboard  ↗"
+            dashboardButton.showKeyHint = false
+            dashboardButton.setFont(TB.sans(12.5, .semibold))
+        }
         dashboardButton.layer?.borderColor = TB.accentBorder.cgColor
         dashboardButton.setContentHuggingPriority(.init(1), for: .horizontal)
         dashboardButton.toolTip = "Open Dashboard  ⌘D"
         dashboardButton.onPress = { [weak self] in self?.onDashboard?() }
         plansButton = PillButton(title: "Plans", fill: TB.isLiteLLM ? TB.wash : TB.card, ink: TB.ink,
                                  hoverFill: TB.hoverFill, pressedFill: TB.pressedFill,
-                                 corner: c, height: 32, axLabel: "Subscriptions & Plans")
+                                 corner: c, height: btnH, axLabel: "Subscriptions & Plans")
+        if TB.isLiteLLM { plansButton.layer?.borderWidth = 0; plansButton.setFont(TB.sans(12.5, .semibold)) }
         plansButton.toolTip = "Subscriptions & Budget"
         plansButton.onPress = { [weak self] in self?.onPlans?() }
         copyButton = PillButton(title: "Copy", fill: TB.isLiteLLM ? TB.wash : TB.card, ink: TB.ink,
                                 hoverFill: TB.hoverFill, pressedFill: TB.pressedFill,
-                                corner: c, height: 32, symbol: "doc.on.doc", iconWidth: 34,
+                                corner: c, height: btnH, symbol: "doc.on.doc", iconWidth: 34,
                                 axLabel: "Copy Summary")
         copyButton.toolTip = "Copy usage summary  ⌘C"
         copyButton.onPress = { [weak self] in self?.onCopy?() }
         islandButton = PillButton(title: "Island", fill: TB.isLiteLLM ? TB.wash : TB.card, ink: TB.ink,
                                   hoverFill: TB.hoverFill, pressedFill: TB.pressedFill,
-                                  corner: c, height: 32, symbol: "rectangle.topthird.inset.filled", iconWidth: 34,
+                                  corner: c, height: btnH, symbol: "rectangle.topthird.inset.filled", iconWidth: TB.isLiteLLM ? nil : 34,
                                   axLabel: "Toggle Dynamic Island")
+        if TB.isLiteLLM {
+            islandButton.displayTitle = "Island"
+            islandButton.layer?.borderWidth = 0
+            islandButton.setFont(TB.sans(12.5, .semibold))
+        }
         islandButton.toolTip = "Toggle Dynamic Island"
         islandButton.onPress = { [weak self] in self?.onToggleIsland?() }
         prefsButton = PillButton(title: "Prefs…", fill: TB.isLiteLLM ? TB.wash : TB.card, ink: TB.ink,
                                  hoverFill: TB.hoverFill, pressedFill: TB.pressedFill,
-                                 corner: c, height: 32, symbol: "gearshape", iconWidth: 34,
+                                 corner: c, height: btnH, symbol: "gearshape", iconWidth: TB.isLiteLLM ? nil : 34,
                                  axLabel: "Preferences…")
+        if TB.isLiteLLM {
+            prefsButton.displayTitle = "Settings"
+            prefsButton.layer?.borderWidth = 0
+            prefsButton.setFont(TB.sans(12.5, .semibold))
+        }
         prefsButton.toolTip = "Preferences…  ⌘,"
         prefsButton.onPress = { [weak self] in self?.onPrefs?() }
-        moreButton = PillButton(title: "More", fill: TB.isLiteLLM ? TB.wash : TB.card, ink: TB.ink,
+        moreButton = PillButton(title: "More", fill: TB.isLiteLLM ? .clear : TB.card, ink: TB.muted,
                                 hoverFill: TB.hoverFill, pressedFill: TB.pressedFill,
-                                corner: c, height: 32, symbol: "ellipsis", iconWidth: 34,
+                                corner: TB.isLiteLLM ? 6 : c, height: TB.isLiteLLM ? 22 : btnH,
+                                symbol: "ellipsis", iconWidth: TB.isLiteLLM ? 24 : 34,
                                 axLabel: "More actions")
+        if TB.isLiteLLM { moreButton.layer?.borderWidth = 0 }
         moreButton.toolTip = "More actions"
         moreButton.onPress = { [weak self] in self?.showMoreMenu() }
         let bar = NSStackView(views: TB.isLiteLLM
-                              ? [dashboardButton, plansButton, islandButton, prefsButton, moreButton]
+                              ? [dashboardButton, plansButton, islandButton, prefsButton]
                               : [dashboardButton, copyButton, islandButton, prefsButton, moreButton])
         bar.orientation = .horizontal
         bar.alignment = .centerY
         bar.distribution = .fill
         bar.spacing = 6
         if TB.isLiteLLM {
-            for row in [statusStrip as NSView, bar] {
+            spikeAlertsButton = PillButton(title: "Spike alerts ✓", fill: .clear, ink: TB.muted,
+                                           hoverFill: TB.hoverFill, pressedFill: TB.pressedFill,
+                                           corner: 6, height: 22, hoverInk: TB.ink,
+                                           axLabel: "Toggle spike alerts")
+            spikeAlertsButton.layer?.borderWidth = 0
+            spikeAlertsButton.setFont(TB.sans(11.5, .medium))
+            spikeAlertsButton.onPress = { [weak self] in
+                let cur = Config.defaults.object(forKey: Config.spikeAlertsKey) == nil || Config.defaults.bool(forKey: Config.spikeAlertsKey)
+                Config.defaults.set(!cur, forKey: Config.spikeAlertsKey)
+                self?.spikeAlertsButton.setTitle(!cur ? "Spike alerts ✓" : "Spike alerts off")
+            }
+            let statusRow = NSStackView(views: [statusStrip, TB.spacer(), spikeAlertsButton, moreButton])
+            statusRow.orientation = .horizontal
+            statusRow.alignment = .centerY
+            statusRow.spacing = 4
+            let footerDiv = NSView()
+            footerDiv.wantsLayer = true
+            footerDiv.layer?.backgroundColor = TB.line.cgColor
+            footerDiv.translatesAutoresizingMaskIntoConstraints = false
+            footerDiv.heightAnchor.constraint(equalToConstant: 1).isActive = true
+            for row in [statusRow as NSView, footerDiv, bar] {
                 stack.addArrangedSubview(row)
             }
         } else {
@@ -13945,10 +14430,10 @@ private func renderPopoverFixture(to path: String) -> Bool {
         .init(name: "gpt-5.6", tokens: 620.0e6, spend: 6.00),
     ]
     let apps: [[String: Any]] = [
-        ["name": "Claude Code", "streaming": true, "running": true, "tokPerSec": 167.0, "perHour": 3.67, "todayTokens": 1.42e9, "trackingMode": "proxy"],
-        ["name": "Factory Droid", "streaming": true, "running": true, "tokPerSec": 117.0, "perHour": 1.05, "todayTokens": 980.0e6, "trackingMode": "proxy"],
-        ["name": "Codex", "streaming": true, "running": true, "tokPerSec": 72.0, "perHour": 2.45, "todayTokens": 512.0e6, "trackingMode": "local"],
-        ["name": "Grok Bot", "streaming": true, "running": true, "tokPerSec": 34.0, "perHour": 0.65, "todayTokens": 240.0e6, "trackingMode": "cloud-only"],
+        ["name": "Claude Code", "streaming": true, "running": true, "tokPerSec": 177.0, "perHour": 3.89, "todayTokens": 1.42e9, "trackingMode": "proxy"],
+        ["name": "Factory Droid", "streaming": true, "running": true, "tokPerSec": 140.0, "perHour": 1.26, "todayTokens": 980.0e6, "trackingMode": "proxy"],
+        ["name": "Codex", "streaming": true, "running": true, "tokPerSec": 82.0, "perHour": 2.79, "todayTokens": 512.0e6, "trackingMode": "local"],
+        ["name": "Grok Bot", "streaming": true, "running": true, "tokPerSec": 33.0, "perHour": 0.63, "todayTokens": 240.0e6, "trackingMode": "cloud-only"],
         ["name": "Antigravity", "streaming": false, "running": true, "tokPerSec": 0.0, "perHour": 0.0, "todayTokens": 195.0e6, "trackingMode": "local"],
     ]
     let sampleBudget: KeyBudgetInfo? = KeyBudgetInfo(
@@ -13979,7 +14464,7 @@ private func renderPopoverFixture(to path: String) -> Bool {
     let vc = PopoverViewController()
     vc.update(display)
     vc.view.wantsLayer = true
-    vc.view.layer?.cornerRadius = TB.isLiteLLM ? 12 : 12
+    vc.view.layer?.cornerRadius = TB.isLiteLLM ? 20 : 12
     vc.view.layer?.masksToBounds = true
     let size = vc.preferredContentSize
     let tightCrop = ProcessInfo.processInfo.environment["TOKENBURN_RENDER_CROP"] == "1"

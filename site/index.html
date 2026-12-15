@@ -28,7 +28,7 @@
 <meta name="twitter:image" content="https://tokenburn.neural-forge.io/og.png?v=4">
 <meta name="twitter:image:alt" content="TokenBurn macOS Dynamic Island and LiteLLM token usage monitor">
 <script type="application/ld+json">
-{"@context":"https://schema.org","@graph":[{"@type":"SoftwareApplication","name":"TokenBurn","operatingSystem":"macOS 13 or later","softwareRequirements":"macOS 13.0 or later (Apple silicon & Intel)","applicationCategory":"UtilitiesApplication","applicationSubCategory":"DeveloperTools","softwareVersion":"3.0.3","dateModified":"2026-12-15","isAccessibleForFree":true,"license":"https://opensource.org/licenses/MIT","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"downloadUrl":"https://github.com/TJCurnutte/tokenburn/releases/latest/download/TokenBurn.zip","codeRepository":"https://github.com/TJCurnutte/tokenburn","screenshot":"https://tokenburn.neural-forge.io/dashboard.png","author":{"@type":"Person","name":"Travis Curnutte","url":"https://traviscurnutte.io"},"featureList":["Floating Dynamic Island with pulsing active-harness badges","Menu bar pill with live output tok/s and tier-colored $/hr","1D / 1W / 1M / 1Y Interactive usage traces","LiteLLM /key/info virtual-key budget burn-down and RPM/TPM headroom","Cache-aware Direct API cost comparison dashboard (127.0.0.1:48321)","Zero telemetry, MIT open source, single Swift file"]},{"@type":"WebSite","name":"TokenBurn","url":"https://tokenburn.neural-forge.io/"},{"@type":"FAQPage","mainEntity":[{"@type":"Question","name":"What is TokenBurn?","acceptedAnswer":{"@type":"Answer","text":"TokenBurn is a free, MIT-licensed native macOS app that displays live LiteLLM proxy and local AI harness token usage (tok/s and $/hr) across a Floating Dynamic Island, Menu Bar Pill, and Expanded Cost Dashboard."}},{"@type":"Question","name":"How do I install TokenBurn without macOS Gatekeeper warnings?","acceptedAnswer":{"@type":"Answer","text":"Install via Homebrew (brew install --cask TJCurnutte/tap/tokenburn) or curl (curl -fsSL https://tokenburn.neural-forge.io/install.sh | sh). Both verify the SHA-256 checksum from GitHub Releases and clear quarantine automatically."}},{"@type":"Question","name":"How do I monitor LiteLLM token usage on macOS?","acceptedAnswer":{"@type":"Answer","text":"Open TokenBurn Preferences (Cmd+,), enter your LiteLLM proxy URL and sk-... API key (or let TokenBurn auto-discover them from .env), and click Save."}},{"@type":"Question","name":"Does TokenBurn collect my data?","acceptedAnswer":{"@type":"Answer","text":"No. TokenBurn sends zero telemetry or analytics. Optional sharing writes monthly totals to a synced folder. Requests go to your configured LiteLLM proxies plus a SHA-256-verified GitHub Releases version.json update check."}},{"@type":"Question","name":"How does TokenBurn compare LiteLLM spend vs Direct API cost?","acceptedAnswer":{"@type":"Answer","text":"The Expanded App (Cmd+D) compares actual LiteLLM proxy spend against cache-aware Direct API retail estimates across daily curves, applications, and models."}}]}]}
+{"@context":"https://schema.org","@graph":[{"@type":"SoftwareApplication","name":"TokenBurn","operatingSystem":"macOS 13 or later","softwareRequirements":"macOS 13.0 or later (Apple silicon & Intel)","applicationCategory":"UtilitiesApplication","applicationSubCategory":"DeveloperTools","softwareVersion":"3.0.4","dateModified":"2026-12-15","isAccessibleForFree":true,"license":"https://opensource.org/licenses/MIT","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"downloadUrl":"https://github.com/TJCurnutte/tokenburn/releases/latest/download/TokenBurn.zip","codeRepository":"https://github.com/TJCurnutte/tokenburn","screenshot":"https://tokenburn.neural-forge.io/dashboard.png","author":{"@type":"Person","name":"Travis Curnutte","url":"https://traviscurnutte.io"},"featureList":["Floating Dynamic Island with pulsing active-harness badges","Menu bar pill with live output tok/s and tier-colored $/hr","1D / 1W / 1M / 1Y Interactive usage traces","LiteLLM /key/info virtual-key budget burn-down and RPM/TPM headroom","Cache-aware Direct API cost comparison dashboard (127.0.0.1:48321)","Zero telemetry, MIT open source, single Swift file"]},{"@type":"WebSite","name":"TokenBurn","url":"https://tokenburn.neural-forge.io/"},{"@type":"FAQPage","mainEntity":[{"@type":"Question","name":"What is TokenBurn?","acceptedAnswer":{"@type":"Answer","text":"TokenBurn is a free, MIT-licensed native macOS app that displays live LiteLLM proxy and local AI harness token usage (tok/s and $/hr) across a Floating Dynamic Island, Menu Bar Pill, and Expanded Cost Dashboard."}},{"@type":"Question","name":"How do I install TokenBurn without macOS Gatekeeper warnings?","acceptedAnswer":{"@type":"Answer","text":"Install via Homebrew (brew install --cask TJCurnutte/tap/tokenburn) or curl (curl -fsSL https://tokenburn.neural-forge.io/install.sh | sh). Both verify the SHA-256 checksum from GitHub Releases and clear quarantine automatically."}},{"@type":"Question","name":"How do I monitor LiteLLM token usage on macOS?","acceptedAnswer":{"@type":"Answer","text":"Open TokenBurn Preferences (Cmd+,), enter your LiteLLM proxy URL and sk-... API key (or let TokenBurn auto-discover them from .env), and click Save."}},{"@type":"Question","name":"Does TokenBurn collect my data?","acceptedAnswer":{"@type":"Answer","text":"No. TokenBurn sends zero telemetry or analytics. Optional sharing writes monthly totals to a synced folder. Requests go to your configured LiteLLM proxies plus a SHA-256-verified GitHub Releases version.json update check."}},{"@type":"Question","name":"How does TokenBurn compare LiteLLM spend vs Direct API cost?","acceptedAnswer":{"@type":"Answer","text":"The Expanded App (Cmd+D) compares actual LiteLLM proxy spend against cache-aware Direct API retail estimates across daily curves, applications, and models."}}]}]}
 </script>
 <style>
 *{box-sizing:border-box}
@@ -175,7 +175,7 @@ intro.onanimationend=e=>{if(e.animationName==='fade')intro.hidden=true};
 if(new URLSearchParams(location.search).get('skipIntro')!=='1')replay();
 </script>
 <header class="wrap">
-<div class="brand"><img src="tokenburn-glass.png" width="32" height="32" alt="">TokenBurn <span>v3.0.3</span></div>
+<div class="brand"><img src="tokenburn-glass.png" width="32" height="32" alt="">TokenBurn <span>v3.0.4</span></div>
 <button id="replay"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 10a8.5 8.5 0 1 1 1 7M4 3v7h7"/></svg>Replay intro</button>
 </header>
 <main>
@@ -259,9 +259,9 @@ if(new URLSearchParams(location.search).get('skipIntro')!=='1')replay();
 <li>Optional: press <code>⌘,</code> to add or override a LiteLLM URL + <code>sk-...</code> key.</li>
 </ol>
 <details><summary>Manual .zip &amp; SHA-256</summary>
-<p>Version 3.0.3 is not notarized. Terminal install clears quarantine automatically; for a browser <code>.zip</code> download, allow TokenBurn in <strong>System Settings → Privacy &amp; Security → Open Anyway</strong> or run:</p>
+<p>Version 3.0.4 is not notarized. Terminal install clears quarantine automatically; for a browser <code>.zip</code> download, allow TokenBurn in <strong>System Settings → Privacy &amp; Security → Open Anyway</strong> or run:</p>
 <code>xattr -dr com.apple.quarantine /Applications/TokenBurn.app</code>
-<code id="sha-line">4ffe5651f6419c6d310dc27bc62f914662cfbef2e30466132d3cdcb86f64da88</code>
+<code id="sha-line">9907a65fe86248ea119871f1e2ecd2a742c7e6846f289ab5bfad8682b32292e8</code>
 </details></div>
 </section>
 <section class="wrap star" aria-label="Star on GitHub">
@@ -552,6 +552,91 @@ td { border-bottom: 1px solid rgba(15,23,42,0.06); }
 </div>
 <div id="tooltip"></div>
 <script>
+(function(){
+  var SAMPLE = {
+    theme: "litellm-light",
+    openApps: [
+      { name: "Factory", streaming: true, running: true, tokPerSec: 168, todayTokens: 1420000000, trackingMode: "LiteLLM proxy" },
+      { name: "Antigravity", streaming: true, running: true, tokPerSec: 108, todayTokens: 595300000, trackingMode: "Local session" },
+      { name: "Grok Bot", streaming: true, running: true, tokPerSec: 16, todayTokens: 120000000, trackingMode: "Cloud bridge" },
+      { name: "Codex", streaming: false, running: true, tokPerSec: 0, todayTokens: 312000000, trackingMode: "Local session" },
+      { name: "Claude", streaming: false, running: true, tokPerSec: 0, todayTokens: 240000000, trackingMode: "LiteLLM proxy" },
+      { name: "Cursor", streaming: false, running: true, tokPerSec: 0, todayTokens: 95000000, trackingMode: "LiteLLM proxy" }
+    ],
+    live: { tokPerSec: 292, perHour: 0.09, statusText: "Connected · 24 RPM · 142k TPM" },
+    keyBudget: { spend: 42.80, maxBudget: 200.0 },
+    subscriptions: {
+      enabled: true, monthlySubsUSD: 430.0, mtdAPISpendUSD: 38.40, mtdTotalUSD: 468.40, monthlyCapUSD: 600.0,
+      items: [
+        { name: "Claude", tier: "Max 20x", monthlyUSD: 200.0 },
+        { name: "Codex", tier: "ChatGPT Pro", monthlyUSD: 200.0 },
+        { name: "Cursor", tier: "Pro", monthlyUSD: 20.0 },
+        { name: "GitHub Copilot", tier: "Pro", monthlyUSD: 10.0 }
+      ]
+    },
+    ranges: {
+      "1 Day": { tokens: 2480000000, proxyTokens: 2070000000, localTokens: 410000000, completion: 610000000, spend: 3.12, requests: 21400, directListPrice: 84.20, allDirectEstimate: 96.40, savings: 81.08, savingsPct: 96.3, daily: [], models: [], apps: [] },
+      "1 Week": {
+        tokens: 11640000000, proxyTokens: 10120000000, localTokens: 1520000000, completion: 2840000000, spend: 12.49, requests: 142800, directListPrice: 395.60, allDirectEstimate: 442.80, savings: 383.11, savingsPct: 96.8,
+        daily: [
+          { date: "2026-12-09", tokens: 940000000, proxyTokens: 820000000, localTokens: 120000000, spend: 0.92 },
+          { date: "2026-12-10", tokens: 1660000000, proxyTokens: 1450000000, localTokens: 210000000, spend: 1.64 },
+          { date: "2026-12-11", tokens: 4120000000, proxyTokens: 3740000000, localTokens: 380000000, spend: 4.48 },
+          { date: "2026-12-12", tokens: 2150000000, proxyTokens: 1890000000, localTokens: 260000000, spend: 2.12 },
+          { date: "2026-12-13", tokens: 1530000000, proxyTokens: 1340000000, localTokens: 190000000, spend: 1.48 },
+          { date: "2026-12-14", tokens: 1340000000, proxyTokens: 1120000000, localTokens: 220000000, spend: 1.15 },
+          { date: "2026-12-15", tokens: 1040000000, proxyTokens: 900000000, localTokens: 140000000, spend: 0.70 }
+        ],
+        models: [
+          { name: "GLM-5.3", tokens: 4820000000, directEstimate: 192.80, spend: 6.40, savings: 186.40 },
+          { name: "GLM-5.3-Flash", tokens: 3180000000, directEstimate: 64.50, spend: 1.92, savings: 62.58 },
+          { name: "claude-sonnet-5", tokens: 1940000000, directEstimate: 116.40, spend: 4.17, savings: 112.23 },
+          { name: "gemini-4-hydrogen", tokens: 1080000000, directEstimate: 14.20, spend: 0, savings: 14.20 },
+          { name: "gpt-5.6", tokens: 620000000, directEstimate: 7.70, spend: 0, savings: 7.70 }
+        ],
+        apps: [
+          { name: "Factory", tokens: 5120000000, spend: 6.10 },
+          { name: "Antigravity", tokens: 2450000000, spend: 0 },
+          { name: "Codex", tokens: 1890000000, spend: 2.15 },
+          { name: "Claude", tokens: 1320000000, spend: 3.84 },
+          { name: "Grok Bot", tokens: 860000000, spend: 0.40 }
+        ]
+      }
+    }
+  };
+  window.fetch = function(url) {
+    if (typeof url === 'string' && url.indexOf('/api/stats') !== -1) {
+      return Promise.resolve(new Response(JSON.stringify(SAMPLE), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+    }
+    return Promise.resolve(new Response('{}', { status: 200 }));
+  };
+  document.addEventListener('click', function(e) {
+    var tb = e.target && e.target.closest && e.target.closest('#themeseg button');
+    if (tb) {
+      var t = tb.getAttribute('data-t'); if (typeof SAMPLE !== 'undefined') SAMPLE.theme = t;
+      var st = document.getElementById('demo-theme');
+      if (t === 'litellm') {
+        st.textContent = ':root{--bg:#070a18;--canvas:#070a18;--panel:#0d1226;--panel2:#10162f;--rail:#10162f;--line:rgba(148,163,184,0.16);--ink:#f1f5f9;--muted:#94a3b8;--amber:#597fff;--emerald:#34d399;--from:#597fff;--to:#38bdf8;--ring:rgba(89,127,255,0.22);--select:#0117be;--selected:#ffffff;}';
+      } else if (t === 'ember') {
+        st.textContent = ':root{--bg:#09090b;--canvas:#09090b;--panel:#111114;--panel2:#16161a;--rail:#16161a;--line:rgba(255,255,255,0.09);--ink:#f4f4f5;--muted:#8f8f98;--amber:#ffb340;--emerald:#34d399;--from:#ff9128;--to:#ffce70;--ring:#ffb34028;--select:#ffb340;--selected:#241703;}';
+      } else {
+        st.textContent = '';
+      }
+      document.querySelectorAll('#themeseg button').forEach(function(b){ b.classList.toggle('on', b === tb); });
+    }
+    if (e.target && e.target.id === 'islandbtn') {
+      if (window.parent && typeof window.parent.previewMode === 'function') window.parent.previewMode(0);
+    }
+    if (e.target && e.target.id === 'exportbtn') {
+      e.preventDefault();
+      var csv = 'model,tokens,spend\nGLM-5.3,4820000000,6.40\nGLM-5.3-Flash,3180000000,1.92\nclaude-sonnet-5,1940000000,4.17\n';
+      var a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([csv], {type:'text/csv'}));
+      a.download = 'tokenburn-sample.csv';
+      a.click();
+    }
+  });
+})();
 (function () {
   'use strict';
   var CSRF = '__TB_CSRF__';
@@ -832,96 +917,6 @@ td { border-bottom: 1px solid rgba(15,23,42,0.06); }
   poll(true);
   setInterval(function () { poll(false); }, 3000);
 })();
-})();
-</style_placeholder>
-(function(){
-  var SAMPLE = {
-    theme: "litellm-light",
-    openApps: [
-      { name: "Factory", streaming: true, running: true, tokPerSec: 168, todayTokens: 1420000000, trackingMode: "LiteLLM proxy" },
-      { name: "Antigravity", streaming: true, running: true, tokPerSec: 108, todayTokens: 595300000, trackingMode: "Local session" },
-      { name: "Grok Bot", streaming: true, running: true, tokPerSec: 16, todayTokens: 120000000, trackingMode: "Cloud bridge" },
-      { name: "Codex", streaming: false, running: true, tokPerSec: 0, todayTokens: 312000000, trackingMode: "Local session" },
-      { name: "Claude", streaming: false, running: true, tokPerSec: 0, todayTokens: 240000000, trackingMode: "LiteLLM proxy" },
-      { name: "Cursor", streaming: false, running: true, tokPerSec: 0, todayTokens: 95000000, trackingMode: "LiteLLM proxy" }
-    ],
-    live: { tokPerSec: 292, perHour: 0.09, statusText: "Connected · 24 RPM · 142k TPM" },
-    keyBudget: { spend: 42.80, maxBudget: 200.0 },
-    subscriptions: {
-      enabled: true, monthlySubsUSD: 430.0, mtdAPISpendUSD: 38.40, mtdTotalUSD: 468.40, monthlyCapUSD: 600.0,
-      items: [
-        { name: "Claude", tier: "Max 20x", monthlyUSD: 200.0 },
-        { name: "Codex", tier: "ChatGPT Pro", monthlyUSD: 200.0 },
-        { name: "Cursor", tier: "Pro", monthlyUSD: 20.0 },
-        { name: "GitHub Copilot", tier: "Pro", monthlyUSD: 10.0 }
-      ]
-    },
-    ranges: {
-      "1 Day": { tokens: 2480000000, proxyTokens: 2070000000, localTokens: 410000000, completion: 610000000, spend: 3.12, requests: 21400, directListPrice: 84.20, allDirectEstimate: 96.40, savings: 81.08, savingsPct: 96.3, daily: [], models: [], apps: [] },
-      "1 Week": {
-        tokens: 11640000000, proxyTokens: 10120000000, localTokens: 1520000000, completion: 2840000000, spend: 12.49, requests: 142800, directListPrice: 395.60, allDirectEstimate: 442.80, savings: 383.11, savingsPct: 96.8,
-        daily: [
-          { date: "2026-12-09", tokens: 940000000, proxyTokens: 820000000, localTokens: 120000000, spend: 0.92 },
-          { date: "2026-12-10", tokens: 1660000000, proxyTokens: 1450000000, localTokens: 210000000, spend: 1.64 },
-          { date: "2026-12-11", tokens: 4120000000, proxyTokens: 3740000000, localTokens: 380000000, spend: 4.48 },
-          { date: "2026-12-12", tokens: 2150000000, proxyTokens: 1890000000, localTokens: 260000000, spend: 2.12 },
-          { date: "2026-12-13", tokens: 1530000000, proxyTokens: 1340000000, localTokens: 190000000, spend: 1.48 },
-          { date: "2026-12-14", tokens: 1340000000, proxyTokens: 1120000000, localTokens: 220000000, spend: 1.15 },
-          { date: "2026-12-15", tokens: 1040000000, proxyTokens: 900000000, localTokens: 140000000, spend: 0.70 }
-        ],
-        models: [
-          { name: "GLM-5.3", tokens: 4820000000, directEstimate: 192.80, spend: 6.40, savings: 186.40 },
-          { name: "GLM-5.3-Flash", tokens: 3180000000, directEstimate: 64.50, spend: 1.92, savings: 62.58 },
-          { name: "claude-sonnet-5", tokens: 1940000000, directEstimate: 116.40, spend: 4.17, savings: 112.23 },
-          { name: "gemini-4-hydrogen", tokens: 1080000000, directEstimate: 14.20, spend: 0, savings: 14.20 },
-          { name: "gpt-5.6", tokens: 620000000, directEstimate: 7.70, spend: 0, savings: 7.70 }
-        ],
-        apps: [
-          { name: "Factory", tokens: 5120000000, spend: 6.10 },
-          { name: "Antigravity", tokens: 2450000000, spend: 0 },
-          { name: "Codex", tokens: 1890000000, spend: 2.15 },
-          { name: "Claude", tokens: 1320000000, spend: 3.84 },
-          { name: "Grok Bot", tokens: 860000000, spend: 0.40 }
-        ]
-      }
-    }
-  };
-  var origFetch = window.fetch;
-  window.fetch = function(url) {
-    if (typeof url === 'string' && url.indexOf('/api/stats') !== -1) {
-      return Promise.resolve(new Response(JSON.stringify(SAMPLE), { status: 200, headers: { 'Content-Type': 'application/json' } }));
-    }
-    return Promise.resolve(new Response('{}', { status: 200 }));
-  };
-  document.addEventListener('click', function(e) {
-    var tb = e.target && e.target.closest && e.target.closest('#themeseg button');
-    if (tb) {
-      var t = tb.getAttribute('data-t'); if (typeof SAMPLE !== 'undefined') SAMPLE.theme = t;
-      var st = document.getElementById('demo-theme');
-      if (t === 'litellm') {
-        st.textContent = ':root{--bg:#070a18;--canvas:#070a18;--panel:#0d1226;--panel2:#10162f;--rail:#10162f;--line:rgba(148,163,184,0.16);--ink:#f1f5f9;--muted:#94a3b8;--amber:#597fff;--emerald:#34d399;--from:#597fff;--to:#38bdf8;--ring:rgba(89,127,255,0.22);--select:#0117be;--selected:#ffffff;}';
-      } else if (t === 'ember') {
-        st.textContent = ':root{--bg:#09090b;--canvas:#09090b;--panel:#111114;--panel2:#16161a;--rail:#16161a;--line:rgba(255,255,255,0.09);--ink:#f4f4f5;--muted:#8f8f98;--amber:#ffb340;--emerald:#34d399;--from:#ff9128;--to:#ffce70;--ring:#ffb34028;--select:#ffb340;--selected:#241703;}';
-      } else {
-        st.textContent = '';
-      }
-      document.querySelectorAll('#themeseg button').forEach(function(b){ b.classList.toggle('on', b === tb); });
-    }
-    if (e.target && e.target.id === 'islandbtn') {
-      if (window.parent && typeof window.parent.previewMode === 'function') window.parent.previewMode(0);
-    }
-    if (e.target && e.target.id === 'exportbtn') {
-      e.preventDefault();
-      var csv = 'model,tokens,spend\nGLM-5.3,4820000000,6.40\nGLM-5.3-Flash,3180000000,1.92\nclaude-sonnet-5,1940000000,4.17\n';
-      var a = document.createElement('a');
-      a.href = URL.createObjectURL(new Blob([csv], {type:'text/csv'}));
-      a.download = 'tokenburn-sample.csv';
-      a.click();
-    }
-  });
-})();
-
-
 </script>
 <script defer src="https://traviscurnutte.io/analytics.js"></script>
 </body>

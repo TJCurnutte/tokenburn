@@ -2,6 +2,14 @@
 
 All notable changes to TokenBurn are documented in this file.
 
+## [3.0.4] — 2026-12-15
+
+### Changed
+- **Menu Bar Pill Dropdown (`PopoverViewController`):** Redesigned to match the clean TokenBurn 3.0 LiteLLM spec: 3D glass lightning bolt in the header, single smooth cobalt area trace with vertical fade and date ticks (`Dec 9`..`Dec 15`), 3-column `Proxy spend | Direct API est. | Est. savings`, clickable rounded `Weekly budget` pill card (`$55.89 left ›`), `Live activity` with `Apps | Models` toggle and 5 full-width app rows (`26×26` circular badges, live `tok/s`, `$/hr`), `● LiteLLM · Work` + `Spike alerts ✓` status row, and `[Open dashboard ↗ | Plans | Island | Settings]` footer.
+
+### Fixed
+- **Website Interactive Preview (`site/index.html`):** Removed stray `})(); </style_placeholder>` inside `#dashboard-source` and moved `SAMPLE` + `window.fetch` mock before `poll(true)` so `Expanded App` renders Overview immediately on load.
+
 ## [3.0.3] — 2026-12-15
 
 ### Fixed
