@@ -1022,20 +1022,29 @@ enum AutoUpdater {
 
                 let zipData = try Data(contentsOf: localZip, options: .mappedIfSafe)
                 let actualSHA = SHA256.hash(data: zipData).map { String(format: "%02x", $0) }.joined()
-                guard actualSHA == expectedSHA else { return }
+                guard actualSHA == expectedSHA else {
+                    if interactive { showAlert(title: "Update Failed", body: "Downloaded update failed SHA-256 verification.") }
+                    return
+                }
 
                 let unzipProc = Process()
                 unzipProc.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
                 unzipProc.arguments = ["-xk", localZip.path, workDir.path]
                 try unzipProc.run(); unzipProc.waitUntilExit()
-                guard unzipProc.terminationStatus == 0 else { return }
+                guard unzipProc.terminationStatus == 0 else {
+                    if interactive { showAlert(title: "Update Failed", body: "Could not extract the downloaded update archive.") }
+                    return
+                }
 
                 let newApp = workDir.appendingPathComponent("TokenBurn.app")
                 let newPlistPath = newApp.appendingPathComponent("Contents/Info.plist").path
                 guard fm.fileExists(atPath: newApp.path),
                       let plistData = fm.contents(atPath: newPlistPath),
                       let plist = (try? PropertyListSerialization.propertyList(from: plistData, format: nil)) as? [String: Any],
-                      (plist["CFBundleIdentifier"] as? String) == "local.tokenburn" else { return }
+                      (plist["CFBundleIdentifier"] as? String) == "local.tokenburn" else {
+                    if interactive { showAlert(title: "Update Failed", body: "Downloaded bundle is missing a valid TokenBurn Info.plist.") }
+                    return
+                }
 
                 let xattrProc = Process()
                 xattrProc.executableURL = URL(fileURLWithPath: "/usr/bin/xattr")
@@ -1046,7 +1055,10 @@ enum AutoUpdater {
                 csProc.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
                 csProc.arguments = ["--verify", "--deep", "--strict", newApp.path]
                 try csProc.run(); csProc.waitUntilExit()
-                guard csProc.terminationStatus == 0 else { return }
+                guard csProc.terminationStatus == 0 else {
+                    if interactive { showAlert(title: "Update Failed", body: "Code signature verification failed on the downloaded update.") }
+                    return
+                }
 
                 let bakPath = bundlePath + ".bak"
                 if fm.fileExists(atPath: bakPath) {
@@ -1086,6 +1098,7 @@ enum AutoUpdater {
                     exit(0)
                 }
             } catch {
+                if interactive { showAlert(title: "Update Failed", body: error.localizedDescription) }
                 return
             }
         }.resume()
@@ -2692,6 +2705,7 @@ final class LocalAgentsSource {
         let claude = scanClaudeCode()
         freshReqs.append(contentsOf: claude.reqs)
         let failed = codex.failed + claude.failed
+        self.persistWatermark()
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             for r in freshReqs {
@@ -2703,7 +2717,6 @@ final class LocalAgentsSource {
             self.lastScan = Date()
             self.lastIssue = failed > 0 ? "\(failed) local source file(s) unreadable this scan" : nil
             self.prune()
-            self.persistWatermark()
         }
     }
 
@@ -4225,7 +4238,8 @@ final class HistoryStore {
             payload[key]?.models = Self.cappedModels(rec.models)
         }
         if synchronous {
-            if let err = Self.writePayload(payload, to: fileURL) { lastError = err }
+            let err = saveQueue.sync { Self.writePayload(payload, to: fileURL) }
+            if let err { lastError = err }
             else { lastSavedRevision = daysRevision }
             return
         }
@@ -4765,6 +4779,20 @@ private enum TB {
         let lower = s.lowercased()
         return lower.prefix(1).uppercased() + lower.dropFirst()
     }
+    static func activateWindow(_ window: NSWindow?) {
+        window?.collectionBehavior.insert(.moveToActiveSpace)
+        if #available(macOS 14.0, *) {
+            NSApp.activate()
+        } else {
+            NSApp.activate(ignoringOtherApps: true)
+        }
+        window?.orderFrontRegardless()
+        window?.makeKeyAndOrderFront(nil)
+        DispatchQueue.main.async {
+            if #available(macOS 14.0, *) { NSApp.activate() }
+            window?.makeKeyAndOrderFront(nil)
+        }
+    }
     static func micro(_ text: String) -> NSTextField {
         let l = NSTextField(labelWithString: text)
         l.translatesAutoresizingMaskIntoConstraints = false
@@ -5000,32 +5028,41 @@ final class PillButton: NSView {
         label.attributedStringValue = t
     }
 
+    var isEnabled: Bool = true {
+        didSet {
+            alphaValue = isEnabled ? 1.0 : 0.45
+            if !isEnabled { hover = false; pressed = false }
+        }
+    }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         if let existing = tracking { removeTrackingArea(existing) }
         let area = NSTrackingArea(rect: .zero,
-                                  options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+                                  options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
                                   owner: self, userInfo: nil)
         addTrackingArea(area)
         tracking = area
     }
 
-    override func mouseEntered(with event: NSEvent) { hover = true }
+    override func mouseEntered(with event: NSEvent) { if isEnabled { hover = true } }
     override func mouseExited(with event: NSEvent) { hover = false; pressed = false }
 
-    override func mouseDown(with event: NSEvent) { pressed = true }
+    override func mouseDown(with event: NSEvent) { if isEnabled { pressed = true } }
 
     override func mouseUp(with event: NSEvent) {
         let inside = NSPointInRect(convert(event.locationInWindow, from: nil), bounds)
         pressed = false
-        if inside { onPress?() }
+        if isEnabled && inside { onPress?() }
     }
 
     override func isAccessibilityElement() -> Bool { true }
     override func accessibilityRole() -> NSAccessibility.Role? { .button }
     override func accessibilityLabel() -> String? { axLabel }
     override func accessibilityValue() -> Any? { showsCheck ? (isChecked ? "on" : "off") : nil }
-    override func accessibilityPerformPress() -> Bool { onPress?(); return true }
+    override func accessibilityPerformPress() -> Bool { guard isEnabled else { return false }; onPress?(); return true }
 }
 
 /// The 1D/1W/1M/1Y period selector: four equal segments, the active one amber-filled
@@ -5092,9 +5129,13 @@ final class SegmentedPeriodBar: NSView {
         for (i, b) in buttons.enumerated() {
             let active = order[i] == selected
             if active {
-                b.setColors(fill: TB.accent, hoverFill: TB.accentHover, pressedFill: TB.accentPress, ink: TB.accentInk)
-                b.layer?.borderWidth = TB.isLiteLLM ? 1 : 0
-                b.layer?.borderColor = TB.accentBorder.cgColor
+                if TB.isLiteLLM {
+                    b.setColors(fill: TB.isLight ? .white : TB.hex(0x282f46), hoverFill: TB.isLight ? .white : TB.hex(0x282f46), pressedFill: TB.pressedFill, ink: TB.accentText)
+                    b.layer?.borderWidth = 0
+                } else {
+                    b.setColors(fill: TB.accent, hoverFill: TB.accentHover, pressedFill: TB.accentPress, ink: TB.accentInk)
+                    b.layer?.borderWidth = 0
+                }
             } else {
                 b.setColors(fill: .clear, hoverFill: TB.hoverFill, pressedFill: TB.pressedFill, ink: TB.muted)
                 b.layer?.borderWidth = 0
@@ -5489,7 +5530,7 @@ final class SummaryCardView: CardView {
             layer?.backgroundColor = NSColor.clear.cgColor
         }
         micro = TB.isLiteLLM ? TB.label("", size: 11, color: TB.muted, weight: .semibold) : TB.micro("")
-        hero = TB.label("", size: 27, color: TB.isLiteLLM ? TB.ink : TB.amber, weight: .bold)
+        hero = TB.label("", size: TB.isLiteLLM ? 32 : 27, color: TB.isLiteLLM ? TB.ink : TB.amber, weight: .bold)
         hero.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         rangeLabel = TB.label("", size: 10.5, color: TB.muted, mono: true)
         detailLabel = TB.label("", size: 10.5, color: TB.muted, mono: true)
@@ -6461,7 +6502,7 @@ final class PopoverViewController: NSViewController {
         overlay.wantsLayer = true
         overlay.translatesAutoresizingMaskIntoConstraints = false
         overlay.layer?.backgroundColor = (TB.isLiteLLM ? TB.face : TB.overlay).cgColor
-        overlay.layer?.cornerRadius = TB.isLiteLLM ? 14 : 10
+        overlay.layer?.cornerRadius = TB.isLiteLLM ? 18 : 10
         overlay.layer?.borderWidth = 1
         overlay.layer?.borderColor = TB.line.cgColor
         effect.addSubview(overlay)
@@ -6497,18 +6538,27 @@ final class PopoverViewController: NSViewController {
     }
 
     private func buildHeader() {
-        let bolt = BoltView(size: 13)
-        brandLabel = TB.label("TokenBurn", size: 16, color: TB.ink, weight: .bold)
+        let bolt = BoltView(size: TB.isLiteLLM ? 15 : 13)
+        brandLabel = TB.label("TokenBurn", size: 16.5, color: TB.ink, weight: .bold)
         ratePill = TB.label("", size: 11, color: TB.ink, weight: .semibold, mono: true)
         ratePill.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         periodBar = SegmentedPeriodBar()
         periodBar.onSelect = { [weak self] span in self?.onPeriod?(span) }
-        let header = NSStackView(views: [bolt, brandLabel, TB.spacer(), ratePill])
-        header.orientation = .horizontal
-        header.alignment = .centerY
-        header.spacing = 7
-        stack.addArrangedSubview(header)
-        stack.addArrangedSubview(periodBar)
+        if TB.isLiteLLM {
+            periodBar.widthAnchor.constraint(equalToConstant: 156).isActive = true
+            let header = NSStackView(views: [bolt, brandLabel, TB.spacer(), periodBar])
+            header.orientation = .horizontal
+            header.alignment = .centerY
+            header.spacing = 7
+            stack.addArrangedSubview(header)
+        } else {
+            let header = NSStackView(views: [bolt, brandLabel, TB.spacer(), ratePill])
+            header.orientation = .horizontal
+            header.alignment = .centerY
+            header.spacing = 7
+            stack.addArrangedSubview(header)
+            stack.addArrangedSubview(periodBar)
+        }
     }
 
     private func buildCards() {
@@ -6648,6 +6698,9 @@ final class PopoverController: NSObject, NSPopoverDelegate {
         popover.contentViewController = content
         wireActions()
         content.onSizeChange = { [weak self] size in self?.popover.contentSize = size }
+        if let app {
+            content.update(app.popoverDisplay(app.liveRates(window: app.windowSpan())))
+        }
         if !wasOpen { return }
         popover.contentSize = content.preferredContentSize
     }
@@ -6685,6 +6738,17 @@ final class PopoverController: NSObject, NSPopoverDelegate {
     func close() {
         if popover.isShown {
             popover.close()   // popoverDidClose runs the cleanup
+        } else {
+            handleClosed()
+        }
+    }
+
+    func closeImmediately() {
+        if popover.isShown {
+            let prev = popover.animates
+            popover.animates = false
+            popover.close()
+            popover.animates = prev
         } else {
             handleClosed()
         }
@@ -6763,6 +6827,7 @@ final class PopoverController: NSObject, NSPopoverDelegate {
             case "r": app?.refreshNow(); return nil
             case "c": app?.copySummary(); return nil
             case ",": app?.editConfig(); return nil
+            case "w": close(); return nil
             case "q": NSApp.terminate(nil); return nil
             default: break
             }
@@ -6781,7 +6846,7 @@ final class PopoverController: NSObject, NSPopoverDelegate {
         content.onDashboard = { [weak self] in self?.app?.openDashboard() }
         content.onRefresh = { [weak self] in self?.app?.refreshNow() }
         content.onCopy = { [weak self] in self?.app?.copySummary() }
-        content.onExport = { [weak self] in self?.app?.exportCSV() }
+        content.onExport = { [weak self] in self?.closeImmediately(); self?.app?.exportCSV() }
         content.onCheckUpdates = { [weak self] in self?.close(); AutoUpdater.checkManually() }
         content.onToggleIsland = { [weak self] in self?.app?.toggleNotchIsland() }
         content.onPrefs = { [weak self] in self?.app?.openPreferences(initialTab: 0) }
@@ -6865,27 +6930,40 @@ final class WorkspaceInsights {
         lastRun = now
         gateways = [:]
         if online {
+            let cfg = URLSessionConfiguration.ephemeral
+            cfg.timeoutIntervalForRequest = 8
+            let session = URLSession(configuration: cfg, delegate: NoGatewayRedirect(), delegateQueue: nil)
+            func numVal(_ v: Any?) -> Double? {
+                if let n = v as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID() { return n.doubleValue }
+                if let s = v as? String { return Double(s.trimmingCharacters(in: .whitespacesAndNewlines)) }
+                return nil
+            }
             for gate in (opt.gateways ?? []).prefix(12) {
-                gateways[gate.name] = "Unavailable · check URL and key variable"
+                if gateways[gate.name] == nil { gateways[gate.name] = "Checking…" }
                 guard let address = URL(string:gate.url), address.host != nil, address.user == nil,
                       address.password == nil, address.query == nil, address.fragment == nil,
-                      address.scheme == "https" || (address.scheme == "http" && address.host == "127.0.0.1"),
-                      let key = ProcessInfo.processInfo.environment[gate.keyVariable], !key.isEmpty,
-                      gate.keyVariable.hasPrefix("TOKENBURN_GATEWAY_") else { continue }
+                      address.scheme == "https" || (address.scheme == "http" && (address.host == "127.0.0.1" || address.host == "localhost")),
+                      let key = ProcessInfo.processInfo.environment[gate.keyVariable] ?? Config.keyFromFile(Config.envFile), !key.isEmpty,
+                      gate.keyVariable.hasPrefix("TOKENBURN_GATEWAY_") else {
+                    gateways[gate.name] = "Unavailable · check URL and key variable"
+                    continue
+                }
                 var req = URLRequest(url:address.appendingPathComponent("key/info"))
                 req.timeoutInterval = 8
                 req.setValue("Bearer " + key, forHTTPHeaderField:"Authorization")
-                let session = URLSession(configuration:.ephemeral,delegate:NoGatewayRedirect(),delegateQueue:nil)
                 session.dataTask(with:req) { data,response,_ in
                     guard (response as? HTTPURLResponse)?.statusCode == 200, let data,
-                          let json = try? JSONSerialization.jsonObject(with:data) as? [String:Any] else { return }
+                          let json = try? JSONSerialization.jsonObject(with:data) as? [String:Any] else {
+                        DispatchQueue.main.async { self.gateways[gate.name] = "Unavailable · check URL and key variable" }
+                        return
+                    }
                     let info = json["info"] as? [String:Any] ?? json
-                    guard let amount = info["spend"] as? Double else { return }
-                    let label = String(format:"$%.2f", amount) + ((info["max_budget"] as? Double).map { String(format:" of $%.2f", $0) } ?? "")
+                    guard let amount = numVal(info["spend"]) else { return }
+                    let label = String(format:"$%.2f", amount) + (numVal(info["max_budget"]).map { String(format:" of $%.2f", $0) } ?? "")
                     DispatchQueue.main.async { self.gateways[gate.name] = label }
                 }.resume()
-                session.finishTasksAndInvalidate()
             }
+            session.finishTasksAndInvalidate()
         }
         let month = String(HistoryStore.dayKey.string(from:now).prefix(7))
         let totals = history.currentCalendarMonthSpend(now:now)
@@ -7373,6 +7451,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let screenObserver {
             NotificationCenter.default.removeObserver(screenObserver)
             self.screenObserver = nil
+        }
+        if let iconObserver {
+            NotificationCenter.default.removeObserver(iconObserver)
+            self.iconObserver = nil
+        }
+        if let subscriptionObserver {
+            NotificationCenter.default.removeObserver(subscriptionObserver)
+            self.subscriptionObserver = nil
         }
         if let reopenObserver {
             DistributedNotificationCenter.default().removeObserver(reopenObserver)
@@ -8071,7 +8157,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Open the popover, building and feeding the display snapshot first (headless-safe:
     /// even when there is no status-bar window to anchor to, the content is live).
     func openPopover(_ rates: LiveRates? = nil) {
-        dashboardWindow.close()
         let current = rates ?? refresh(openingPopover: true)
         popoverController.content.update(popoverDisplay(current))
         popoverController.show(from: item.button)
@@ -8098,11 +8183,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// retained by the AppDelegate while its window is open and non-modal, so it stays
     /// live after the popover that opened it is dismissed.
     func setUIMode(_ mode: String) {
-        if mode == "browser", let url = dashboard.url {
-            NSWorkspace.shared.open(url)
+        if mode == "browser" {
+            if let url = dashboard.url { NSWorkspace.shared.open(url) }
             return
         }
-        dashboardWindow.close()
         let on = (mode == "island")
         Config.defaults.set(on, forKey: Config.notchKey)
         island.sync()
@@ -8121,7 +8205,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func openPreferences(initialTab: Int = 0) {
-        closePopover()
+        popoverController.closeImmediately()
         island.collapse()
         if let existing = prefsEditor {
             existing.selectTab(initialTab)
@@ -8480,7 +8564,8 @@ final class SubscriptionLedger {
         guard !trimmed.isEmpty, monthlyUSD.isFinite, monthlyUSD > 0 else { return nil }
         let clamped = min(100_000, monthlyUSD)
         let slug = IconImporter.sanitizeSlug(trimmed)
-        let id = "custom-\(slug)-\(Int(Date().timeIntervalSince1970) % 100_000)"
+        let uid = UUID().uuidString.prefix(8).lowercased()
+        let id = "custom-\(slug)-\(uid)"
         let entry = Entry(id: id, name: trimmed, tierLabel: "Custom", monthlyUSD: clamped, isCustomApp: true)
         lock.lock()
         ensureLoadedLocked()
@@ -8489,6 +8574,19 @@ final class SubscriptionLedger {
         lock.unlock()
         postDidChange()
         return entry
+    }
+
+    func updateCustomSubscription(id: String, monthlyUSD: Double) {
+        guard monthlyUSD.isFinite, monthlyUSD > 0 else { return }
+        let clamped = min(100_000, monthlyUSD)
+        lock.lock()
+        ensureLoadedLocked()
+        if let idx = _state.entries.firstIndex(where: { $0.id == id }) {
+            _state.entries[idx].monthlyUSD = clamped
+        }
+        try? persistLocked()
+        lock.unlock()
+        postDidChange()
     }
 
     func removeCustomSubscription(id: String) {
@@ -9816,15 +9914,17 @@ final class AppIconLibrary {
               let ctx = CGContext(data: nil, width: N, height: N,
                                   bitsPerComponent: 8, bytesPerRow: 0, space: srgb,
                                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
-        NSGraphicsContext.saveGraphicsState()
-        NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
+        let ctFont = CTFontCreateWithName("HelveticaNeue-Bold" as CFString, mono.count > 1 ? 54 : 62, nil)
+        let fg = CGColor(colorSpace: srgb, components: [0x0A/255.0, 0x0F/255.0, 0x32/255.0, 1.0])!
         let attr = NSAttributedString(string: mono, attributes: [
-            .font: NSFont.systemFont(ofSize: mono.count > 1 ? 54 : 62, weight: .bold),
-            .foregroundColor: NSColor(srgbRed: 0x0A/255.0, green: 0x0F/255.0, blue: 0x32/255.0, alpha: 1)
+            kCTFontAttributeName as NSAttributedString.Key: ctFont,
+            kCTForegroundColorAttributeName as NSAttributedString.Key: fg
         ])
-        let sz = attr.size()
-        attr.draw(at: NSPoint(x: (CGFloat(N) - sz.width) / 2, y: (CGFloat(N) - sz.height) / 2))
-        NSGraphicsContext.restoreGraphicsState()
+        let line = CTLineCreateWithAttributedString(attr)
+        let bounds = CTLineGetBoundsWithOptions(line, .useGlyphPathBounds)
+        ctx.textPosition = CGPoint(x: (CGFloat(N) - bounds.width) / 2 - bounds.origin.x,
+                                   y: (CGFloat(N) - bounds.height) / 2 - bounds.origin.y)
+        CTLineDraw(line, ctx)
         guard let cg = ctx.makeImage() else { return nil }
         let rep = NSBitmapImageRep(cgImage: cg)
         guard let png = rep.representation(using: .png, properties: [:]) else { return nil }
@@ -10791,28 +10891,35 @@ private final class SubscriptionRowView: NSView, NSTextFieldDelegate {
             customAmountField.isEditable = false
             customAmountField.isSelectable = false
             customAmountField.textColor = TB.muted
+            if p.monthlyUSD > 0 { SubscriptionLedger.shared.setEnabled(true) }
             SubscriptionLedger.shared.setCatalogSubscription(id: cat.id, tierLabel: p.label, monthlyUSD: p.monthlyUSD)
         } else {
             customAmountField.isEditable = true
             customAmountField.isSelectable = true
             customAmountField.textColor = TB.ink
             let monthly = SubscriptionLedger.shared.entry(forCatalogID:cat.id)?.monthlyUSD ?? 0
-            customAmountField.stringValue = String(format:"%.2f",monthly * (idx > cat.presets.count ? 12 : 1))
+            let yearly = idx > cat.presets.count
+            customAmountField.stringValue = String(format:"%.2f",monthly * (yearly ? 12 : 1))
+            if monthly > 0 {
+                SubscriptionLedger.shared.setEnabled(true)
+                SubscriptionLedger.shared.setCatalogSubscription(id: cat.id, tierLabel: yearly ? "Annual" : "Custom", monthlyUSD: monthly)
+            }
             window?.makeFirstResponder(customAmountField)
         }
     }
 
     func controlTextDidEndEditing(_ obj: Notification) {
-        guard let val = Double(customAmountField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)), val.isFinite, val >= 0 else { return }
+        let clean = customAmountField.stringValue.replacingOccurrences(of: "[^0-9.]", with: "", options: .regularExpression)
+        guard let val = Double(clean), val.isFinite, val >= 0 else { return }
         if let cat = catalogApp {
             let yearly = tierPopup.indexOfSelectedItem > cat.presets.count
+            if val > 0 { SubscriptionLedger.shared.setEnabled(true) }
             SubscriptionLedger.shared.setCatalogSubscription(id:cat.id,tierLabel:yearly ? "Annual" : "Custom",monthlyUSD:yearly ? val/12 : val)
         } else if let ce = customEntry {
             if val <= 0 {
                 SubscriptionLedger.shared.removeCustomSubscription(id: ce.id)
             } else {
-                SubscriptionLedger.shared.removeCustomSubscription(id: ce.id)
-                SubscriptionLedger.shared.addCustomSubscription(name: ce.name, monthlyUSD: val)
+                SubscriptionLedger.shared.updateCustomSubscription(id: ce.id, monthlyUSD: val)
             }
         }
     }
@@ -10883,7 +10990,9 @@ final class SubscriptionConicDialView: NSView {
 
 final class SubscriptionBudgetPrefsView: NSView, NSTextFieldDelegate {
     private let conicDial = SubscriptionConicDialView()
-    var meteredSpendProvider: (() -> Double)?
+    var meteredSpendProvider: (() -> Double)? {
+        didSet { reloadFromLedger() }
+    }
     private let filter = NSSegmentedControl(labels:["My plans","All services"],trackingMode:.selectOne,target:nil,action:nil)
     private let enableCheck = NSButton(checkboxWithTitle: "Track monthly AI subscriptions & personal budget", target: nil, action: nil)
     private let capField = NSTextField(string: "")
@@ -11008,6 +11117,8 @@ final class SubscriptionBudgetPrefsView: NSView, NSTextFieldDelegate {
         let addCard = CardView(edge: 10, spacing: 6)
         customNameField.translatesAutoresizingMaskIntoConstraints = false
         customNameField.placeholderString = "Add custom tool or seat (e.g. Devin, v0, OpenRouter)"
+        customNameField.target = self
+        customNameField.action = #selector(submitCustomOnReturn)
         customNameField.widthAnchor.constraint(greaterThanOrEqualToConstant: 320).isActive = true
 
         let d2 = TB.label("$", size: 11.5, color: TB.muted, weight: .medium, mono: true)
@@ -11015,6 +11126,8 @@ final class SubscriptionBudgetPrefsView: NSView, NSTextFieldDelegate {
         customPriceField.placeholderString = "20"
         customPriceField.font = TB.mono(11.5, .semibold)
         customPriceField.alignment = .right
+        customPriceField.target = self
+        customPriceField.action = #selector(submitCustomOnReturn)
         customPriceField.widthAnchor.constraint(equalToConstant: 56).isActive = true
 
         addButton = PillButton(title: "Add", fill: TB.accent, ink: TB.accentInk, hoverFill: TB.accentHover, pressedFill: TB.accentPress, corner: 7, height: 26)
@@ -11089,7 +11202,6 @@ final class SubscriptionBudgetPrefsView: NSView, NSTextFieldDelegate {
             if da != db { return da && !db }
             return false
         }
-        if st.entries.isEmpty { filter.selectedSegment = 1 }
         for cat in sortedCatalog {
             if filter.selectedSegment == 0 && !st.entries.contains(where:{$0.id == cat.id}) { continue }
             let detected = SubscriptionLedger.shared.isDetectedOnMac(cat)
@@ -11112,13 +11224,25 @@ final class SubscriptionBudgetPrefsView: NSView, NSTextFieldDelegate {
     func controlTextDidEndEditing(_ obj: Notification) {
         guard (obj.object as? NSTextField) === capField else { return }
         let raw = capField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        let val = Double(raw)
-        SubscriptionLedger.shared.setMonthlyCap(val)
+        if raw.isEmpty {
+            SubscriptionLedger.shared.setMonthlyCap(nil)
+            return
+        }
+        let clean = raw.replacingOccurrences(of: "[^0-9.]", with: "", options: .regularExpression)
+        if let val = Double(clean), val > 0 {
+            SubscriptionLedger.shared.setEnabled(true)
+            SubscriptionLedger.shared.setMonthlyCap(val)
+        } else {
+            reloadFromLedger()
+        }
     }
+
+    @objc private func submitCustomOnReturn() { addCustom() }
 
     private func addCustom() {
         let nm = customNameField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        let price = Double(customPriceField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
+        let clean = customPriceField.stringValue.replacingOccurrences(of: "[^0-9.]", with: "", options: .regularExpression)
+        let price = Double(clean) ?? 0
         guard !nm.isEmpty, price > 0 else { return }
         SubscriptionLedger.shared.setEnabled(true)
         SubscriptionLedger.shared.addCustomSubscription(name: nm, monthlyUSD: price)
@@ -11179,8 +11303,7 @@ final class PrefsEditor: NSObject, NSTextFieldDelegate, NSWindowDelegate {
 
     func bringToFront() {
         guard let window else { return }
-        NSApp.activate(ignoringOtherApps: true)
-        window.makeKeyAndOrderFront(nil)
+        TB.activateWindow(window)
     }
 
     func run(show: Bool = true, initialTab: Int = 0) {
@@ -11305,7 +11428,16 @@ final class PrefsEditor: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         subscriptionsView = SubscriptionBudgetPrefsView()
         subscriptionsView.meteredSpendProvider = meteredSpendProvider
 
-        let masterStack = NSStackView(views: [tabRow, generalContainer, logosPickerView, subscriptionsView])
+        let autoNote = TB.label("Changes on this tab save automatically.", size: 11, color: TB.muted)
+        let doneBtn = NSButton(title: "Done", target: self, action: #selector(doneImmediateTabs))
+        doneBtn.bezelStyle = .rounded
+        doneBtn.keyEquivalent = "\r"
+        let immediateFooter = NSStackView(views: [autoNote, TB.spacer(), doneBtn])
+        immediateFooter.orientation = .horizontal
+        immediateFooter.alignment = .centerY
+        immediateFooter.translatesAutoresizingMaskIntoConstraints = false
+
+        let masterStack = NSStackView(views: [tabRow, generalContainer, logosPickerView, subscriptionsView, immediateFooter])
         masterStack.orientation = .vertical
         masterStack.alignment = .width
         masterStack.spacing = 12
@@ -11335,8 +11467,7 @@ final class PrefsEditor: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         applyTabVisibility(resizeWindow: true, centerWindow: true)
         window.initialFirstResponder = initialTab == 0 ? baseURLField : nil
         if show {
-            NSApp.activate(ignoringOtherApps: true)
-            window.makeKeyAndOrderFront(nil)
+            TB.activateWindow(window)
         }
         refreshStatus()
     }
@@ -11354,8 +11485,14 @@ final class PrefsEditor: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     }
 
     @objc private func tabSwitched() {
+        window?.endEditing(for: nil)
         activeTabIndex = max(0, tabSegment.selectedSegment)
         applyTabVisibility(resizeWindow: true, centerWindow: false)
+    }
+
+    @objc private func doneImmediateTabs() {
+        window?.endEditing(for: nil)
+        window?.performClose(nil)
     }
 
     private func applyTabVisibility(resizeWindow: Bool, centerWindow: Bool) {
@@ -11364,6 +11501,9 @@ final class PrefsEditor: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         generalContainer.isHidden = (onLogos || onSubs)
         logosPickerView.isHidden = !onLogos
         subscriptionsView.isHidden = !onSubs
+        if let f = rootContentView.subviews.first?.subviews.last, f !== subscriptionsView, f !== logosPickerView, f !== generalContainer {
+            f.isHidden = !(onLogos || onSubs)
+        }
         rootContentView.layoutSubtreeIfNeeded()
         if resizeWindow, let window {
             let fit = rootContentView.fittingSize
@@ -11504,6 +11644,7 @@ final class PrefsEditor: NSObject, NSTextFieldDelegate, NSWindowDelegate {
 
     /// The AppDelegate clears its retained editor when the window goes away.
     func windowWillClose(_ notification: Notification) {
+        window.endEditing(for: nil)
         window.delegate = nil
         onClose?()
     }
@@ -11599,8 +11740,15 @@ final class PrefsEditor: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         let pastedKey = apiKeyField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         var chosenEnv = envFileField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         if !pastedKey.isEmpty {
-            if let written = try? Config.writeAPIKeyToUserEnv(pastedKey), chosenEnv.isEmpty {
+            do {
+                let written = try Config.writeAPIKeyToUserEnv(pastedKey)
                 chosenEnv = written
+            } catch {
+                let alert = NSAlert()
+                alert.messageText = "Could not save API key"
+                alert.informativeText = error.localizedDescription
+                alert.runModal()
+                return
             }
         }
         Config.defaults.set(chosenEnv, forKey: "envFile")
@@ -12463,6 +12611,13 @@ final class DashboardServer {
         }
         function trace(arr, col, alpha) {
           var pts = arr.map(function (v, i) { return [cx(i), padT + ih - v / maxV * ih]; });
+          if (pts.length === 1) {
+            var y0 = pts[0][1].toFixed(1), xL = (padL + iw * 0.2).toFixed(1), xR = (padL + iw * 0.8).toFixed(1);
+            s.push('<path d="M' + xL + ' ' + y0 + ' H' + xR + ' V' + (padT + ih) + ' H' + xL + 'Z" fill="' + col + '" opacity="' + alpha + '"/>');
+            s.push('<line x1="' + xL + '" y1="' + y0 + '" x2="' + xR + '" y2="' + y0 + '" stroke="' + col + '" stroke-width="2.4" stroke-linecap="round"/>');
+            s.push('<circle cx="' + pts[0][0].toFixed(1) + '" cy="' + y0 + '" r="4.5" fill="' + col + '"/>');
+            return;
+          }
           var d = 'M' + pts[0][0].toFixed(1) + ' ' + pts[0][1].toFixed(1);
           for (var i = 1; i < pts.length; i++) {
             var mx = ((pts[i - 1][0] + pts[i][0]) / 2).toFixed(1);
@@ -12528,7 +12683,7 @@ final class DashboardServer {
           '<button data-m="localproxy" class="' + (mode === 'localproxy' ? 'on' : '') + '">Local vs Proxy</button>' +
           '<button data-m="spend" class="' + (mode === 'spend' ? 'on' : '') + '">Spend</button></div></div><div id="chart">' + renderChartSVG(rng.daily || []) + '</div></section>';
 
-        var liveRows = (data.openApps || []).slice(0, 4).map(function (a) {
+        var liveRows = (data.openApps || []).filter(function (a) { return a.running || a.streaming || (a.todayTokens || 0) > 0; }).slice(0, 4).map(function (a) {
           return '<div class="row"><span class="appbadge ' + (a.streaming ? 'streaming' : '') + '"><span class="disc"><img src="' + esc(iconSrc(a.name, a.bundleID)) + '" alt=""></span></span><div class="grow"><b>' + esc(a.name) + '</b><br><small style="color:var(--muted)">' + esc(a.trackingMode || 'proxy') + '</small></div><b>' + (a.streaming ? fmtRate(a.tokPerSec) + ' tok/s' : fmtTok(a.todayTokens || 0)) + '</b></div>';
         }).join('') || '<div class="empty">No active sessions</div>';
 
@@ -12639,7 +12794,16 @@ final class DashboardServer {
         } else {
           body = '<section class="card"><div class="cardhead"><h2>Preferences</h2></div><div class="row"><span class="grow">Native Settings &amp; API Key</span><button class="btn primary" id="openprefsbtn">Open Preferences (⌘,)</button></div></section>';
         }
+        var ae = document.activeElement, aid = ae && ae.id, asel = ae && ae.selectionStart, aend = ae && ae.selectionEnd;
+        var tipEl = $('tooltip'); if (tipEl) tipEl.style.display = 'none';
+        var pEl = $('periods'); if (pEl) pEl.style.display = (view === 'budgets' || view === 'gateways' || view === 'logos' || view === 'prefs') ? 'none' : '';
+        var bEl = $('browserbtn'); if (bEl && location.search.indexOf('app=1') === -1) bEl.style.display = 'none';
         $('viewbody').innerHTML = body;
+        if (aid && $(aid)) {
+          var ne = $(aid);
+          ne.focus();
+          try { if (asel != null) ne.setSelectionRange(asel, aend); } catch (e) {}
+        }
 
         var ep = $('editprefs'); if (ep) ep.onclick = function () { postAPI('/api/prefs?tab=2'); };
         var ap = $('addplanbtn'); if (ap) ap.onclick = function () { postAPI('/api/prefs?tab=2'); };
@@ -12774,6 +12938,7 @@ extension AppDelegate {
         var payload: [String: Any] = [
             "iconRevision": AppIconLibrary.shared.revision,
             "iconCatalog": iconCatalog,
+            "notchIsland": Config.defaults.bool(forKey: Config.notchKey),
             "theme": TB.theme.rawValue,
             "live": live,
             "liveApps": liveApps,
@@ -12809,6 +12974,7 @@ extension AppDelegate {
             payload["subscriptions"] = sdict
         }
         let monthly = history.currentCalendarMonthSpend(now:window.now)
+        payload["mtdAPISpendUSD"] = monthly.apiSpend
         let plans = SubscriptionLedger.shared.activeEntries()
         let config = insights.options
         var analysis: [String:Any] = [
@@ -12984,10 +13150,10 @@ final class DashboardWindowController: NSObject, NSWindowDelegate, WKNavigationD
     var onExportCSV: (() -> Void)?
 
     func show(url: URL) {
+        let appURL = URL(string: url.absoluteString + (url.query == nil ? "?app=1" : "&app=1")) ?? url
         if let w = window {
-            if webView?.url != url { webView?.load(URLRequest(url: url)) }
-            NSApp.activate(ignoringOtherApps: true)
-            w.makeKeyAndOrderFront(nil)
+            if webView?.url != appURL { webView?.load(URLRequest(url: appURL)) }
+            TB.activateWindow(w)
             return
         }
         let cfg = WKWebViewConfiguration()
@@ -12995,7 +13161,7 @@ final class DashboardWindowController: NSObject, NSWindowDelegate, WKNavigationD
         wv.navigationDelegate = self
         wv.underPageBackgroundColor = TB.isLiteLLM ? TB.hex(TB.isLight ? 0xf6f8fc : 0x080809) : TB.panel
         wv.autoresizingMask = [.width, .height]
-        wv.load(URLRequest(url: url))
+        wv.load(URLRequest(url: appURL))
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1160, height: 780),
                          styleMask: [.titled, .closable, .miniaturizable, .resizable],
                          backing: .buffered, defer: false)
@@ -13007,8 +13173,7 @@ final class DashboardWindowController: NSObject, NSWindowDelegate, WKNavigationD
         w.contentView = wv
         self.window = w
         self.webView = wv
-        NSApp.activate(ignoringOtherApps: true)
-        w.makeKeyAndOrderFront(nil)
+        TB.activateWindow(w)
     }
 
     func updateAppearance() {
@@ -13075,6 +13240,7 @@ final class NotchIslandView: NSView {
     }
 
     override var isFlipped: Bool { true }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseExited(with event: NSEvent) { isHovered = false; hoveredAction = -1; needsDisplay = true; onHover?(false) }
     override func mouseEntered(with event: NSEvent) { isHovered = true; needsDisplay = true; onHover?(true) }
 
@@ -13138,7 +13304,41 @@ final class NotchIslandView: NSView {
         return out
     }
 
+    private var downScreenPt: NSPoint = .zero
+    private var downWinOrigin: NSPoint = .zero
+    private var didDrag = false
+    var onDragEnded: (() -> Void)?
+
     override func mouseDown(with event: NSEvent) {
+        let pt = convert(event.locationInWindow, from: nil)
+        let g = Self.glowPad
+        let r = bounds.insetBy(dx: g, dy: g)
+        let inTop = NSRect(x: r.minX, y: r.minY, width: r.width, height: 38).contains(pt)
+        let inDrawer = expanded && r.height > 45 && NSRect(x: r.minX, y: r.minY + 45, width: r.width, height: r.height - 45).contains(pt)
+        guard inTop || inDrawer else { return }
+        downScreenPt = NSEvent.mouseLocation
+        downWinOrigin = window?.frame.origin ?? .zero
+        didDrag = false
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        let cur = NSEvent.mouseLocation
+        let dx = cur.x - downScreenPt.x
+        let dy = cur.y - downScreenPt.y
+        if !didDrag && hypot(dx, dy) > 4 {
+            didDrag = true
+        }
+        if didDrag, let w = window {
+            w.setFrameOrigin(NSPoint(x: downWinOrigin.x + dx, y: downWinOrigin.y + dy))
+        }
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        if didDrag {
+            didDrag = false
+            onDragEnded?()
+            return
+        }
         let pt = convert(event.locationInWindow, from: nil)
         let rects = actionRects()
         if pt.y <= Self.glowPad + 38 {
@@ -13148,7 +13348,7 @@ final class NotchIslandView: NSView {
             onToggleDrawer?()
             return
         }
-        for (id, r) in drawerActionRects() where r.contains(pt) {
+        for (id, dr) in drawerActionRects() where dr.contains(pt) {
             onDrawerAction?(id)
             return
         }
@@ -13480,7 +13680,7 @@ final class NotchIslandController: NSObject, NSWindowDelegate {
         p.isOpaque = false; p.backgroundColor = .clear; p.hasShadow = true
         p.level = .floating
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
-        p.isMovableByWindowBackground = true; p.hidesOnDeactivate = false; p.delegate = self
+        p.isMovableByWindowBackground = false; p.hidesOnDeactivate = false; p.delegate = self
 
 
         view.onClick = { [weak self] in self?.app?.openDashboard() }
@@ -13498,6 +13698,7 @@ final class NotchIslandController: NSObject, NSWindowDelegate {
         view.onHover = nil
         view.onToggleDrawer = { [weak self] in guard let self else { return }; self.setExpanded(!self.expanded) }
         view.onDrawerAction = { [weak self] id in self?.handleDrawerAction(id) }
+        view.onDragEnded = { [weak self] in self?.snapToGrid() }
         p.contentView = view
         panel = p
         layout(animated: false)
@@ -13731,52 +13932,50 @@ if let csvIdx = CommandLine.arguments.firstIndex(of: "--export-csv") {
 /// Used by the design self-improvement loop to compare themes pixel-for-pixel.
 private func renderPopoverFixture(to path: String) -> Bool {
     var chart = HistoryStore.Chart()
-    chart.proxyBuckets = [0.35e9, 1.10e9, 0.62e9, 3.90e9, 1.70e9, 1.25e9, 1.10e9]
-    chart.localBuckets = [0.08e9, 0.14e9, 0.06e9, 0.22e9, 0.19e9, 0.48e9, 0.35e9]
-    chart.peakIdx = 3
+    chart.proxyBuckets = [1.8e8, 2.5e8, 2.1e8, 1.4e8, 2.8e8, 1.9e8, 3.1e8, 2.0e8, 1.6e8, 2.4e8, 2.9e8, 1.7e8, 1.5e8, 2.2e8, 1.9e8, 2.6e8, 4.1e8, 6.2e8, 5.8e8, 6.1e8, 4.3e8, 2.9e8, 1.8e8, 2.3e8, 3.7e8, 2.8e8, 1.9e8, 0.8e8]
+    chart.localBuckets = chart.proxyBuckets.map { $0 * 0.14 }
+    chart.peakIdx = 17
     chart.rangeTok = 11.64e9
-    chart.rangeSpend = 12.49
+    chart.rangeSpend = 144.11
     let models: [HistoryStore.ModelTotal] = [
-        .init(name: "GLM-5.3", tokens: 4.82e9, spend: 6.40),
-        .init(name: "GLM-5.3-Flash", tokens: 3.18e9, spend: 1.92),
-        .init(name: "claude-sonnet-5", tokens: 1.94e9, spend: 4.17),
-        .init(name: "gemini-4-hydrogen", tokens: 1.08e9, spend: 0),
-        .init(name: "gpt-5.6", tokens: 620.0e6, spend: 0),
+        .init(name: "GLM-5.3", tokens: 4.82e9, spend: 64.40),
+        .init(name: "GLM-5.3-Flash", tokens: 3.18e9, spend: 19.20),
+        .init(name: "claude-sonnet-5", tokens: 1.94e9, spend: 41.70),
+        .init(name: "gemini-4-hydrogen", tokens: 1.08e9, spend: 12.81),
+        .init(name: "gpt-5.6", tokens: 620.0e6, spend: 6.00),
     ]
     let apps: [[String: Any]] = [
-        ["name": "Factory", "streaming": true, "running": true, "tokPerSec": 168.0, "todayTokens": 1.42e9, "trackingMode": "proxy"],
-        ["name": "Antigravity", "streaming": true, "running": true, "tokPerSec": 108.0, "todayTokens": 595.3e6, "trackingMode": "local"],
-        ["name": "Codex", "running": true, "todayTokens": 312.0e6, "trackingMode": "local"],
-        ["name": "Claude", "running": true, "todayTokens": 240.0e6, "trackingMode": "proxy"],
-        ["name": "Grok Bot", "running": true, "streaming": true, "tokPerSec": 16.0, "trackingMode": "cloud-only"],
-        ["name": "Cursor", "running": true, "trackingMode": "proxy"],
+        ["name": "Claude Code", "streaming": true, "running": true, "tokPerSec": 167.0, "perHour": 3.67, "todayTokens": 1.42e9, "trackingMode": "proxy"],
+        ["name": "Factory Droid", "streaming": true, "running": true, "tokPerSec": 117.0, "perHour": 1.05, "todayTokens": 980.0e6, "trackingMode": "proxy"],
+        ["name": "Codex", "streaming": true, "running": true, "tokPerSec": 72.0, "perHour": 2.45, "todayTokens": 512.0e6, "trackingMode": "local"],
+        ["name": "Grok Bot", "streaming": true, "running": true, "tokPerSec": 34.0, "perHour": 0.65, "todayTokens": 240.0e6, "trackingMode": "cloud-only"],
+        ["name": "Antigravity", "streaming": false, "running": true, "tokPerSec": 0.0, "perHour": 0.0, "todayTokens": 195.0e6, "trackingMode": "local"],
     ]
-    let sampleBudget: KeyBudgetInfo? = ProcessInfo.processInfo.environment["TOKENBURN_RENDER_BUDGET"] == "1"
-        ? KeyBudgetInfo(spend: 42.80, maxBudget: 200.0, budgetDuration: "7d",
-                        budgetResetAt: Date().addingTimeInterval(5 * 86400 + 14 * 3600),
-                        rpmLimit: 240, tpmLimit: 2_000_000)
-        : nil
+    let sampleBudget: KeyBudgetInfo? = KeyBudgetInfo(
+        spend: 144.11, maxBudget: 200.0, budgetDuration: "7d",
+        budgetResetAt: Date().addingTimeInterval(5 * 86400 + 14 * 3600),
+        rpmLimit: 240, tpmLimit: 2_000_000)
     let display = PopoverDisplay(
         flowApp: "Factory", flowModel: "GLM-5.3",
-        rateText: "\u{26A1}\u{FE0E} 292 tok/s · $0.09/hr",
+        rateText: "\u{26A1}\u{FE0E} 390 tok/s · $7.82/hr",
         period: .week,
-        microText: "TOKENS BURNED · 1 WEEK",
-        heroText: "11.64B tok",
-        metrics: [("$12.49 burned", TB.isLiteLLM ? TB.accentText : nil), ("142.8k reqs", nil), ("1.52B local", TB.localSeries)],
+        microText: "TOKENS BURNED · LAST 7 DAYS",
+        heroText: "11.64B",
+        metrics: [("$144.11 burned", TB.isLiteLLM ? TB.accentText : nil), ("142.8k reqs", nil), ("1.49B local", TB.muted)],
         chart: chart,
-        rangeText: "Dec 8 → Dec 14",
-        detailText: "Peak: Dec 11 · 4.12B tok · top: Factory Droid",
+        rangeText: "Dec 9 → Dec 15",
+        detailText: "Peak: Dec 13",
         models: models,
         openApps: apps,
-        statusText: "LiteLLM · polled 1s ago",
+        statusText: "LiteLLM · Work",
         statusState: .healthy,
         spikeAlertsOn: true,
         launchAtLogin: true,
         keyBudget: sampleBudget,
         liveRPM: 24,
         liveTPM: 142_000,
-        directEstUSD: 395.60,
-        estSavingsUSD: 383.11)
+        directEstUSD: 395.66,
+        estSavingsUSD: 251.55)
     let vc = PopoverViewController()
     vc.update(display)
     vc.view.wantsLayer = true

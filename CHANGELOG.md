@@ -2,6 +2,16 @@
 
 All notable changes to TokenBurn are documented in this file.
 
+## [3.0.3] — 2026-12-15
+
+### Fixed
+- **macOS 14–27 window focus & popover handoff:** Added unified `TB.activateWindow(_:)` and non-animated `PopoverController.closeImmediately()` so clicking `Plans`, `Prefs…`, or `Expand Dashboard` reliably brings the target window forward and focused; `openPopover()` no longer closes an open Dashboard window, `⌘W` closes the popover cleanly, and `Export CSV…` closes the popover before opening `NSSavePanel`.
+- **Dynamic Island click-vs-drag:** Disabled `isMovableByWindowBackground` and added clean `>4pt` drag vs click tracking in `NotchIslandView` so dragging the Island never toggles the drawer mid-drag, plus hover states on drawer buttons and clean Quick Popover toggle.
+- **Preferences & Plans (`Subscriptions & Budget`):** Selecting a paid catalog tier or setting a monthly cap now auto-enables subscription tracking; added a `Done` footer on Tabs 1 & 2, `Return` key support in custom tool fields, currency input sanitization (`$300`), in-place custom price updates, and API key + `.env` persistence fixes.
+- **Left-Sidebar Dashboard:** Preserved search input focus (`#modelsearch`, `#appsearch`, `#logosearch`) across keystrokes and 3s polls; made `Island | Menu Pill` a non-destructive mode toggle; fixed `1D` chart rendering, `#tooltip` contrast, `Routing` local-vs-proxy labels, `Live sessions` active-now + period table, clickable `App logos` deep-links, and actionable `Preferences` hub.
+- **Website Demo (`site/index.html`):** Synced `#dashboard-source` to `v3.0.3`, populated all 5 periods + `Intelligence`, fixed `#themeseg` snap-back, fixed yellow traffic-light event bubbling, and wired all demo buttons.
+- **Thread-safety & reliability:** Moved `LocalAgentsSource.persistWatermark()` off main onto its serial queue, serialized `HistoryStore.save(synchronous: true)` via `saveQueue.sync`, made `AppIconLibrary.monogramPNG(for:)` pure CoreGraphics/CoreText, added interactive error alerts to `AutoUpdater`, and cleaned up `WorkspaceInsights` gateway probing.
+
 ## [3.0.2] — 2026-12-15
 
 ### Fixed
