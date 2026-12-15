@@ -4087,6 +4087,32 @@ final class HistoryStore {
         var spend: Double
     }
 
+    /// Calendar-month (UTC) rollup for optional personal subscription & monthly budget tracking.
+    func currentCalendarMonthSpend(now: Date = Date()) -> (apiSpend: Double, totalTokens: Double, localTokens: Double, daysElapsed: Int, daysInMonth: Int, nextResetDate: Date) {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "UTC")!
+        let comps = cal.dateComponents([.year, .month, .day], from: now)
+        let firstOfMonth = cal.date(from: DateComponents(year: comps.year, month: comps.month, day: 1)) ?? cal.startOfDay(for: now)
+        let nextResetDate = cal.date(byAdding: .month, value: 1, to: firstOfMonth) ?? firstOfMonth.addingTimeInterval(30 * 86400)
+        let daysInMonth = cal.range(of: .day, in: .month, for: firstOfMonth)?.count ?? 30
+        let daysElapsed = max(1, min(daysInMonth, comps.day ?? 1))
+        let today = cal.startOfDay(for: now)
+        var apiSpend = 0.0
+        var totalTokens = 0.0
+        var localTokens = 0.0
+        var day = firstOfMonth
+        while day <= today && day < nextResetDate {
+            if let rec = days[Self.dayKey.string(from: day)] {
+                apiSpend += max(0, rec.spend)
+                totalTokens += max(0, rec.tokens) + max(0, rec.localTokens)
+                localTokens += max(0, rec.localTokens)
+            }
+            guard let next = cal.date(byAdding: .day, value: 1, to: day) else { break }
+            day = next
+        }
+        return (apiSpend, totalTokens, localTokens, daysElapsed, daysInMonth, nextResetDate)
+    }
+
     /// Per-model totals across the span's UTC day window, sorted by tokens descending
     /// with a spend tie-breaker, capped at `limit`. The single top-models calculation
     /// shared by the menu's Top Models block (limit 5) and the dashboard's per-range
@@ -5243,6 +5269,7 @@ final class BudgetProgressBarView: NSView {
 final class BudgetStripView: NSView {
     private(set) var leftLabel: NSTextField!
     private(set) var rightLabel: NSTextField!
+    private(set) var subNoteLabel: NSTextField!
     private(set) var fraction: Double = 0
     private let divider = NSView()
     private let bar = BudgetProgressBarView()
@@ -5272,9 +5299,13 @@ final class BudgetStripView: NSView {
         barHeight = bar.heightAnchor.constraint(equalToConstant: 5)
         barHeight.isActive = true
 
-        let outer = NSStackView(views: [divider, row, bar])
+        subNoteLabel = TB.label("", size: 10, color: TB.muted, mono: true)
+        subNoteLabel.lineBreakMode = .byTruncatingTail
+        subNoteLabel.isHidden = true
+
+        let outer = NSStackView(views: [divider, row, bar, subNoteLabel])
         outer.orientation = .vertical
-        outer.alignment = .width
+        outer.alignment = .leading
         outer.spacing = 6
         outer.translatesAutoresizingMaskIntoConstraints = false
         addSubview(outer)
@@ -5282,6 +5313,7 @@ final class BudgetStripView: NSView {
             divider.widthAnchor.constraint(equalTo: outer.widthAnchor),
             row.widthAnchor.constraint(equalTo: outer.widthAnchor),
             bar.widthAnchor.constraint(equalTo: outer.widthAnchor),
+            subNoteLabel.widthAnchor.constraint(equalTo: outer.widthAnchor),
             outer.leadingAnchor.constraint(equalTo: leadingAnchor),
             outer.trailingAnchor.constraint(equalTo: trailingAnchor),
             outer.topAnchor.constraint(equalTo: topAnchor, constant: 2),
@@ -5291,12 +5323,39 @@ final class BudgetStripView: NSView {
     }
     required init?(coder: NSCoder) { fatalError("unsupported") }
 
-    func configure(budget: KeyBudgetInfo?, liveRPM: Double, liveTPM: Double, now: Date = Date()) {
-        guard let b = budget, b.hasDisplayableQuota else {
+    func configure(budget: KeyBudgetInfo?, liveRPM: Double, liveTPM: Double,
+                   subscription: SubscriptionPopoverSummary? = nil, now: Date = Date()) {
+        let hasProxyQuota = budget?.hasDisplayableQuota == true
+        guard hasProxyQuota || subscription != nil else {
             isHidden = true
+            subNoteLabel.isHidden = true
             return
         }
         isHidden = false
+        if !hasProxyQuota, let sub = subscription {
+            subNoteLabel.isHidden = true
+            if let cap = sub.monthlyCapUSD, cap > 0 {
+                let prefix = TB.isLiteLLM ? "Monthly budget" : "MONTHLY BUDGET"
+                leftLabel.stringValue = "\(prefix) \(compactMoney(sub.mtdTotalUSD)) / \(compactMoney(cap))"
+                fraction = min(1.0, max(0.0, sub.mtdTotalUSD / cap))
+                bar.fraction = fraction
+                bar.barColor = fraction >= 0.90 ? TB.rose : (fraction >= 0.75 ? TB.amber : TB.accentText)
+                bar.isHidden = false
+                barHeight.constant = 5
+            } else {
+                let prefix = TB.isLiteLLM ? "Monthly AI spend" : "MONTHLY AI SPEND"
+                leftLabel.stringValue = "\(prefix) \(compactMoney(sub.mtdTotalUSD))"
+                fraction = 0
+                bar.fraction = 0
+                bar.isHidden = true
+                barHeight.constant = 0
+            }
+            rightLabel.stringValue = "\(compactMoney(sub.monthlySubsUSD)) subs + \(compactMoney(sub.mtdAPISpendUSD)) API"
+            rightLabel.isHidden = false
+            return
+        }
+
+        let b = budget!
         if let maxB = b.maxBudget, maxB > 0 {
             let durTag = b.budgetDuration.map { " (\($0))" } ?? ""
             let prefix = TB.isLiteLLM ? "Budget\(durTag)" : "BUDGET\(durTag.uppercased())"
@@ -5334,6 +5393,14 @@ final class BudgetStripView: NSView {
         }
         rightLabel.stringValue = rightParts.joined(separator: " · ")
         rightLabel.isHidden = rightParts.isEmpty
+
+        if let sub = subscription {
+            let capStr = sub.monthlyCapUSD.map { " / \(compactMoney($0))" } ?? ""
+            subNoteLabel.stringValue = "Monthly total: \(compactMoney(sub.mtdTotalUSD))\(capStr) (\(compactMoney(sub.monthlySubsUSD)) subs + \(compactMoney(sub.mtdAPISpendUSD)) API)"
+            subNoteLabel.isHidden = false
+        } else {
+            subNoteLabel.isHidden = true
+        }
     }
 }
 
@@ -5381,17 +5448,20 @@ final class SummaryCardView: CardView {
         bottomRow.orientation = .horizontal
         bottomRow.alignment = .centerY
         bottomRow.spacing = 8
-        stack.addArrangedSubview(topRow)
-        stack.addArrangedSubview(chart)
-        stack.addArrangedSubview(bottomRow)
-        stack.addArrangedSubview(budgetStrip)
+        stack.alignment = .leading
+        for sub in [topRow, chart, bottomRow, budgetStrip] {
+            sub.translatesAutoresizingMaskIntoConstraints = false
+            stack.addArrangedSubview(sub)
+            sub.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        }
     }
 
     required init?(coder: NSCoder) { fatalError("unsupported") }
 
     func update(microText: String, heroText: String, metrics: [(String, NSColor?)],
                 chart: HistoryStore.Chart, rangeText: String, detailText: String,
-                keyBudget: KeyBudgetInfo? = nil, liveRPM: Double = 0, liveTPM: Double = 0) {
+                keyBudget: KeyBudgetInfo? = nil, liveRPM: Double = 0, liveTPM: Double = 0,
+                subscriptionBudget: SubscriptionPopoverSummary? = nil) {
         micro.stringValue = TB.isLiteLLM ? TB.sentenceCase(microText) : microText
         hero.stringValue = heroText
         for (i, l) in metricLabels.enumerated() {
@@ -5407,7 +5477,7 @@ final class SummaryCardView: CardView {
         rangeLabel.stringValue = rangeText
         detailLabel.stringValue = detailText
         detailLabel.isHidden = detailText.isEmpty
-        budgetStrip.configure(budget: keyBudget, liveRPM: liveRPM, liveTPM: liveTPM)
+        budgetStrip.configure(budget: keyBudget, liveRPM: liveRPM, liveTPM: liveTPM, subscription: subscriptionBudget)
     }
 }
 
@@ -6086,6 +6156,15 @@ final class WarningBannerView: NSView {
 /// One immutable snapshot of everything the popover renders. Built by the AppDelegate
 /// on the 1s tick and on open; a pure value over app state, so tests can construct and
 /// feed it directly.
+struct SubscriptionPopoverSummary: Equatable {
+    var monthlySubsUSD: Double
+    var mtdAPISpendUSD: Double
+    var monthlyCapUSD: Double? = nil
+    var nextResetAt: Date = Date()
+    var activeCount: Int = 0
+    var mtdTotalUSD: Double { monthlySubsUSD + mtdAPISpendUSD }
+}
+
 struct PopoverDisplay {
     var flowApp: String? = nil
     var flowModel: String? = nil
@@ -6110,6 +6189,7 @@ struct PopoverDisplay {
     var keyBudget: KeyBudgetInfo? = nil
     var liveRPM: Double = 0
     var liveTPM: Double = 0
+    var subscriptionBudget: SubscriptionPopoverSummary? = nil
 }
 
 /// Target object for closure-backed NSMenu items (the popover's "more" menu).
@@ -6176,7 +6256,8 @@ final class PopoverViewController: NSViewController {
                            detailText: display.detailText,
                            keyBudget: display.keyBudget,
                            liveRPM: display.liveRPM,
-                           liveTPM: display.liveTPM)
+                           liveTPM: display.liveTPM,
+                           subscriptionBudget: display.subscriptionBudget)
         openApps.update(display.openApps)
         modelsCard.update(display.models)
         islandButton?.layer?.borderColor = (Config.defaults.bool(forKey: Config.notchKey) ? TB.accentBorder : TB.line).cgColor
@@ -6652,6 +6733,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var wakeObserver: NSObjectProtocol?
     private var a11yObserver: NSObjectProtocol?
     private var iconObserver: NSObjectProtocol?
+    private var subscriptionObserver: NSObjectProtocol?
     private enum BarState { case offline, waiting, streaming, average, idle }
     private var barState: BarState = .idle
     private var pendingState: BarState?
@@ -6687,6 +6769,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     init(history: HistoryStore = HistoryStore()) {
         self.history = history
         super.init()
+        if Config.isCLIMode {
+            item.isVisible = false
+        }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
@@ -6947,6 +7032,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.island.refreshDisplay()
             self.dashboardWindow.reloadIfOpen()
         }
+        subscriptionObserver = NotificationCenter.default.addObserver(
+            forName: .tokenBurnSubscriptionsDidChange, object: nil, queue: .main
+        ) { [weak self] _ in
+            guard let self else { return }
+            let rates = self.liveRates(window: self.windowSpan())
+            if self.popoverOpen {
+                self.popoverController.content.update(self.popoverDisplay(rates))
+            }
+            self.island.refreshDisplay()
+            self.dashboardWindow.reloadIfOpen()
+        }
         // Built-in dashboard: loopback-only HTTP server for the local web view.
         // Never started in CLI modes (--once, --once-fast, --export-csv).
         if !Config.isCLIMode { dashboard.start() }
@@ -7063,6 +7159,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         let openSnap = openAppsSnapshot(window: window, rates: rates)
         let liveApp = openSnap.first(where: { ($0["streaming"] as? Bool) == true })?["name"] as? String
+        let subSummary: SubscriptionPopoverSummary? = {
+            guard SubscriptionLedger.shared.hasActiveDisplay else { return nil }
+            let mtd = history.currentCalendarMonthSpend(now: window.now)
+            let st = SubscriptionLedger.shared.state
+            return SubscriptionPopoverSummary(
+                monthlySubsUSD: SubscriptionLedger.shared.activeMonthlySubscriptionsUSD,
+                mtdAPISpendUSD: mtd.apiSpend,
+                monthlyCapUSD: st.monthlyCapUSD,
+                nextResetAt: mtd.nextResetDate,
+                activeCount: SubscriptionLedger.shared.activeEntries().count
+            )
+        }()
         return PopoverDisplay(
             flowApp: liveApp, flowModel: liveApp == nil ? nil : models.first?.name,
             rateText: ratePillText(rates),
@@ -7086,7 +7194,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             warningBase: Config.baseURLWarning,
             keyBudget: litellm.keyInfo,
             liveRPM: rates.totals.all.requests / window.span * 60,
-            liveTPM: rates.totals.all.tokens / window.span * 60)
+            liveTPM: rates.totals.all.tokens / window.span * 60,
+            subscriptionBudget: subSummary)
     }
 
     /// The popover period's Top-Models rollup — the same (revision, period) memoization
@@ -7811,6 +7920,350 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
 extension Notification.Name {
     static let tokenBurnIconsDidChange = Notification.Name("TokenBurnIconsDidChange")
+    static let tokenBurnSubscriptionsDidChange = Notification.Name("TokenBurnSubscriptionsDidChange")
+}
+
+// MARK: - Optional Subscriptions & Monthly Budget Ledger
+
+final class SubscriptionLedger {
+    static let shared = SubscriptionLedger()
+
+    struct TierPreset: Equatable {
+        let label: String
+        let monthlyUSD: Double
+    }
+
+    struct CatalogApp {
+        let id: String
+        let displayName: String
+        let iconID: String
+        let bundleIDs: [String]
+        let localPaths: [String]
+        let presets: [TierPreset]
+    }
+
+    struct Entry: Equatable {
+        var id: String
+        var name: String
+        var tierLabel: String
+        var monthlyUSD: Double
+        var isCustomApp: Bool
+    }
+
+    struct ConfigState: Equatable {
+        var enabled: Bool = false
+        var monthlyCapUSD: Double? = nil
+        var entries: [Entry] = []
+    }
+
+    static let catalogApps: [CatalogApp] = [
+        CatalogApp(id: "claude", displayName: "Claude / Claude Code", iconID: "claude",
+                   bundleIDs: ["com.anthropic.claudefordesktop"], localPaths: ["/.claude"],
+                   presets: [
+                       TierPreset(label: "Off / Work-paid ($0)", monthlyUSD: 0),
+                       TierPreset(label: "Pro ($20)", monthlyUSD: 20),
+                       TierPreset(label: "Team ($30)", monthlyUSD: 30),
+                       TierPreset(label: "Max 5× ($100)", monthlyUSD: 100),
+                       TierPreset(label: "Max 20× ($200)", monthlyUSD: 200),
+                   ]),
+        CatalogApp(id: "codex", displayName: "ChatGPT / Codex", iconID: "codex",
+                   bundleIDs: ["com.openai.codex", "com.openai.chat"], localPaths: ["/.codex"],
+                   presets: [
+                       TierPreset(label: "Off / Work-paid ($0)", monthlyUSD: 0),
+                       TierPreset(label: "Plus ($20)", monthlyUSD: 20),
+                       TierPreset(label: "Team ($30)", monthlyUSD: 30),
+                       TierPreset(label: "Pro ($200)", monthlyUSD: 200),
+                   ]),
+        CatalogApp(id: "antigravity", displayName: "Google AI / Antigravity", iconID: "antigravity",
+                   bundleIDs: ["com.google.antigravity", "com.google.GeminiMacOS"], localPaths: ["/.gemini/antigravity"],
+                   presets: [
+                       TierPreset(label: "Off / Work-paid ($0)", monthlyUSD: 0),
+                       TierPreset(label: "AI Pro ($20)", monthlyUSD: 20),
+                       TierPreset(label: "AI Ultra ($250)", monthlyUSD: 250),
+                   ]),
+        CatalogApp(id: "cursor", displayName: "Cursor", iconID: "cursor",
+                   bundleIDs: ["com.todesktop.230313mzl4w4u92"], localPaths: ["/.cursor"],
+                   presets: [
+                       TierPreset(label: "Off / Work-paid ($0)", monthlyUSD: 0),
+                       TierPreset(label: "Pro ($20)", monthlyUSD: 20),
+                       TierPreset(label: "Business ($40)", monthlyUSD: 40),
+                       TierPreset(label: "Ultra ($200)", monthlyUSD: 200),
+                   ]),
+        CatalogApp(id: "factory", displayName: "Factory", iconID: "factory",
+                   bundleIDs: ["com.electron.factory"], localPaths: ["/.factory"],
+                   presets: [
+                       TierPreset(label: "Off / BYOK ($0)", monthlyUSD: 0),
+                       TierPreset(label: "Pro ($20)", monthlyUSD: 20),
+                       TierPreset(label: "Max ($200)", monthlyUSD: 200),
+                   ]),
+        CatalogApp(id: "grokbot", displayName: "SuperGrok / Grok Bot", iconID: "grokbot",
+                   bundleIDs: ["com.anysphere.sand"], localPaths: [],
+                   presets: [
+                       TierPreset(label: "Off / Work-paid ($0)", monthlyUSD: 0),
+                       TierPreset(label: "SuperGrok ($30)", monthlyUSD: 30),
+                       TierPreset(label: "SuperGrok Heavy ($300)", monthlyUSD: 300),
+                   ]),
+        CatalogApp(id: "github-copilot", displayName: "GitHub Copilot", iconID: "github-copilot",
+                   bundleIDs: [], localPaths: ["/.config/github-copilot"],
+                   presets: [
+                       TierPreset(label: "Off / Work-paid ($0)", monthlyUSD: 0),
+                       TierPreset(label: "Pro ($10)", monthlyUSD: 10),
+                       TierPreset(label: "Pro+ ($39)", monthlyUSD: 39),
+                   ]),
+        CatalogApp(id: "windsurf", displayName: "Windsurf", iconID: "windsurf",
+                   bundleIDs: ["com.exafunction.windsurf", "com.codeium.windsurf"], localPaths: ["/.codeium/windsurf"],
+                   presets: [
+                       TierPreset(label: "Off / Work-paid ($0)", monthlyUSD: 0),
+                       TierPreset(label: "Pro ($15)", monthlyUSD: 15),
+                       TierPreset(label: "Teams ($30)", monthlyUSD: 30),
+                   ]),
+        CatalogApp(id: "perplexity", displayName: "Perplexity", iconID: "perplexity",
+                   bundleIDs: ["ai.perplexity.mac"], localPaths: [],
+                   presets: [
+                       TierPreset(label: "Off ($0)", monthlyUSD: 0),
+                       TierPreset(label: "Pro ($20)", monthlyUSD: 20),
+                       TierPreset(label: "Max ($200)", monthlyUSD: 200),
+                   ]),
+    ]
+
+    private let lock = NSLock()
+    private var loadedSupportPath = ""
+    private var loadedHomePath = ""
+    private var _state = ConfigState()
+    private var detectionCache: [String: Bool] = [:]
+
+    private init() {
+        lock.lock()
+        ensureLoadedLocked()
+        lock.unlock()
+    }
+
+    static var supportDirURL: URL {
+        Config.appSupportDir.appendingPathComponent("TokenBurn", isDirectory: true)
+    }
+
+    static var fileURL: URL {
+        supportDirURL.appendingPathComponent("subscriptions.json", isDirectory: false)
+    }
+
+    var state: ConfigState {
+        lock.lock()
+        defer { lock.unlock() }
+        ensureLoadedLocked()
+        return _state
+    }
+
+    var activeMonthlySubscriptionsUSD: Double {
+        lock.lock()
+        defer { lock.unlock() }
+        ensureLoadedLocked()
+        guard _state.enabled else { return 0 }
+        let sum = _state.entries.reduce(0.0) { $0 + max(0, $1.monthlyUSD) }
+        return min(100_000, max(0, sum))
+    }
+
+    var hasActiveDisplay: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        ensureLoadedLocked()
+        guard _state.enabled else { return false }
+        let subs = _state.entries.reduce(0.0) { $0 + max(0, $1.monthlyUSD) }
+        return subs > 0 || (_state.monthlyCapUSD ?? 0) > 0
+    }
+
+    func activeEntries() -> [Entry] {
+        lock.lock()
+        defer { lock.unlock() }
+        ensureLoadedLocked()
+        guard _state.enabled else { return [] }
+        return _state.entries.filter { $0.monthlyUSD > 0 }
+    }
+
+    func entry(forCatalogID id: String) -> Entry? {
+        lock.lock()
+        defer { lock.unlock() }
+        ensureLoadedLocked()
+        return _state.entries.first { $0.id == id }
+    }
+
+    func isDetectedOnMac(_ app: CatalogApp) -> Bool {
+        lock.lock()
+        ensureLoadedLocked()
+        if let hit = detectionCache[app.id] {
+            lock.unlock()
+            return hit
+        }
+        lock.unlock()
+
+        var detected = false
+        let fm = FileManager.default
+        let home = Config.homeDir
+        for rel in app.localPaths {
+            if fm.fileExists(atPath: home + rel) {
+                detected = true
+                break
+            }
+        }
+        if !detected && ProcessInfo.processInfo.environment["TOKENBURN_DISABLE_WORKSPACE_ICONS"] != "1" {
+            for bid in app.bundleIDs {
+                if NSWorkspace.shared.urlForApplication(withBundleIdentifier: bid) != nil {
+                    detected = true
+                    break
+                }
+            }
+        }
+
+        lock.lock()
+        detectionCache[app.id] = detected
+        lock.unlock()
+        return detected
+    }
+
+    func setEnabled(_ on: Bool) {
+        lock.lock()
+        ensureLoadedLocked()
+        guard _state.enabled != on else { lock.unlock(); return }
+        _state.enabled = on
+        try? persistLocked()
+        lock.unlock()
+        postDidChange()
+    }
+
+    func setMonthlyCap(_ cap: Double?) {
+        let clean: Double?
+        if let c = cap, c.isFinite, c > 0 {
+            clean = min(100_000, c)
+        } else {
+            clean = nil
+        }
+        lock.lock()
+        ensureLoadedLocked()
+        _state.monthlyCapUSD = clean
+        try? persistLocked()
+        lock.unlock()
+        postDidChange()
+    }
+
+    func setCatalogSubscription(id: String, tierLabel: String, monthlyUSD: Double) {
+        guard let cat = Self.catalogApps.first(where: { $0.id == id }) else { return }
+        let clamped = monthlyUSD.isFinite ? min(100_000, max(0, monthlyUSD)) : 0
+        lock.lock()
+        ensureLoadedLocked()
+        if clamped <= 0 {
+            _state.entries.removeAll { $0.id == id }
+        } else if let idx = _state.entries.firstIndex(where: { $0.id == id }) {
+            _state.entries[idx] = Entry(id: id, name: cat.displayName, tierLabel: tierLabel, monthlyUSD: clamped, isCustomApp: false)
+        } else {
+            _state.entries.append(Entry(id: id, name: cat.displayName, tierLabel: tierLabel, monthlyUSD: clamped, isCustomApp: false))
+        }
+        try? persistLocked()
+        lock.unlock()
+        postDidChange()
+    }
+
+    @discardableResult
+    func addCustomSubscription(name: String, monthlyUSD: Double) -> Entry? {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, monthlyUSD.isFinite, monthlyUSD > 0 else { return nil }
+        let clamped = min(100_000, monthlyUSD)
+        let slug = IconImporter.sanitizeSlug(trimmed)
+        let id = "custom-\(slug)-\(Int(Date().timeIntervalSince1970) % 100_000)"
+        let entry = Entry(id: id, name: trimmed, tierLabel: "Custom", monthlyUSD: clamped, isCustomApp: true)
+        lock.lock()
+        ensureLoadedLocked()
+        _state.entries.append(entry)
+        try? persistLocked()
+        lock.unlock()
+        postDidChange()
+        return entry
+    }
+
+    func removeCustomSubscription(id: String) {
+        lock.lock()
+        ensureLoadedLocked()
+        _state.entries.removeAll { $0.id == id }
+        try? persistLocked()
+        lock.unlock()
+        postDidChange()
+    }
+
+    func resetAll() {
+        lock.lock()
+        ensureLoadedLocked()
+        _state = ConfigState()
+        try? persistLocked()
+        lock.unlock()
+        postDidChange()
+    }
+
+    func reload() {
+        lock.lock()
+        loadedSupportPath = ""
+        loadedHomePath = ""
+        detectionCache.removeAll()
+        ensureLoadedLocked()
+        lock.unlock()
+        postDidChange()
+    }
+
+    private func ensureLoadedLocked() {
+        let curSupport = Self.supportDirURL.path
+        let curHome = Config.homeDir
+        if curHome != loadedHomePath {
+            detectionCache.removeAll()
+            loadedHomePath = curHome
+        }
+        if curSupport != loadedSupportPath {
+            loadLocked()
+            loadedSupportPath = curSupport
+        }
+    }
+
+    private func loadLocked() {
+        _state = ConfigState()
+        guard let data = try? Data(contentsOf: Self.fileURL),
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
+        _state.enabled = root["enabled"] as? Bool ?? false
+        if let cap = root["monthlyCapUSD"] as? Double, cap.isFinite, cap > 0 {
+            _state.monthlyCapUSD = min(100_000, cap)
+        }
+        if let arr = root["entries"] as? [[String: Any]] {
+            for item in arr {
+                guard let id = item["id"] as? String, !id.isEmpty,
+                      let name = item["name"] as? String, !name.isEmpty,
+                      let usd = item["monthlyUSD"] as? Double, usd.isFinite, usd > 0 else { continue }
+                let tier = item["tierLabel"] as? String ?? "Custom"
+                let isCustom = item["isCustomApp"] as? Bool ?? false
+                _state.entries.append(Entry(id: id, name: name, tierLabel: tier,
+                                            monthlyUSD: min(100_000, usd), isCustomApp: isCustom))
+            }
+        }
+    }
+
+    private func persistLocked() throws {
+        let fm = FileManager.default
+        try fm.createDirectory(at: Self.supportDirURL, withIntermediateDirectories: true,
+                               attributes: [.posixPermissions: 0o700])
+        var payload: [String: Any] = [
+            "version": 1,
+            "enabled": _state.enabled,
+            "entries": _state.entries.map { e -> [String: Any] in
+                ["id": e.id, "name": e.name, "tierLabel": e.tierLabel,
+                 "monthlyUSD": e.monthlyUSD, "isCustomApp": e.isCustomApp]
+            }
+        ]
+        if let cap = _state.monthlyCapUSD, cap > 0 {
+            payload["monthlyCapUSD"] = cap
+        }
+        let jsonData = try JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted, .sortedKeys])
+        try jsonData.write(to: Self.fileURL, options: [.atomic])
+        try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: Self.fileURL.path)
+    }
+
+    private func postDidChange() {
+        let fire = { NotificationCenter.default.post(name: .tokenBurnSubscriptionsDidChange, object: self) }
+        if Thread.isMainThread { fire() } else { DispatchQueue.main.async(execute: fire) }
+    }
 }
 
 enum IconResolutionSource: String, Equatable {
@@ -9865,6 +10318,413 @@ func writeRetinaPNG(_ view: NSView, rect: NSRect? = nil, to path: String) -> Boo
     return (try? png.write(to: URL(fileURLWithPath: path), options: .atomic)) != nil
 }
 
+// MARK: - Preferences → Subscriptions & Budget Native View
+
+private final class SubscriptionRowView: NSView, NSTextFieldDelegate {
+    let badge = LogoBadgePreviewView(diameter: 28)
+    let titleLabel = NSTextField(labelWithString: "")
+    let tagPill = NSTextField(labelWithString: "")
+    private let tagBox = NSView()
+    let tierPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    let customAmountField = NSTextField(string: "")
+    var removeButton: PillButton?
+
+    private let catalogApp: SubscriptionLedger.CatalogApp?
+    private let customEntry: SubscriptionLedger.Entry?
+
+    init(catalog: SubscriptionLedger.CatalogApp, detected: Bool, current: SubscriptionLedger.Entry?) {
+        self.catalogApp = catalog
+        self.customEntry = nil
+        super.init(frame: .zero)
+        setupCommon(name: catalog.displayName, iconName: catalog.iconID, bundleID: catalog.bundleIDs.first,
+                    tagText: detected ? "Detected" : nil, tagIsEmerald: detected)
+
+        for p in catalog.presets {
+            tierPopup.addItem(withTitle: p.label)
+        }
+        tierPopup.addItem(withTitle: "Custom $/mo…")
+        tierPopup.target = self
+        tierPopup.action = #selector(tierChanged)
+
+        if let cur = current, cur.monthlyUSD > 0 {
+            if let idx = catalog.presets.firstIndex(where: { abs($0.monthlyUSD - cur.monthlyUSD) < 0.01 && $0.label == cur.tierLabel }) {
+                tierPopup.selectItem(at: idx)
+                customAmountField.stringValue = String(format: "%.0f", cur.monthlyUSD)
+                customAmountField.isEditable = false
+                customAmountField.isSelectable = false
+                customAmountField.textColor = TB.muted
+            } else {
+                tierPopup.selectItem(at: catalog.presets.count)
+                customAmountField.stringValue = String(format: "%.0f", cur.monthlyUSD)
+                customAmountField.isEditable = true
+                customAmountField.isSelectable = true
+                customAmountField.textColor = TB.ink
+            }
+        } else {
+            tierPopup.selectItem(at: 0)
+            customAmountField.stringValue = "0"
+            customAmountField.isEditable = false
+            customAmountField.isSelectable = false
+            customAmountField.textColor = TB.muted
+        }
+    }
+
+    init(customEntry: SubscriptionLedger.Entry) {
+        self.catalogApp = nil
+        self.customEntry = customEntry
+        super.init(frame: .zero)
+        setupCommon(name: customEntry.name, iconName: customEntry.name, bundleID: nil,
+                    tagText: "Custom", tagIsEmerald: false)
+        tierPopup.isHidden = true
+        customAmountField.stringValue = String(format: "%.0f", customEntry.monthlyUSD)
+        customAmountField.isEditable = true
+        customAmountField.isSelectable = true
+        customAmountField.textColor = TB.ink
+
+        let rm = PillButton(title: "×", fill: .clear, ink: TB.muted, hoverFill: TB.hoverFill, corner: 6, height: 22, axLabel: "Remove \(customEntry.name)")
+        rm.widthAnchor.constraint(equalToConstant: 24).isActive = true
+        rm.onPress = { [weak self] in
+            guard let id = self?.customEntry?.id else { return }
+            SubscriptionLedger.shared.removeCustomSubscription(id: id)
+        }
+        removeButton = rm
+        if let stack = subviews.first as? NSStackView {
+            stack.addArrangedSubview(rm)
+        }
+    }
+
+    required init?(coder: NSCoder) { fatalError("unsupported") }
+
+    private func setupCommon(name: String, iconName: String, bundleID: String?, tagText: String?, tagIsEmerald: Bool) {
+        translatesAutoresizingMaskIntoConstraints = false
+        wantsLayer = true
+        layer?.cornerRadius = 8
+        layer?.backgroundColor = (TB.isLight ? NSColor.black.withAlphaComponent(0.025) : NSColor.white.withAlphaComponent(0.035)).cgColor
+
+        let resolved = AppIconLibrary.shared.resolve(name: iconName, bundleID: bundleID)
+        badge.image = resolved.image
+        badge.monogram = resolved.monogram
+        badge.ringState = tagIsEmerald ? .running : .idle
+
+        titleLabel.font = TB.sans(12, .semibold)
+        titleLabel.textColor = TB.ink
+        titleLabel.stringValue = name
+        titleLabel.lineBreakMode = .byTruncatingTail
+        titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        tagBox.translatesAutoresizingMaskIntoConstraints = false
+        tagBox.wantsLayer = true
+        tagBox.layer?.cornerRadius = 5
+        tagBox.layer?.borderWidth = 1
+        tagPill.translatesAutoresizingMaskIntoConstraints = false
+        tagPill.font = TB.sans(9.5, .semibold)
+        tagBox.addSubview(tagPill)
+        NSLayoutConstraint.activate([
+            tagPill.leadingAnchor.constraint(equalTo: tagBox.leadingAnchor, constant: 5),
+            tagPill.trailingAnchor.constraint(equalTo: tagBox.trailingAnchor, constant: -5),
+            tagPill.topAnchor.constraint(equalTo: tagBox.topAnchor, constant: 2),
+            tagPill.bottomAnchor.constraint(equalTo: tagBox.bottomAnchor, constant: -2),
+        ])
+        if let tagText {
+            tagPill.stringValue = tagText
+            let c = tagIsEmerald ? TB.emerald : TB.accentText
+            tagPill.textColor = c
+            tagBox.layer?.backgroundColor = c.withAlphaComponent(TB.isLight ? 0.10 : 0.20).cgColor
+            tagBox.layer?.borderColor = c.withAlphaComponent(0.35).cgColor
+        } else {
+            tagBox.isHidden = true
+        }
+
+        tierPopup.translatesAutoresizingMaskIntoConstraints = false
+        tierPopup.controlSize = .small
+        tierPopup.widthAnchor.constraint(equalToConstant: 162).isActive = true
+
+        let dollar = TB.label("$", size: 11, color: TB.muted, weight: .medium, mono: true)
+        customAmountField.translatesAutoresizingMaskIntoConstraints = false
+        customAmountField.font = TB.mono(11.5, .semibold)
+        customAmountField.alignment = .right
+        customAmountField.isBezeled = true
+        customAmountField.bezelStyle = .roundedBezel
+        customAmountField.controlSize = .small
+        customAmountField.delegate = self
+        customAmountField.widthAnchor.constraint(equalToConstant: 56).isActive = true
+
+        let perMo = TB.label("/mo", size: 10.5, color: TB.muted, mono: true)
+        let row = NSStackView(views: [badge, titleLabel, tagBox, TB.spacer(), tierPopup, dollar, customAmountField, perMo])
+        row.orientation = .horizontal
+        row.alignment = .centerY
+        row.spacing = 6
+        row.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(row)
+        NSLayoutConstraint.activate([
+            heightAnchor.constraint(equalToConstant: 40),
+            row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
+            row.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
+            row.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+    }
+
+    @objc private func tierChanged() {
+        guard let cat = catalogApp else { return }
+        let idx = tierPopup.indexOfSelectedItem
+        if idx >= 0 && idx < cat.presets.count {
+            let p = cat.presets[idx]
+            customAmountField.stringValue = String(format: "%.0f", p.monthlyUSD)
+            customAmountField.isEditable = false
+            customAmountField.isSelectable = false
+            customAmountField.textColor = TB.muted
+            SubscriptionLedger.shared.setCatalogSubscription(id: cat.id, tierLabel: p.label, monthlyUSD: p.monthlyUSD)
+        } else {
+            customAmountField.isEditable = true
+            customAmountField.isSelectable = true
+            customAmountField.textColor = TB.ink
+            window?.makeFirstResponder(customAmountField)
+            let v = Double(customAmountField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
+            if v > 0 {
+                SubscriptionLedger.shared.setCatalogSubscription(id: cat.id, tierLabel: "Custom", monthlyUSD: v)
+            }
+        }
+    }
+
+    func controlTextDidEndEditing(_ obj: Notification) {
+        let val = Double(customAmountField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
+        if let cat = catalogApp {
+            SubscriptionLedger.shared.setCatalogSubscription(id: cat.id, tierLabel: "Custom", monthlyUSD: max(0, val))
+        } else if let ce = customEntry {
+            if val <= 0 {
+                SubscriptionLedger.shared.removeCustomSubscription(id: ce.id)
+            } else {
+                SubscriptionLedger.shared.removeCustomSubscription(id: ce.id)
+                SubscriptionLedger.shared.addCustomSubscription(name: ce.name, monthlyUSD: val)
+            }
+        }
+    }
+}
+
+/// Optional Subscriptions & Monthly Budget configuration view in Preferences.
+final class SubscriptionBudgetPrefsView: NSView, NSTextFieldDelegate {
+    private let enableCheck = NSButton(checkboxWithTitle: "Track monthly AI subscriptions & personal budget", target: nil, action: nil)
+    private let capField = NSTextField(string: "")
+    private let summaryPill = NSTextField(labelWithString: "")
+    private let listScroll = NSScrollView()
+    private let listDoc = FlippedStackContainerView()
+    private let listStack = NSStackView()
+    private let customNameField = NSTextField(string: "")
+    private let customPriceField = NSTextField(string: "")
+    private var addButton: PillButton!
+    private var resetButton: PillButton!
+    private var subObserver: NSObjectProtocol?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        translatesAutoresizingMaskIntoConstraints = false
+        buildUI()
+        reloadFromLedger()
+        subObserver = NotificationCenter.default.addObserver(forName: .tokenBurnSubscriptionsDidChange, object: nil, queue: .main) { [weak self] _ in
+            self?.reloadFromLedger()
+        }
+    }
+    required init?(coder: NSCoder) { fatalError("unsupported") }
+    deinit {
+        if let obs = subObserver { NotificationCenter.default.removeObserver(obs) }
+    }
+
+    private func buildUI() {
+        let topCard = CardView(edge: 12, spacing: 8)
+        enableCheck.target = self
+        enableCheck.action = #selector(toggleEnabled)
+        enableCheck.font = TB.sans(12.5, .semibold)
+
+        let note = TB.label("Optional & local-only — macOS apps don’t expose billing tiers without Keychain scraping.",
+                            size: 10.5, color: TB.muted)
+        note.usesSingleLineMode = false
+        note.lineBreakMode = .byWordWrapping
+
+        let capLabel = TB.label("Monthly total cap (optional):", size: 11.5, color: TB.ink, weight: .medium)
+        let dollar = TB.label("$", size: 11.5, color: TB.muted, weight: .medium, mono: true)
+        capField.translatesAutoresizingMaskIntoConstraints = false
+        capField.placeholderString = "e.g. 300"
+        capField.font = TB.mono(11.5, .semibold)
+        capField.alignment = .right
+        capField.delegate = self
+        capField.widthAnchor.constraint(equalToConstant: 82).isActive = true
+        let perMo = TB.label("/mo", size: 11, color: TB.muted, mono: true)
+
+        summaryPill.font = TB.mono(11, .semibold)
+        summaryPill.textColor = TB.accentText
+        summaryPill.alignment = .right
+
+        let capRow = NSStackView(views: [capLabel, dollar, capField, perMo, TB.spacer(), summaryPill])
+        capRow.orientation = .horizontal
+        capRow.alignment = .centerY
+        capRow.spacing = 5
+
+        topCard.stack.alignment = .leading
+        let checkRow = NSStackView(views: [enableCheck, TB.spacer()])
+        checkRow.orientation = .horizontal
+        checkRow.alignment = .centerY
+        note.alignment = .left
+        topCard.stack.addArrangedSubview(checkRow)
+        topCard.stack.addArrangedSubview(note)
+        topCard.stack.addArrangedSubview(capRow)
+        checkRow.widthAnchor.constraint(equalTo: topCard.stack.widthAnchor).isActive = true
+        note.widthAnchor.constraint(equalTo: topCard.stack.widthAnchor).isActive = true
+        capRow.widthAnchor.constraint(equalTo: topCard.stack.widthAnchor).isActive = true
+
+        // Scrollable catalog + custom subscriptions list
+        let listFrame = NSView()
+        listFrame.translatesAutoresizingMaskIntoConstraints = false
+        listFrame.wantsLayer = true
+        listFrame.layer?.cornerRadius = 12
+        listFrame.layer?.borderWidth = 1
+        listFrame.layer?.borderColor = TB.line.cgColor
+        listFrame.layer?.backgroundColor = TB.card.cgColor
+
+        listStack.orientation = .vertical
+        listStack.alignment = .leading
+        listStack.spacing = 4
+        listStack.translatesAutoresizingMaskIntoConstraints = false
+
+        listDoc.translatesAutoresizingMaskIntoConstraints = false
+        listDoc.addSubview(listStack)
+
+        listScroll.translatesAutoresizingMaskIntoConstraints = false
+        listScroll.drawsBackground = false
+        listScroll.hasVerticalScroller = true
+        listScroll.autohidesScrollers = true
+        listScroll.borderType = .noBorder
+        listScroll.documentView = listDoc
+        listFrame.addSubview(listScroll)
+
+        NSLayoutConstraint.activate([
+            listFrame.heightAnchor.constraint(equalToConstant: 248),
+            listScroll.leadingAnchor.constraint(equalTo: listFrame.leadingAnchor, constant: 6),
+            listScroll.trailingAnchor.constraint(equalTo: listFrame.trailingAnchor, constant: -6),
+            listScroll.topAnchor.constraint(equalTo: listFrame.topAnchor, constant: 6),
+            listScroll.bottomAnchor.constraint(equalTo: listFrame.bottomAnchor, constant: -6),
+            listStack.leadingAnchor.constraint(equalTo: listDoc.leadingAnchor),
+            listStack.trailingAnchor.constraint(equalTo: listDoc.trailingAnchor),
+            listStack.topAnchor.constraint(equalTo: listDoc.topAnchor),
+            listStack.bottomAnchor.constraint(equalTo: listDoc.bottomAnchor),
+            listDoc.widthAnchor.constraint(equalTo: listScroll.contentView.widthAnchor),
+        ])
+
+        // Bottom Add Custom Subscription row
+        let addCard = CardView(edge: 10, spacing: 6)
+        customNameField.translatesAutoresizingMaskIntoConstraints = false
+        customNameField.placeholderString = "Add custom tool or seat (e.g. Devin, v0, OpenRouter)"
+        customNameField.widthAnchor.constraint(greaterThanOrEqualToConstant: 320).isActive = true
+
+        let d2 = TB.label("$", size: 11.5, color: TB.muted, weight: .medium, mono: true)
+        customPriceField.translatesAutoresizingMaskIntoConstraints = false
+        customPriceField.placeholderString = "20"
+        customPriceField.font = TB.mono(11.5, .semibold)
+        customPriceField.alignment = .right
+        customPriceField.widthAnchor.constraint(equalToConstant: 56).isActive = true
+
+        addButton = PillButton(title: "Add", fill: TB.accent, ink: TB.accentInk, hoverFill: TB.accentHover, pressedFill: TB.accentPress, corner: 7, height: 26)
+        addButton.layer?.borderColor = TB.accentBorder.cgColor
+        addButton.widthAnchor.constraint(equalToConstant: 64).isActive = true
+        addButton.onPress = { [weak self] in self?.addCustom() }
+
+        resetButton = PillButton(title: "Reset", fill: .clear, ink: TB.muted, hoverFill: TB.hoverFill, corner: 7, height: 26)
+        resetButton.widthAnchor.constraint(equalToConstant: 64).isActive = true
+        resetButton.onPress = { SubscriptionLedger.shared.resetAll() }
+
+        let addRow = NSStackView(views: [customNameField, d2, customPriceField, addButton, resetButton])
+        addRow.orientation = .horizontal
+        addRow.alignment = .centerY
+        addRow.spacing = 6
+        addCard.stack.alignment = .leading
+        addCard.stack.addArrangedSubview(addRow)
+        addRow.widthAnchor.constraint(equalTo: addCard.stack.widthAnchor).isActive = true
+
+        let outer = NSStackView(views: [topCard, listFrame, addCard])
+        outer.orientation = .vertical
+        outer.alignment = .leading
+        outer.spacing = 10
+        outer.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(outer)
+        NSLayoutConstraint.activate([
+            widthAnchor.constraint(equalToConstant: 628),
+            topCard.widthAnchor.constraint(equalTo: outer.widthAnchor),
+            listFrame.widthAnchor.constraint(equalTo: outer.widthAnchor),
+            addCard.widthAnchor.constraint(equalTo: outer.widthAnchor),
+            outer.leadingAnchor.constraint(equalTo: leadingAnchor),
+            outer.trailingAnchor.constraint(equalTo: trailingAnchor),
+            outer.topAnchor.constraint(equalTo: topAnchor),
+            outer.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+    }
+
+    private func reloadFromLedger() {
+        let st = SubscriptionLedger.shared.state
+        enableCheck.state = st.enabled ? .on : .off
+        if let cap = st.monthlyCapUSD, cap > 0 {
+            capField.stringValue = String(format: "%.0f", cap)
+        } else {
+            capField.stringValue = ""
+        }
+        let activeSubs = SubscriptionLedger.shared.activeMonthlySubscriptionsUSD
+        if st.enabled {
+            var parts = ["\(compactMoney(activeSubs))/mo subs"]
+            if let cap = st.monthlyCapUSD, cap > 0 {
+                parts.append("\(compactMoney(cap))/mo cap")
+            }
+            summaryPill.stringValue = parts.joined(separator: " · ")
+            summaryPill.textColor = TB.accentText
+        } else {
+            summaryPill.stringValue = "Off — using LiteLLM /key/info only"
+            summaryPill.textColor = TB.muted
+        }
+
+        for v in listStack.arrangedSubviews {
+            listStack.removeArrangedSubview(v)
+            v.removeFromSuperview()
+        }
+
+        let sortedCatalog = SubscriptionLedger.catalogApps.sorted { a, b in
+            let da = SubscriptionLedger.shared.isDetectedOnMac(a)
+            let db = SubscriptionLedger.shared.isDetectedOnMac(b)
+            if da != db { return da && !db }
+            return false
+        }
+        for cat in sortedCatalog {
+            let detected = SubscriptionLedger.shared.isDetectedOnMac(cat)
+            let cur = SubscriptionLedger.shared.entry(forCatalogID: cat.id)
+            let row = SubscriptionRowView(catalog: cat, detected: detected, current: cur)
+            listStack.addArrangedSubview(row)
+            row.widthAnchor.constraint(equalTo: listStack.widthAnchor).isActive = true
+        }
+        for custom in st.entries where custom.isCustomApp {
+            let row = SubscriptionRowView(customEntry: custom)
+            listStack.addArrangedSubview(row)
+            row.widthAnchor.constraint(equalTo: listStack.widthAnchor).isActive = true
+        }
+    }
+
+    @objc private func toggleEnabled() {
+        SubscriptionLedger.shared.setEnabled(enableCheck.state == .on)
+    }
+
+    func controlTextDidEndEditing(_ obj: Notification) {
+        guard (obj.object as? NSTextField) === capField else { return }
+        let raw = capField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let val = Double(raw)
+        SubscriptionLedger.shared.setMonthlyCap(val)
+    }
+
+    private func addCustom() {
+        let nm = customNameField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let price = Double(customPriceField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
+        guard !nm.isEmpty, price > 0 else { return }
+        SubscriptionLedger.shared.setEnabled(true)
+        SubscriptionLedger.shared.addCustomSubscription(name: nm, monthlyUSD: price)
+        customNameField.stringValue = ""
+        customPriceField.stringValue = ""
+    }
+}
+
 // MARK: - Preferences editor (staged; nothing applies until Save)
 
 /// Non-modal preferences window behind the popover's "Prefs…" button. Keeps STAGED
@@ -9902,6 +10762,7 @@ final class PrefsEditor: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     private var tabSegment: NSSegmentedControl!
     private var generalContainer: NSView!
     private var logosPickerView: AppLogoPickerView!
+    private var subscriptionsView: SubscriptionBudgetPrefsView!
     private var rootContentView: NSView!
     private var activeTabIndex = 0
     private var probing = false
@@ -10020,7 +10881,7 @@ final class PrefsEditor: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         stack.spacing = 10
         stack.translatesAutoresizingMaskIntoConstraints = false
 
-        tabSegment = NSSegmentedControl(labels: ["General", "Applications & Logos"], trackingMode: .selectOne, target: self, action: #selector(tabSwitched))
+        tabSegment = NSSegmentedControl(labels: ["General", "Applications & Logos", "Subscriptions & Budget"], trackingMode: .selectOne, target: self, action: #selector(tabSwitched))
         tabSegment.selectedSegment = initialTab
         tabSegment.translatesAutoresizingMaskIntoConstraints = false
         let tabRow = NSStackView(views: [TB.spacer(), tabSegment, TB.spacer()])
@@ -10038,8 +10899,9 @@ final class PrefsEditor: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         ])
 
         logosPickerView = AppLogoPickerView()
+        subscriptionsView = SubscriptionBudgetPrefsView()
 
-        let masterStack = NSStackView(views: [tabRow, generalContainer, logosPickerView])
+        let masterStack = NSStackView(views: [tabRow, generalContainer, logosPickerView, subscriptionsView])
         masterStack.orientation = .vertical
         masterStack.alignment = .width
         masterStack.spacing = 12
@@ -10082,12 +10944,14 @@ final class PrefsEditor: NSObject, NSTextFieldDelegate, NSWindowDelegate {
 
     private func applyTabVisibility(resizeWindow: Bool, centerWindow: Bool) {
         let onLogos = (activeTabIndex == 1)
-        generalContainer.isHidden = onLogos
+        let onSubs = (activeTabIndex == 2)
+        generalContainer.isHidden = (onLogos || onSubs)
         logosPickerView.isHidden = !onLogos
+        subscriptionsView.isHidden = !onSubs
         rootContentView.layoutSubtreeIfNeeded()
         if resizeWindow, let window {
             let fit = rootContentView.fittingSize
-            let targetW: CGFloat = onLogos ? max(660, ceil(fit.width)) : max(540, ceil(fit.width))
+            let targetW: CGFloat = (onLogos || onSubs) ? max(660, ceil(fit.width)) : max(540, ceil(fit.width))
             let targetH: CGFloat = max(200, ceil(fit.height))
             let oldFrame = window.frame
             var newFrame = window.frameRect(forContentRect: NSRect(x: 0, y: 0, width: targetW, height: targetH))
@@ -11051,10 +11915,11 @@ final class DashboardServer {
     .kpi .label{font-size:12px}.kpi .value{letter-spacing:-.035em}
     .kpi:nth-child(2) .value{color:var(--amber)}
     .kpi .note{white-space:normal;font-size:11px}
-    #quota:not([hidden]){display:flex;flex-wrap:wrap;align-items:center;gap:9px 16px;padding:10px 14px;border-top:1px solid var(--line);
+    #quota:not([hidden]), #substrip:not([hidden]){display:flex;flex-wrap:wrap;align-items:center;gap:9px 16px;padding:10px 14px;border-top:1px solid var(--line);
       grid-column:1/-1;color:var(--muted);font-size:12px}
-    #quota strong{color:var(--ink)}
-    #quota .bar{min-width:80px;height:5px}
+    #quota strong, #substrip strong{color:var(--ink)}
+    #quota .bar, #substrip .bar{min-width:80px;height:5px}
+    #substrip .roi-pos{color:var(--emerald);font-weight:600}
     .bar i{background:linear-gradient(90deg,var(--from),var(--to))}
     th,td{padding:7px 5px}td.num{font-size:12px}
     .grid2{gap:18px}.grid2 .card{padding:14px;min-width:0}
@@ -11216,6 +12081,50 @@ final class DashboardServer {
           if (budget.tpmLimit) parts.push(fmtTok(live.tpm) + '/' + fmtTok(budget.tpmLimit) + ' TPM');
           if (parts.length) strip.append(parts.join('  ·  '));
           if (strip.hasChildNodes()) $('kpis').appendChild(strip);
+        }
+        const sub = data.subscriptions;
+        if (sub && sub.enabled) {
+          const sstrip = document.createElement('div');
+          sstrip.id = 'substrip';
+          const cap = sub.monthlyCapUSD || 0;
+          const mtdTot = sub.mtdTotalUSD || 0;
+          const mtdSubs = sub.monthlySubsUSD || 0;
+          const mtdApi = sub.mtdAPISpendUSD || 0;
+          const caption = document.createElement('strong');
+          caption.textContent = cap > 0
+            ? ('Monthly AI ' + moneyC(mtdTot) + ' / ' + moneyC(cap))
+            : ('Monthly AI ' + moneyC(mtdTot));
+          sstrip.appendChild(caption);
+          if (cap > 0) {
+            const pct = Math.max(0, Math.min(100, mtdTot / cap * 100));
+            const meter = document.createElement('div');
+            meter.className = 'bar';
+            meter.appendChild(document.createElement('i')).style.width = pct + '%';
+            sstrip.appendChild(meter);
+          }
+          const itemNames = (sub.items || []).map(function (it) { return it.name; }).slice(0, 3);
+          const subDetail = moneyC(mtdSubs) + '/mo subs' + (itemNames.length ? ' (' + itemNames.join(', ') + (sub.items.length > 3 ? ', +' + (sub.items.length - 3) : '') + ')' : '') + ' + ' + moneyC(mtdApi) + ' MTD API';
+          sstrip.appendChild(document.createTextNode(subDetail));
+
+          const days = Math.max(1, rng.dayCount || 1);
+          const proratedSubs = mtdSubs * (days / 30.0);
+          const totalPaid = proratedSubs + (rng.spend || 0);
+          const equiv = rng.allDirectEstimate || rng.directListPrice || 0;
+          const tok = rng.tokens || 0;
+          if (tok > 0) {
+            const effPerM = totalPaid / (tok / 1e6);
+            const roiSpan = document.createElement('span');
+            roiSpan.style.marginLeft = 'auto';
+            if (equiv > totalPaid && equiv > 0) {
+              const savedPct = Math.min(99.9, (equiv - totalPaid) / equiv * 100);
+              roiSpan.className = 'roi-pos';
+              roiSpan.textContent = period + ' API-equiv ' + moneyC(equiv) + ' vs ' + moneyC(totalPaid) + ' paid · ' + moneyC(effPerM) + '/1M tok (' + savedPct.toFixed(0) + '% saved)';
+            } else {
+              roiSpan.textContent = period + ' paid ' + moneyC(totalPaid) + ' · ' + moneyC(effPerM) + '/1M tok';
+            }
+            sstrip.appendChild(roiSpan);
+          }
+          $('kpis').appendChild(sstrip);
         }
         renderChart(rng.daily || []);
         renderApps(rng);
@@ -11599,6 +12508,25 @@ extension AppDelegate {
             if let tpm = kb.tpmLimit { kdict["tpmLimit"] = tpm }
             payload["keyBudget"] = kdict
         }
+        if SubscriptionLedger.shared.hasActiveDisplay {
+            let mtd = history.currentCalendarMonthSpend(now: window.now)
+            let st = SubscriptionLedger.shared.state
+            let activeSubs = SubscriptionLedger.shared.activeMonthlySubscriptionsUSD
+            var sdict: [String: Any] = [
+                "enabled": true,
+                "monthlySubsUSD": activeSubs,
+                "mtdAPISpendUSD": mtd.apiSpend,
+                "mtdTotalUSD": activeSubs + mtd.apiSpend,
+                "resetAtEpoch": mtd.nextResetDate.timeIntervalSince1970,
+                "items": SubscriptionLedger.shared.activeEntries().map { e -> [String: Any] in
+                    ["name": e.name, "tier": e.tierLabel, "monthlyUSD": e.monthlyUSD]
+                }
+            ]
+            if let cap = st.monthlyCapUSD, cap > 0 {
+                sdict["monthlyCapUSD"] = cap
+            }
+            payload["subscriptions"] = sdict
+        }
         guard JSONSerialization.isValidJSONObject(payload),
               let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]),
               let text = String(data: data, encoding: .utf8) else { return "{}" }
@@ -11682,6 +12610,10 @@ extension AppDelegate {
         }
         // Only proxy-billed models (spend > 0) count toward proxy savings; local $0 models are excluded.
         let directListPrice = models.reduce(0.0) { $0 + ((($1["spend"] as? Double ?? 0) > 0) ? ($1["directEstimate"] as? Double ?? 0) : 0) }
+        let modelDirectSum = models.reduce(0.0) { $0 + ($1["directEstimate"] as? Double ?? 0) }
+        let modelTokensSum = models.reduce(0.0) { $0 + ($1["tokens"] as? Double ?? 0) }
+        let unattributedTok = max(0.0, tokens - modelTokensSum)
+        let allDirectEstimate = modelDirectSum + (unattributedTok / 1_000_000.0 * 2.0)
         let attributedSpend = models.reduce(0.0) { $0 + ($1["spend"] as? Double ?? 0) }
         let savings = directListPrice - attributedSpend
         let rawPct = directListPrice > 0 ? savings / directListPrice * 100 : 0
@@ -11690,7 +12622,8 @@ extension AppDelegate {
         return [
             "tokens": tokens, "proxyTokens": proxyTokens, "localTokens": localTokens,
             "completion": completion, "spend": spend, "requests": requests,
-            "directListPrice": directListPrice, "savings": savings,
+            "directListPrice": directListPrice, "allDirectEstimate": allDirectEstimate,
+            "dayCount": max(1, daily.count), "savings": savings,
             "savingsPct": displayPct,
             "coveragePct": coveragePct,
             "apps": apps, "models": models, "daily": daily,
@@ -12548,6 +13481,11 @@ if let renderPath = ProcessInfo.processInfo.environment["TOKENBURN_RENDER"] {
     if renderPath.contains("picker") && renderPath.hasSuffix(".png") {
         let ok = PrefsEditor().snapshot(to: renderPath, initialTab: 1)
         print(ok ? "rendered logo picker -> \(renderPath)" : "render failed")
+        exit(ok ? 0 : 1)
+    }
+    if renderPath.contains("subscriptions") && renderPath.hasSuffix(".png") {
+        let ok = PrefsEditor().snapshot(to: renderPath, initialTab: 2)
+        print(ok ? "rendered subscriptions prefs -> \(renderPath)" : "render failed")
         exit(ok ? 0 : 1)
     }
     if renderPath.hasSuffix("prefs.png") {   // Preferences window (never shown on screen)

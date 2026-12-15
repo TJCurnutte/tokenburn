@@ -2,6 +2,15 @@
 
 All notable changes to TokenBurn are documented in this file.
 
+## [2.6.4] — 2026-12-15
+
+### Added
+- **Optional Subscriptions & Monthly Budget (`Preferences → Subscriptions & Budget`):** 100% opt-in (`enabled = false` by default) local subscription tracker with zero credential or Keychain scraping. Auto-detects installed/active local AI apps (`Claude`, `ChatGPT/Codex`, `Google AI/Antigravity`, `Cursor`, `Factory`, `SuperGrok`, `GitHub Copilot`, `Windsurf`, `Perplexity`), provides 1-click preset tier dropdowns + custom subscriptions + optional monthly budget cap, and persists atomically (`0600`) to `subscriptions.json`.
+- **Popover & Dashboard Full-Stack ROI:** When enabled, `BudgetStripView` shows monthly subscription + API spend vs cap (alongside LiteLLM `/key/info` if present), and the Expanded Dashboard (`#substrip`) shows full-stack Direct API-equivalent ROI (`allDirectEstimate` vs prorated subscription + API cost, effective `$/1M tok`, and `% saved`).
+
+### Fixed
+- **CLI Status-Item Hide:** `AppDelegate` now hides `NSStatusItem` in `--once-fast` / CLI mode so automated test runs never flash temporary pills in the live macOS menu bar.
+
 ## [2.6.3] — 2026-12-15
 
 ### Added

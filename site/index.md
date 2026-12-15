@@ -24,7 +24,7 @@ TokenBurn shows your LiteLLM and local AI harness token usage live on macOS acro
 - Free and open source (MIT License): <https://github.com/TJCurnutte/tokenburn>
 - Requires macOS 13 or later (Universal binary: Apple silicon & Intel)
 - The whole app is one Swift file (`main.swift`); build with `./build.sh`
-- Current version: 2.6.3 (ad-hoc signed, not notarized)
+- Current version: 2.6.4 (ad-hoc signed, not notarized)
 
 ## Frequently asked questions
 
