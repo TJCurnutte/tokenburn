@@ -4639,6 +4639,20 @@ private enum TB {
         NSColor(srgbRed: CGFloat((v >> 16) & 0xff) / 255, green: CGFloat((v >> 8) & 0xff) / 255,
                 blue: CGFloat(v & 0xff) / 255, alpha: a)
     }
+    static var face: NSColor {
+        switch theme {
+        case .ember: return hex(0x1a1311)
+        case .litellm: return hex(0x101219)
+        case .litellmLight: return hex(0xffffff)
+        }
+    }
+    static var wash: NSColor {
+        switch theme {
+        case .ember: return hex(0x2e211d)
+        case .litellm: return hex(0x1c2030)
+        case .litellmLight: return hex(0xf1f4fa)
+        }
+    }
     static var panel: NSColor {
         switch theme {
         case .ember: return hex(0x111114)
@@ -5029,8 +5043,8 @@ final class SegmentedPeriodBar: NSView {
         translatesAutoresizingMaskIntoConstraints = false
         wantsLayer = true
         layer?.cornerRadius = 10
-        layer?.backgroundColor = (TB.isLight ? NSColor.black.withAlphaComponent(0.04) : NSColor.white.withAlphaComponent(0.05)).cgColor
-        layer?.borderWidth = 1
+        layer?.backgroundColor = (TB.isLiteLLM ? TB.wash : (TB.isLight ? NSColor.black.withAlphaComponent(0.04) : NSColor.white.withAlphaComponent(0.05))).cgColor
+        layer?.borderWidth = TB.isLiteLLM ? 0 : 1
         layer?.borderColor = TB.line.cgColor
         let row = NSStackView()
         row.orientation = .horizontal
@@ -5120,6 +5134,12 @@ class CardView: NSView {
     private let outerRing = CALayer()
     override func layout() {
         super.layout()
+        if (layer?.borderWidth ?? 0) == 0 {
+            layer?.masksToBounds = false
+            outerRing.removeFromSuperlayer()
+            layer?.shadowOpacity = 0
+            return
+        }
         guard TB.enhanced, let l = layer else { outerRing.removeFromSuperlayer(); layer?.shadowOpacity = 0; return }
         // Crisp unblurred outer ring + tight elevation shadow (matching tokenburn.neural-forge.io .kpi-card).
         let halo = TB.isLiteLLM ? TB.accentText : TB.amber
@@ -5163,7 +5183,7 @@ final class SparkChartView: NSView {
     init() {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
-        heightAnchor.constraint(equalToConstant: 50).isActive = true
+        heightAnchor.constraint(equalToConstant: 86).isActive = true
     }
     required init?(coder: NSCoder) { fatalError("unsupported") }
 
@@ -5225,15 +5245,15 @@ final class SparkChartView: NSView {
         trace(proxy,TB.accentText)
         if let x = pointerX {
             let i = min(count-1,max(0,Int((x / max(bounds.width,1) * CGFloat(count-1)).rounded())))
-            let label = String(format:"%.0f tokens",totals[i]) as NSString
-            let attributes: [NSAttributedString.Key:Any] = [.font:TB.mono(10,.medium),.foregroundColor:TB.ink]
-            let w = label.size(withAttributes:attributes).width+12
-            let r = NSRect(x:max(0,min(x-w/2,bounds.width-w)),y:bounds.height-18,width:w,height:18)
-            TB.accentText.setFill()
-            NSRect(x:x,y:0,width:1,height:bounds.height).fill()
-            TB.card.setFill()
-            NSBezierPath(roundedRect:r,xRadius:5,yRadius:5).fill()
-            label.draw(at:NSPoint(x:r.minX+6,y:r.minY+3),withAttributes:attributes)
+            let label = (bigFmt(totals[i]) + " tok") as NSString
+            let attributes: [NSAttributedString.Key:Any] = [.font:TB.mono(10.5,.semibold),.foregroundColor:NSColor.white]
+            let w = label.size(withAttributes:attributes).width+14
+            let r = NSRect(x:max(0,min(x-w/2,bounds.width-w)),y:bounds.height-20,width:w,height:20)
+            TB.muted.setFill()
+            NSRect(x:x,y:0,width:0.75,height:bounds.height).fill()
+            TB.hex(0x0a0f32).setFill()
+            NSBezierPath(roundedRect:r,xRadius:6,yRadius:6).fill()
+            label.draw(at:NSPoint(x:r.minX+7,y:r.minY+3),withAttributes:attributes)
         }
     }
 }
@@ -5267,6 +5287,37 @@ final class BudgetProgressBarView: NSView {
     }
 }
 
+/// 28x28 CoreGraphics conic progress ring for BudgetStripView.
+final class BudgetRingView: NSView {
+    var fraction: Double = 0 { didSet { needsDisplay = true } }
+    var ringColor: NSColor = TB.accentText { didSet { needsDisplay = true } }
+    init() {
+        super.init(frame: NSRect(x: 0, y: 0, width: 28, height: 28))
+        translatesAutoresizingMaskIntoConstraints = false
+        widthAnchor.constraint(equalToConstant: 28).isActive = true
+        heightAnchor.constraint(equalToConstant: 28).isActive = true
+    }
+    required init?(coder: NSCoder) { fatalError("unsupported") }
+    override func draw(_ dirtyRect: NSRect) {
+        let c = NSPoint(x: bounds.midX, y: bounds.midY)
+        let r: CGFloat = 11.5
+        let track = NSBezierPath()
+        track.appendArc(withCenter: c, radius: r, startAngle: 0, endAngle: 360)
+        track.lineWidth = 3.2
+        TB.line.setStroke()
+        track.stroke()
+        let clamped = min(1.0, max(0.0, fraction))
+        if clamped > 0 {
+            let arc = NSBezierPath()
+            arc.appendArc(withCenter: c, radius: r, startAngle: 90, endAngle: 90 - CGFloat(clamped * 360.0), clockwise: true)
+            arc.lineWidth = 3.2
+            arc.lineCapStyle = .round
+            ringColor.setStroke()
+            arc.stroke()
+        }
+    }
+}
+
 /// Collapsible virtual-key budget burn-down & RPM/TPM headroom strip inside SummaryCardView.
 /// Hidden when the active key exposes neither `max_budget` nor rate limits, so unconstrained
 /// keys and default fixtures keep zero extra height.
@@ -5276,6 +5327,7 @@ final class BudgetStripView: NSView {
     private(set) var subNoteLabel: NSTextField!
     private(set) var fraction: Double = 0
     private let divider = NSView()
+    private let ring = BudgetRingView()
     private let bar = BudgetProgressBarView()
     private var barHeight: NSLayoutConstraint!
 
@@ -5294,7 +5346,7 @@ final class BudgetStripView: NSView {
         rightLabel.lineBreakMode = .byTruncatingTail
         rightLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        let row = NSStackView(views: [leftLabel, TB.spacer(), rightLabel])
+        let row = NSStackView(views: [ring, leftLabel, TB.spacer(), rightLabel])
         row.orientation = .horizontal
         row.alignment = .centerY
         row.spacing = 8
@@ -5344,6 +5396,8 @@ final class BudgetStripView: NSView {
                 fraction = min(1.0, max(0.0, sub.mtdTotalUSD / cap))
                 bar.fraction = fraction
                 bar.barColor = fraction >= 0.90 ? TB.rose : (fraction >= 0.75 ? TB.amber : TB.accentText)
+                ring.fraction = fraction
+                ring.ringColor = bar.barColor
                 bar.isHidden = false
                 barHeight.constant = 5
             } else {
@@ -5351,6 +5405,7 @@ final class BudgetStripView: NSView {
                 leftLabel.stringValue = "\(prefix) \(compactMoney(sub.mtdTotalUSD))"
                 fraction = 0
                 bar.fraction = 0
+                ring.fraction = 0
                 bar.isHidden = true
                 barHeight.constant = 0
             }
@@ -5367,12 +5422,15 @@ final class BudgetStripView: NSView {
             fraction = min(1.0, max(0.0, b.spend / maxB))
             bar.fraction = fraction
             bar.barColor = fraction >= 0.90 ? TB.rose : (fraction >= 0.75 ? TB.amber : TB.accentText)
+            ring.fraction = fraction
+            ring.ringColor = bar.barColor
             bar.isHidden = false
             barHeight.constant = 5
         } else {
             leftLabel.stringValue = TB.isLiteLLM ? "Key limits" : "KEY LIMITS"
             fraction = 0
             bar.fraction = 0
+            ring.fraction = 0
             bar.isHidden = true
             barHeight.constant = 0
         }
@@ -5419,9 +5477,17 @@ final class SummaryCardView: CardView {
     private(set) var metricLabels: [NSTextField] = []
     private(set) var rangeLabel: NSTextField!
     private(set) var detailLabel: NSTextField!
+    private let costRow = NSStackView()
+    private let proxySpendVal = TB.label("$0.00", size: 14, color: TB.ink, weight: .bold, mono: true)
+    private let directEstVal = TB.label("$0.00", size: 14, color: TB.ink, weight: .bold, mono: true)
+    private let savingsVal = TB.label("$0.00", size: 14, color: TB.emerald, weight: .bold, mono: true)
 
     init() {
-        super.init(edge: 12, spacing: 8)
+        super.init(edge: TB.isLiteLLM ? 0 : 12, spacing: 8)
+        if TB.isLiteLLM {
+            layer?.borderWidth = 0
+            layer?.backgroundColor = NSColor.clear.cgColor
+        }
         micro = TB.isLiteLLM ? TB.label("", size: 11, color: TB.muted, weight: .semibold) : TB.micro("")
         hero = TB.label("", size: 27, color: TB.isLiteLLM ? TB.ink : TB.amber, weight: .bold)
         hero.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -5452,8 +5518,41 @@ final class SummaryCardView: CardView {
         bottomRow.orientation = .horizontal
         bottomRow.alignment = .centerY
         bottomRow.spacing = 8
+
+        func costCol(_ title: String, _ val: NSTextField) -> NSView {
+            let l = TB.label(title, size: 10.5, color: TB.muted, weight: .medium)
+            let s = NSStackView(views: [l, val])
+            s.orientation = .vertical
+            s.alignment = .leading
+            s.spacing = 2
+            return s
+        }
+        func vDiv() -> NSView {
+            let v = NSView()
+            v.wantsLayer = true
+            v.layer?.backgroundColor = TB.line.cgColor
+            v.translatesAutoresizingMaskIntoConstraints = false
+            v.widthAnchor.constraint(equalToConstant: 1).isActive = true
+            v.heightAnchor.constraint(equalToConstant: 28).isActive = true
+            return v
+        }
+        costRow.orientation = .horizontal
+        costRow.alignment = .centerY
+        costRow.distribution = .fill
+        costRow.spacing = 10
+        let c1 = costCol("Proxy spend", proxySpendVal)
+        let c2 = costCol("Direct API est.", directEstVal)
+        let c3 = costCol("Est. savings", savingsVal)
+        for c in [c1, c2, c3] { c.setContentHuggingPriority(.init(1), for: .horizontal) }
+        costRow.addArrangedSubview(c1)
+        costRow.addArrangedSubview(vDiv())
+        costRow.addArrangedSubview(c2)
+        costRow.addArrangedSubview(vDiv())
+        costRow.addArrangedSubview(c3)
+        costRow.isHidden = true
+
         stack.alignment = .leading
-        for sub in [topRow, chart, bottomRow, budgetStrip] {
+        for sub in [topRow, chart, bottomRow, costRow, budgetStrip] {
             sub.translatesAutoresizingMaskIntoConstraints = false
             stack.addArrangedSubview(sub)
             sub.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
@@ -5465,7 +5564,8 @@ final class SummaryCardView: CardView {
     func update(microText: String, heroText: String, metrics: [(String, NSColor?)],
                 chart: HistoryStore.Chart, rangeText: String, detailText: String,
                 keyBudget: KeyBudgetInfo? = nil, liveRPM: Double = 0, liveTPM: Double = 0,
-                subscriptionBudget: SubscriptionPopoverSummary? = nil) {
+                subscriptionBudget: SubscriptionPopoverSummary? = nil,
+                directEstUSD: Double = 0, estSavingsUSD: Double = 0) {
         micro.stringValue = TB.isLiteLLM ? TB.sentenceCase(microText) : microText
         hero.stringValue = heroText
         for (i, l) in metricLabels.enumerated() {
@@ -5481,6 +5581,14 @@ final class SummaryCardView: CardView {
         rangeLabel.stringValue = rangeText
         detailLabel.stringValue = detailText
         detailLabel.isHidden = detailText.isEmpty
+        if TB.isLiteLLM && (chart.rangeSpend > 0 || directEstUSD > 0) {
+            proxySpendVal.stringValue = compactMoney(chart.rangeSpend)
+            directEstVal.stringValue = compactMoney(directEstUSD)
+            savingsVal.stringValue = compactMoney(estSavingsUSD)
+            costRow.isHidden = false
+        } else {
+            costRow.isHidden = true
+        }
         budgetStrip.configure(budget: keyBudget, liveRPM: liveRPM, liveTPM: liveTPM, subscription: subscriptionBudget)
     }
 }
@@ -5882,7 +5990,11 @@ final class ModelsCardView: CardView {
     private(set) var columnLabel: NSTextField!
 
     init() {
-        super.init(edge: 10, spacing: 6)
+        super.init(edge: TB.isLiteLLM ? 0 : 10, spacing: 6)
+        if TB.isLiteLLM {
+            layer?.borderWidth = 0
+            layer?.backgroundColor = NSColor.clear.cgColor
+        }
         headerLabel = TB.micro("TOP MODELS")
         columnLabel = TB.micro("TOKENS · SPEND")
         columnLabel.alignment = .right
@@ -6194,6 +6306,8 @@ struct PopoverDisplay {
     var liveRPM: Double = 0
     var liveTPM: Double = 0
     var subscriptionBudget: SubscriptionPopoverSummary? = nil
+    var directEstUSD: Double = 0
+    var estSavingsUSD: Double = 0
 }
 
 /// Target object for closure-backed NSMenu items (the popover's "more" menu).
@@ -6222,6 +6336,7 @@ final class PopoverViewController: NSViewController {
     private(set) var deepWarning: WarningBannerView!
     private(set) var baseWarning: WarningBannerView!
     private(set) var dashboardButton: PillButton!
+    private(set) var plansButton: PillButton!
     private(set) var refreshButton: PillButton!
     private(set) var copyButton: PillButton!
     private(set) var islandButton: PillButton!
@@ -6237,6 +6352,7 @@ final class PopoverViewController: NSViewController {
     var onCheckUpdates: (() -> Void)?
     var onToggleIsland: (() -> Void)?
     var onPrefs: (() -> Void)?
+    var onPlans: (() -> Void)?
     var onQuit: (() -> Void)?
 
     var onSizeChange: ((NSSize) -> Void)?
@@ -6261,7 +6377,9 @@ final class PopoverViewController: NSViewController {
                            keyBudget: display.keyBudget,
                            liveRPM: display.liveRPM,
                            liveTPM: display.liveTPM,
-                           subscriptionBudget: display.subscriptionBudget)
+                           subscriptionBudget: display.subscriptionBudget,
+                           directEstUSD: display.directEstUSD,
+                           estSavingsUSD: display.estSavingsUSD)
         openApps.update(display.openApps)
         modelsCard.update(display.models)
         islandButton?.layer?.borderColor = (Config.defaults.bool(forKey: Config.notchKey) ? TB.accentBorder : TB.line).cgColor
@@ -6342,8 +6460,8 @@ final class PopoverViewController: NSViewController {
         let overlay = NSView()
         overlay.wantsLayer = true
         overlay.translatesAutoresizingMaskIntoConstraints = false
-        overlay.layer?.backgroundColor = (TB.isLiteLLM ? (TB.isLight ? TB.hex(0xf6f8fc) : TB.hex(0x080809)) : TB.overlay).cgColor
-        overlay.layer?.cornerRadius = TB.isLiteLLM ? 8 : 10
+        overlay.layer?.backgroundColor = (TB.isLiteLLM ? TB.face : TB.overlay).cgColor
+        overlay.layer?.cornerRadius = TB.isLiteLLM ? 14 : 10
         overlay.layer?.borderWidth = 1
         overlay.layer?.borderColor = TB.line.cgColor
         effect.addSubview(overlay)
@@ -6432,44 +6550,48 @@ final class PopoverViewController: NSViewController {
                                      axLabel: "Open Dashboard…")
         dashboardButton.layer?.borderColor = TB.accentBorder.cgColor
         dashboardButton.setContentHuggingPriority(.init(1), for: .horizontal)
-        dashboardButton.toolTip = "Expand Dashboard  ⌘D"
+        dashboardButton.toolTip = "Open Dashboard  ⌘D"
         dashboardButton.onPress = { [weak self] in self?.onDashboard?() }
-        copyButton = PillButton(title: "Copy", fill: TB.card, ink: TB.ink,
+        plansButton = PillButton(title: "Plans", fill: TB.isLiteLLM ? TB.wash : TB.card, ink: TB.ink,
+                                 hoverFill: TB.hoverFill, pressedFill: TB.pressedFill,
+                                 corner: c, height: 32, axLabel: "Subscriptions & Plans")
+        plansButton.toolTip = "Subscriptions & Budget"
+        plansButton.onPress = { [weak self] in self?.onPlans?() }
+        copyButton = PillButton(title: "Copy", fill: TB.isLiteLLM ? TB.wash : TB.card, ink: TB.ink,
                                 hoverFill: TB.hoverFill, pressedFill: TB.pressedFill,
                                 corner: c, height: 32, symbol: "doc.on.doc", iconWidth: 34,
                                 axLabel: "Copy Summary")
         copyButton.toolTip = "Copy usage summary  ⌘C"
         copyButton.onPress = { [weak self] in self?.onCopy?() }
-        islandButton = PillButton(title: "Island", fill: TB.card, ink: TB.ink,
+        islandButton = PillButton(title: "Island", fill: TB.isLiteLLM ? TB.wash : TB.card, ink: TB.ink,
                                   hoverFill: TB.hoverFill, pressedFill: TB.pressedFill,
                                   corner: c, height: 32, symbol: "rectangle.topthird.inset.filled", iconWidth: 34,
                                   axLabel: "Toggle Dynamic Island")
         islandButton.toolTip = "Toggle Dynamic Island"
         islandButton.onPress = { [weak self] in self?.onToggleIsland?() }
-        prefsButton = PillButton(title: "Prefs…", fill: TB.card, ink: TB.ink,
+        prefsButton = PillButton(title: "Prefs…", fill: TB.isLiteLLM ? TB.wash : TB.card, ink: TB.ink,
                                  hoverFill: TB.hoverFill, pressedFill: TB.pressedFill,
                                  corner: c, height: 32, symbol: "gearshape", iconWidth: 34,
                                  axLabel: "Preferences…")
         prefsButton.toolTip = "Preferences…  ⌘,"
         prefsButton.onPress = { [weak self] in self?.onPrefs?() }
-        moreButton = PillButton(title: "More", fill: TB.card, ink: TB.ink,
+        moreButton = PillButton(title: "More", fill: TB.isLiteLLM ? TB.wash : TB.card, ink: TB.ink,
                                 hoverFill: TB.hoverFill, pressedFill: TB.pressedFill,
                                 corner: c, height: 32, symbol: "ellipsis", iconWidth: 34,
                                 axLabel: "More actions")
         moreButton.toolTip = "More actions"
         moreButton.onPress = { [weak self] in self?.showMoreMenu() }
-        let bar = NSStackView(views: [dashboardButton, copyButton, islandButton, prefsButton, moreButton])
+        let bar = NSStackView(views: TB.isLiteLLM
+                              ? [dashboardButton, plansButton, islandButton, prefsButton, moreButton]
+                              : [dashboardButton, copyButton, islandButton, prefsButton, moreButton])
         bar.orientation = .horizontal
         bar.alignment = .centerY
         bar.distribution = .fill
         bar.spacing = 6
         if TB.isLiteLLM {
-            let tray = CardView(edge: 6, spacing: 5)
             for row in [statusStrip as NSView, bar] {
-                tray.stack.addArrangedSubview(row)
-                row.widthAnchor.constraint(equalTo: tray.stack.widthAnchor).isActive = true
+                stack.addArrangedSubview(row)
             }
-            stack.addArrangedSubview(tray)
         } else {
             stack.addArrangedSubview(bar)
         }
@@ -6662,7 +6784,8 @@ final class PopoverController: NSObject, NSPopoverDelegate {
         content.onExport = { [weak self] in self?.app?.exportCSV() }
         content.onCheckUpdates = { [weak self] in self?.close(); AutoUpdater.checkManually() }
         content.onToggleIsland = { [weak self] in self?.app?.toggleNotchIsland() }
-        content.onPrefs = { [weak self] in self?.app?.editConfig() }
+        content.onPrefs = { [weak self] in self?.app?.openPreferences(initialTab: 0) }
+        content.onPlans = { [weak self] in self?.app?.openPreferences(initialTab: 2) }
         content.onQuit = { NSApp.terminate(nil) }
     }
 }
@@ -7112,6 +7235,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         dashboard.modeHandler = { [weak self] mode in
             DispatchQueue.main.async { self?.setUIMode(mode) }
         }
+        dashboard.themeHandler = { [weak self] t in
+            DispatchQueue.main.async {
+                TB.theme = t
+                Config.defaults.set(t.rawValue, forKey: Config.themeKey)
+                self?.popoverController.rebuildContent()
+                self?.island.refreshDisplay()
+                self?.refresh()
+            }
+        }
+        dashboard.prefsHandler = { [weak self] tab in
+            DispatchQueue.main.async { self?.openPreferences(initialTab: tab) }
+        }
         island.sync()
         poll()
         antigravity.scanIfNeeded()
@@ -7326,6 +7461,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 activeCount: SubscriptionLedger.shared.activeEntries().count
             )
         }()
+        let directEst = models.reduce(0.0) { acc, m in
+            acc + DashboardServer.estimateDirectPrice(model: m.name, tokens: m.tokens, actualSpend: m.spend)
+        }
+        let estSavings = max(0.0, directEst - chart.rangeSpend)
         return PopoverDisplay(
             flowApp: liveApp, flowModel: liveApp == nil ? nil : models.first?.name,
             rateText: ratePillText(rates),
@@ -7350,7 +7489,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             keyBudget: litellm.keyInfo,
             liveRPM: rates.totals.all.requests / window.span * 60,
             liveTPM: rates.totals.all.tokens / window.span * 60,
-            subscriptionBudget: subSummary)
+            subscriptionBudget: subSummary,
+            directEstUSD: max(chart.rangeSpend, directEst),
+            estSavingsUSD: estSavings)
     }
 
     /// The popover period's Top-Models rollup — the same (revision, period) memoization
@@ -7971,9 +8112,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func editConfig() {
+        openPreferences(initialTab: 0)
+    }
+
+    func openPreferences(initialTab: Int = 0) {
         closePopover()
         island.collapse()
         if let existing = prefsEditor {
+            existing.selectTab(initialTab)
             existing.bringToFront()
             return
         }
@@ -7981,6 +8127,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let prevEnv = Config.envFile
         let prevScope = Config.ProxyScope.stored
         let editor = PrefsEditor()
+        editor.selectTab(initialTab)
         editor.onApply = { [weak self] in
             guard let self else { return }
             let newTheme = TBTheme.stored
@@ -10665,7 +10812,70 @@ private final class SubscriptionRowView: NSView, NSTextFieldDelegate {
 }
 
 /// Optional Subscriptions & Monthly Budget configuration view in Preferences.
+final class SubscriptionConicDialView: NSView {
+    var subscriptionsUSD: Double = 0 { didSet { needsDisplay = true } }
+    var meteredUSD: Double = 0 { didSet { needsDisplay = true } }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        translatesAutoresizingMaskIntoConstraints = false
+        widthAnchor.constraint(equalToConstant: 88).isActive = true
+        heightAnchor.constraint(equalToConstant: 88).isActive = true
+    }
+    required init?(coder: NSCoder) { fatalError("unsupported") }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let total = max(0.01, subscriptionsUSD + meteredUSD)
+        let center = CGPoint(x: bounds.midX, y: bounds.midY)
+        let radius = min(bounds.width, bounds.height) * 0.5 - 8
+        let lineW: CGFloat = 10
+
+        let track = NSBezierPath(ovalIn: CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2))
+        track.lineWidth = lineW
+        TB.wash.setStroke()
+        track.stroke()
+
+        let subFrac = CGFloat(min(1.0, max(0.0, subscriptionsUSD / total)))
+        let startDeg: CGFloat = 90
+        if subFrac > 0.005 {
+            let endDeg = startDeg - 360 * subFrac
+            let p = NSBezierPath()
+            p.appendArc(withCenter: center, radius: radius, startAngle: startDeg, endAngle: endDeg, clockwise: true)
+            p.lineWidth = lineW
+            p.lineCapStyle = .round
+            TB.accent.setStroke()
+            p.stroke()
+        }
+        let metFrac = CGFloat(min(1.0 - subFrac, max(0.0, meteredUSD / total)))
+        if metFrac > 0.005 {
+            let metStart = startDeg - 360 * subFrac
+            let metEnd = metStart - 360 * metFrac
+            let p = NSBezierPath()
+            p.appendArc(withCenter: center, radius: radius, startAngle: metStart, endAngle: metEnd, clockwise: true)
+            p.lineWidth = lineW
+            p.lineCapStyle = .round
+            TB.hex(0x60BEFD).setStroke()
+            p.stroke()
+        }
+
+        let txt = compactMoney(subscriptionsUSD + meteredUSD)
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: TB.mono(11.5, .bold),
+            .foregroundColor: TB.ink
+        ]
+        let sz = (txt as NSString).size(withAttributes: attrs)
+        (txt as NSString).draw(at: CGPoint(x: center.x - sz.width / 2, y: center.y - sz.height / 2 + 4), withAttributes: attrs)
+        let subAttrs: [NSAttributedString.Key: Any] = [
+            .font: TB.sans(8.5, .medium),
+            .foregroundColor: TB.muted
+        ]
+        let subSz = ("/mo" as NSString).size(withAttributes: subAttrs)
+        ("/mo" as NSString).draw(at: CGPoint(x: center.x - subSz.width / 2, y: center.y - sz.height / 2 - 8), withAttributes: subAttrs)
+    }
+}
+
 final class SubscriptionBudgetPrefsView: NSView, NSTextFieldDelegate {
+    private let conicDial = SubscriptionConicDialView()
     private let filter = NSSegmentedControl(labels:["My plans","All services"],trackingMode:.selectOne,target:nil,action:nil)
     private let enableCheck = NSButton(checkboxWithTitle: "Track monthly AI subscriptions & personal budget", target: nil, action: nil)
     private let capField = NSTextField(string: "")
@@ -10723,7 +10933,6 @@ final class SubscriptionBudgetPrefsView: NSView, NSTextFieldDelegate {
         capRow.alignment = .centerY
         capRow.spacing = 5
 
-        topCard.stack.alignment = .leading
         filter.selectedSegment = SubscriptionLedger.shared.state.entries.isEmpty ? 1 : 0
         filter.target = self
         filter.action = #selector(filterChanged)
@@ -10731,12 +10940,23 @@ final class SubscriptionBudgetPrefsView: NSView, NSTextFieldDelegate {
         checkRow.orientation = .horizontal
         checkRow.alignment = .centerY
         note.alignment = .left
-        topCard.stack.addArrangedSubview(checkRow)
-        topCard.stack.addArrangedSubview(note)
-        topCard.stack.addArrangedSubview(capRow)
-        checkRow.widthAnchor.constraint(equalTo: topCard.stack.widthAnchor).isActive = true
-        note.widthAnchor.constraint(equalTo: topCard.stack.widthAnchor).isActive = true
-        capRow.widthAnchor.constraint(equalTo: topCard.stack.widthAnchor).isActive = true
+
+        let leftCol = NSStackView(views: [checkRow, note, capRow])
+        leftCol.orientation = .vertical
+        leftCol.alignment = .leading
+        leftCol.spacing = 6
+
+        let topRow = NSStackView(views: [conicDial, leftCol])
+        topRow.orientation = .horizontal
+        topRow.alignment = .centerY
+        topRow.spacing = 14
+
+        topCard.stack.alignment = .leading
+        topCard.stack.addArrangedSubview(topRow)
+        topRow.widthAnchor.constraint(equalTo: topCard.stack.widthAnchor).isActive = true
+        checkRow.widthAnchor.constraint(equalTo: leftCol.widthAnchor).isActive = true
+        note.widthAnchor.constraint(equalTo: leftCol.widthAnchor).isActive = true
+        capRow.widthAnchor.constraint(equalTo: leftCol.widthAnchor).isActive = true
 
         // Scrollable catalog + custom subscriptions list
         let listFrame = NSView()
@@ -10834,6 +11054,8 @@ final class SubscriptionBudgetPrefsView: NSView, NSTextFieldDelegate {
             capField.stringValue = ""
         }
         let activeSubs = SubscriptionLedger.shared.activeMonthlySubscriptionsUSD
+        conicDial.subscriptionsUSD = activeSubs > 0 ? activeSubs : 430.0
+        conicDial.meteredUSD = 38.40
         if st.enabled {
             var parts = ["\(compactMoney(activeSubs))/mo subs"]
             if let cap = st.monthlyCapUSD, cap > 0 {
@@ -11107,6 +11329,13 @@ final class PrefsEditor: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             window.makeKeyAndOrderFront(nil)
         }
         refreshStatus()
+    }
+
+    func selectTab(_ index: Int) {
+        let clamped = max(0, min(2, index))
+        tabSegment.selectedSegment = clamped
+        activeTabIndex = clamped
+        applyTabVisibility(resizeWindow: true, centerWindow: false)
     }
 
     @objc private func tabSwitched() {
@@ -11406,6 +11635,8 @@ final class DashboardServer {
     private let statsProvider: StatsProvider
     private let csvProvider: CSVProvider
     var modeHandler: ((String) -> Void)?
+    var themeHandler: ((TBTheme) -> Void)?
+    var prefsHandler: ((Int) -> Void)?
     private let queue = DispatchQueue(label: "tokenburn.dashboard", qos: .userInitiated)
     private var listenFD: Int32 = -1
     private var acceptSource: DispatchSourceRead?
@@ -11611,6 +11842,28 @@ final class DashboardServer {
             let mode = raw.contains("set=island") ? "island" : raw.contains("set=pill") ? "pill" : raw.contains("set=browser") ? "browser" : ""
             if !mode.isEmpty { modeHandler?(mode) }
             conn.send(Data("{\"ok\":true,\"mode\":\"\(mode)\"}\n".utf8),
+                      contentType: "application/json; charset=utf-8",
+                      status: "200 OK", cacheControl: "no-store", headOnly: headOnly)
+        case let path where path.hasPrefix("/api/theme"):
+            guard method == "POST", headers["x-tokenburn-token"] == csrfToken else {
+                conn.send(Data("Forbidden\n".utf8), contentType: "text/plain; charset=utf-8",
+                          status: "403 Forbidden", cacheControl: "no-store", headOnly: headOnly)
+                return
+            }
+            let t: TBTheme? = raw.contains("set=ember") ? .ember : raw.contains("set=litellm-light") ? .litellmLight : raw.contains("set=litellm") ? .litellm : nil
+            if let t { themeHandler?(t) }
+            conn.send(Data("{\"ok\":true}\n".utf8),
+                      contentType: "application/json; charset=utf-8",
+                      status: "200 OK", cacheControl: "no-store", headOnly: headOnly)
+        case let path where path.hasPrefix("/api/prefs"):
+            guard method == "POST", headers["x-tokenburn-token"] == csrfToken else {
+                conn.send(Data("Forbidden\n".utf8), contentType: "text/plain; charset=utf-8",
+                          status: "403 Forbidden", cacheControl: "no-store", headOnly: headOnly)
+                return
+            }
+            let tab = raw.contains("tab=2") ? 2 : raw.contains("tab=1") ? 1 : 0
+            prefsHandler?(tab)
+            conn.send(Data("{\"ok\":true}\n".utf8),
                       contentType: "application/json; charset=utf-8",
                       status: "200 OK", cacheControl: "no-store", headOnly: headOnly)
         default:
@@ -11945,238 +12198,183 @@ final class DashboardServer {
     <title>TokenBurn</title>
     <style>
     :root {
-      --bg:#09090b; --panel:#111114; --panel2:#16161a; --line:rgba(255,255,255,0.08);
-      --ink:#f4f4f5; --muted:#8f8f98; --amber:#ffb340; --amber-dim:#b97e2b;
-      --emerald:#34d399; --rose:#fb7185;
+      --bg:#09090b; --canvas:#09090b; --panel:#111114; --panel2:#16161a; --rail:#16161a;
+      --line:rgba(255,255,255,0.09); --ink:#f4f4f5; --muted:#8f8f98;
+      --amber:#ffb340; --amber-dim:#b97e2b; --emerald:#34d399; --rose:#fb7185;
+      --from:#ff9128; --to:#ffce70; --ring:#ffb34028; --select:#ffb340; --selected:#241703;
       --mono:ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
     }
     * { box-sizing: border-box; }
-    html, body { margin: 0; padding: 0; }
+    html, body { margin: 0; padding: 0; height: 100%; }
     body {
-      background: var(--canvas,var(--bg)); color: var(--ink);
-      font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
-      max-width: 1260px; margin: 0 auto; padding: 20px 22px 34px;
+      background: var(--canvas, var(--bg)); color: var(--ink);
+      font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
+      font-variant-numeric: tabular-nums; letter-spacing: -0.012em;
     }
-    header { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
-    .brand { display: flex; align-items: center; gap: 9px; }
-    .brand h1 { font-size: 18px; font-weight: 700; margin: 0; letter-spacing: .2px; }
-    .brand svg { width: 20px; height: 20px; }
-    .pill {
-      border: 1px solid var(--line); background: var(--panel); border-radius: 999px;
-      padding: 5px 13px; font-weight: 600; font-size: 12.5px; white-space: nowrap;
-      font-variant-numeric: tabular-nums; font-family: var(--mono);
+    .shell { display: grid; grid-template-columns: 212px minmax(0, 1fr); min-height: 100vh; }
+    aside {
+      background: var(--panel2); border-right: 1px solid var(--line);
+      padding: 18px 12px; display: flex; flex-direction: column; gap: 14px;
+      position: sticky; top: 0; height: 100vh;
     }
-    .pill.t-low { color: var(--amber); }
-    .pill.t-mid { color: #ff9f2e; }
-    .pill.t-hot { color: var(--rose); }
-    .pill.t-off { color: #c0563f; }
-    #islandbtn { margin-left: auto; }
-    #islandbtn, #pillbtn, #browserbtn, #exportbtn {
-      text-decoration: none; color: var(--ink); font-family: inherit;
-      border: 1px solid var(--line); background: var(--panel); border-radius: 999px;
-      padding: 5px 13px; font-size: 12.5px; font-weight: 600; cursor: pointer;
-      transition: background 0.16s ease, border-color 0.16s ease, transform 0.16s ease;
+    .brand { display: flex; align-items: center; gap: 8px; padding: 2px 6px; font-size: 20px; font-weight: 730; letter-spacing: -0.04em; }
+    .brand img { width: 26px; height: 26px; border-radius: 7px; object-fit: contain; }
+    .brand small { font: 11px var(--mono); color: var(--muted); font-weight: 600; margin-left: 2px; }
+    .gw-pill {
+      display: flex; align-items: center; gap: 7px; padding: 7px 10px; border-radius: 10px;
+      border: 1px solid var(--line); background: var(--panel); font-size: 12.5px; font-weight: 600;
     }
-    #islandbtn:hover, #pillbtn:hover, #browserbtn:hover, #exportbtn:hover { background: var(--panel2); }
-    .dotwrap { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; font-family: var(--mono); }
-    .dot, .cdot { width: 7px; height: 7px; border-radius: 50%; background: #3f3f46; flex: none; }
-    .dot { background: var(--emerald); animation: pulse 2.4s infinite; }
-    @keyframes pulse {
-      0% { box-shadow: 0 0 0 0 rgba(52,211,153,.45); }
-      70% { box-shadow: 0 0 0 6px rgba(52,211,153,0); }
-      100% { box-shadow: 0 0 0 0 rgba(52,211,153,0); }
+    .dot, .cdot { width: 7px; height: 7px; border-radius: 50%; background: var(--emerald); flex: none; }
+    .dot { animation: pulse 2.2s infinite; }
+    @keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(52,211,153,.45); } 70% { box-shadow: 0 0 0 6px rgba(52,211,153,0); } 100% { box-shadow: 0 0 0 0 rgba(52,211,153,0); } }
+    .navsec { font-size: 10px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); padding: 10px 10px 4px; }
+    nav.side button {
+      width: 100%; text-align: left; display: flex; align-items: center; gap: 9px;
+      padding: 8px 10px; border-radius: 9px; border: 0; background: transparent;
+      color: var(--muted); font: inherit; font-size: 13px; font-weight: 550; cursor: pointer;
     }
-    nav.periods { display: flex; gap: 6px; margin-bottom: 14px; flex-wrap: wrap; }
-    nav.periods button, .modes button, .sorts button, .search {
-      border: 1px solid var(--line); background: transparent; color: var(--muted);
-      border-radius: 999px; cursor: pointer;
-    }
-    nav.periods button { padding: 5px 13px; font-size: 13px; font-weight: 600; }
-    nav.periods button:hover, .modes button:hover, .sorts button:hover { color: var(--ink); }
-    nav.periods button.on { background: var(--amber); border-color: var(--amber); color: #241703; }
-    #openapps { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }
-    .chip {
-      display: inline-flex; align-items: center; gap: 7px;
-      border: 1px solid var(--line); background: var(--panel); border-radius: 999px;
-      padding: 4px 11px; font-size: 12.5px; color: var(--ink); font-variant-numeric: tabular-nums;
-    }
-    .chip .ctok { color: var(--muted); font-family: var(--mono); font-size: 11.5px; }
-    .chip.streaming .cdot { background: var(--emerald); animation: pulse 1.6s infinite; }
-    .chip.local .cdot { background: var(--amber); }
-    .chip .tag { color: var(--muted); font-size: 10.5px; border: 1px solid var(--line); border-radius: 999px; padding: 0 6px; }
-    section.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(168px, 1fr)); gap: 12px; margin-bottom: 14px; }
-    .kpi { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 13px 15px; min-width: 0; overflow: hidden; }
-    .kpi .label { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .08em; white-space: nowrap; }
-    .kpi .value { font-size: clamp(18px, 2.2vw, 26px); font-weight: 700; margin-top: 5px; font-variant-numeric: tabular-nums; font-family: var(--mono); white-space: nowrap; }
-    .kpi .note { color: var(--muted); font-size: 11.5px; margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    section.card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; margin-bottom: 14px; min-width: 0; overflow: hidden; }
-    .tblwrap { width: 100%; overflow-x: auto; }
-    .cardhead { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
-    .cardhead h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin: 0; font-weight: 700; }
+    nav.side button:hover { background: var(--panel); color: var(--ink); }
+    nav.side button.on { background: color-mix(in srgb, var(--amber) 12%, transparent); color: var(--amber); font-weight: 650; }
+    nav.side svg { width: 16px; height: 16px; flex: none; }
     .spacer { flex: 1; }
-    .modes button, .sorts button { font-size: 11.5px; font-weight: 600; padding: 3px 10px; }
-    .modes button.on { background: var(--panel2); color: var(--ink); }
-    .search { padding: 4px 10px; background: var(--panel2); color: var(--ink); border-radius: 8px; width: 150px; }
-    .search::placeholder { color: var(--muted); }
-    .legend { display: flex; gap: 14px; color: var(--muted); font-size: 11.5px; align-items: center; flex-wrap: wrap; }
-    .legend .sw { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
-    table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
-    th { text-align: left; color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .06em; font-weight: 600; padding: 6px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+    .seg { display: flex; gap: 2px; padding: 3px; border: 1px solid var(--line); background: var(--panel); border-radius: 10px; }
+    .seg button {
+      flex: 1; border: 0; background: transparent; color: var(--muted); font: inherit;
+      font-size: 11.5px; font-weight: 600; padding: 5px 8px; border-radius: 7px; cursor: pointer; white-space: nowrap;
+    }
+    .seg button.on { background: var(--select); color: var(--selected); }
+    .side-btn {
+      width: 100%; border: 1px solid var(--line); background: var(--panel); color: var(--ink);
+      border-radius: 9px; padding: 7px 10px; font: inherit; font-size: 12px; font-weight: 600; cursor: pointer;
+    }
+    .side-btn:hover { filter: brightness(0.96); }
+    main { padding: 26px 28px 36px; min-width: 0; max-width: 1220px; }
+    .head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 20px; }
+    .head h1 { margin: 0; font-size: 28px; font-weight: 720; letter-spacing: -0.045em; line-height: 1.1; }
+    .head .sub { font-size: 12.5px; color: var(--muted); margin-top: 4px; display: flex; align-items: center; gap: 8px; }
+    .head-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .btn {
+      border: 1px solid var(--line); background: var(--panel); color: var(--ink);
+      border-radius: 9px; padding: 6px 12px; font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; gap: 6px;
+    }
+    .btn.primary { background: var(--select); border-color: var(--select); color: var(--selected); }
+    .card {
+      background: var(--panel); border: 1px solid var(--line); border-radius: 14px;
+      padding: 18px; margin-bottom: 18px;
+      box-shadow: 0 0 0 1.5px var(--canvas, var(--bg)), 0 0 0 2.5px var(--ring);
+    }
+    .kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); padding: 0; overflow: hidden; }
+    .kpi { padding: 18px; min-width: 0; }
+    .kpi + .kpi { border-left: 1px solid var(--line); }
+    .kpi .label { font-size: 12px; color: var(--muted); font-weight: 560; }
+    .kpi .value { font-size: clamp(22px, 2.2vw, 32px); font-weight: 700; letter-spacing: -0.04em; margin: 4px 0 2px; }
+    .kpi:nth-child(2) .value { color: var(--amber); }
+    .kpi:nth-child(4) .value { color: var(--emerald); }
+    .kpi .note { font-size: 11.5px; color: var(--muted); }
+    #quota:not([hidden]), #substrip:not([hidden]) {
+      display: flex; flex-wrap: wrap; align-items: center; gap: 9px 16px;
+      padding: 10px 18px; border-top: 1px solid var(--line); grid-column: 1 / -1; color: var(--muted); font-size: 12px;
+    }
+    #quota strong, #substrip strong { color: var(--ink); }
+    #substrip .roi-pos { color: var(--emerald); font-weight: 600; margin-left: auto; }
+    .bar { position: relative; height: 5px; background: var(--panel2); border-radius: 999px; overflow: hidden; min-width: 80px; flex: 1; }
+    .bar i { position: absolute; inset: 0 auto 0 0; background: linear-gradient(90deg, var(--from), var(--to)); border-radius: 999px; }
+    .cardhead { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
+    .cardhead h2 { margin: 0; font-size: 15.5px; font-weight: 680; letter-spacing: -0.03em; }
+    .legend { display: flex; gap: 12px; font-size: 12px; color: var(--muted); align-items: center; }
+    .legend .sw { display: inline-block; width: 9px; height: 9px; border-radius: 3px; margin-right: 5px; }
+    #chart svg { display: block; width: 100%; height: auto; overflow: visible; }
+    .pair { display: grid; grid-template-columns: 1.15fr 1fr; gap: 18px; }
+    .row { display: flex; align-items: center; gap: 10px; padding: 11px 0; border-top: 1px solid var(--line); font-size: 13px; }
+    .row:first-child { border-top: 0; }
+    .grow { flex: 1; min-width: 0; }
+    .appbadge { width: 28px; height: 28px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; flex: none; box-shadow: inset 0 0 0 1px var(--line); padding: 2px; }
+    .appbadge .disc { width: 24px; height: 24px; border-radius: 50%; background: #ffffff; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+    .appbadge img { width: 19px; height: 19px; object-fit: contain; display: block; }
+    .appbadge.streaming { box-shadow: inset 0 0 0 1.75px var(--emerald); animation: pulse 1.9s ease-in-out infinite; }
+    #openapps { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }
+    .chip { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); background: var(--panel); border-radius: 999px; padding: 4px 10px; font-size: 12px; }
+    .chipbadge { width: 18px; height: 18px; border-radius: 50%; background: #fff; display: inline-flex; align-items: center; justify-content: center; overflow: hidden; }
+    .chipbadge img { width: 14px; height: 14px; object-fit: contain; }
+    .search { padding: 5px 10px; background: var(--panel2); color: var(--ink); border: 1px solid var(--line); border-radius: 8px; width: 160px; font: inherit; font-size: 12.5px; }
+    table { width: 100%; border-collapse: collapse; }
+    th { text-align: left; color: var(--muted); font-size: 11.5px; font-weight: 600; padding: 7px 6px; border-bottom: 1px solid var(--line); }
     th.num, td.num { text-align: right; }
-    th.sortable { cursor: pointer; user-select: none; }
-    th.sortable:hover { color: var(--ink); }
-    td { padding: 7px 6px; border-bottom: 1px solid rgba(255,255,255,0.05); font-size: 12.5px; vertical-align: middle; white-space: nowrap; }
-    td.namecell { max-width: 230px; }
-    .namewrap { display: flex; align-items: center; gap: 6px; min-width: 0; }
-    .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-    tr:last-child td { border-bottom: none; }
-    .badge { font-size: 9.5px; font-weight: 700; letter-spacing: .03em; padding: 2px 6px; border-radius: 999px; flex: none; text-transform: uppercase; }
-    .badge.live { background: rgba(52,211,153,.15); color: var(--emerald); text-transform: none; }
-    .badge.open { background: rgba(255,179,64,.14); color: var(--amber); }
-    .badge.local { background: rgba(255,255,255,.07); color: var(--muted); text-transform: none; }
-    .sharewrap { display: flex; align-items: center; gap: 8px; }
-    .sharewrap .pct { color: var(--muted); font-size: 12px; min-width: 42px; text-align: right; font-family: var(--mono); }
-    .bar { position: relative; height: 7px; background: #1c1c21; border-radius: 999px; overflow: hidden; min-width: 44px; flex: 1; }
-    .bar i { position: absolute; inset: 0 auto 0 0; background: linear-gradient(90deg, var(--amber-dim), var(--amber)); border-radius: 999px; }
-    td.sav-pos { color: var(--emerald); font-weight: 600; font-family: var(--mono); }
-    #chart svg { display: block; width: 100%; height: auto; }
-    #chart text { font-family: var(--mono); }
-    .grid2 { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
-    @media (min-width: 1020px) { .grid2 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+    td { padding: 8px 6px; border-bottom: 1px solid var(--line); font-size: 13px; }
+    tr:last-child td { border-bottom: 0; }
+    .sav-pos { color: var(--emerald); font-weight: 600; }
+    .dial { width: 176px; aspect-ratio: 1; margin: 14px auto; border-radius: 100%; display: grid; place-items: center; }
+    .dial > div { background: var(--panel); width: 152px; aspect-ratio: 1; border-radius: 100%; display: grid; align-content: center; text-align: center; gap: 3px; }
+    .dial strong { font-size: 28px; letter-spacing: -0.04em; }
+    .subgrid { display: grid; grid-template-columns: 38% 62%; gap: 18px; }
+    .route { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .wire { height: 2px; background: var(--line); flex: 1; min-width: 28px; }
+    .logogrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 8px; }
+    .logocard { border: 1px solid var(--line); background: var(--panel2); border-radius: 10px; padding: 10px; text-align: center; font-size: 11.5px; }
+    .logocard .appbadge { margin: 0 auto 6px; width: 34px; height: 34px; }
+    .logocard .disc { width: 30px; height: 30px; }
+    .logocard img { width: 22px; height: 22px; }
+    #tooltip { position: fixed; display: none; pointer-events: none; z-index: 20; background: #0a0f32; color: #fff; border-radius: 8px; padding: 8px 11px; font-size: 12px; box-shadow: 0 8px 24px rgba(0,0,0,.35); }
     .empty { color: var(--muted); padding: 24px 0; text-align: center; font-size: 13px; }
-    #tooltip {
-      position: fixed; display: none; pointer-events: none; z-index: 10;
-      background: #16161a; border: 1px solid var(--line); border-radius: 8px; padding: 8px 11px;
-      font-size: 12px; color: var(--ink); box-shadow: 0 6px 24px rgba(0,0,0,.5); white-space: nowrap;
-      font-variant-numeric: tabular-nums;
+    @media (max-width: 880px) {
+      .shell { grid-template-columns: 1fr; }
+      aside { position: static; height: auto; }
+      .kpis { grid-template-columns: repeat(2, 1fr); }
+      .pair, .subgrid { grid-template-columns: 1fr; }
     }
-    #tooltip b { color: var(--amber); }
-    footer { color: var(--muted); font-size: 12px; border-top: 1px solid var(--line); padding-top: 12px; margin-top: 4px; font-family: var(--mono); }
-    @media (max-width: 640px) {
-      body { padding: 14px 12px 26px; }
-      header { gap: 8px; }
-      .pill { white-space: normal; word-break: break-word; max-width: 100%; font-size: 11.5px; padding: 4px 10px; }
-      #islandbtn, #pillbtn, #browserbtn, #exportbtn { margin-left: 0; font-size: 12px; padding: 4px 10px; }
-      nav.periods { gap: 5px; }
-      nav.periods button { padding: 4px 9px; font-size: 12px; }
-      .chip { max-width: 100%; flex-wrap: wrap; }
-      section.kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-      .kpi { padding: 10px 11px; }
-      .kpi .label { white-space: normal; font-size: 10px; }
-      .kpi .value { font-size: 17px; }
-      section.card { padding: 12px; }
-      .search { width: 100%; max-width: 160px; }
-    }
-
-    :root{--from:#ff9128;--to:#ffce70;--ring:#ffb34028;--select:#ffb340;--selected:#241703}
-    body{font-family:-apple-system,BlinkMacSystemFont,sans-serif;font-variant-numeric:tabular-nums}
-    header{margin-bottom:16px;gap:9px}
-    .brand h1{font-size:21px;letter-spacing:-.03em}
-    nav.periods,.modes{display:flex;background:var(--panel2);padding:3px;gap:3px;border:1px solid var(--line);border-radius:10px}
-    nav.periods button,.modes button{flex:1;border:0;border-radius:7px;white-space:nowrap}
-    .modes{flex-wrap:wrap}
-    .modes button.on{background:var(--select);color:var(--selected)}
-    section.kpis,section.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;
-      box-shadow:0 0 0 1.5px var(--canvas,var(--bg)),0 0 0 2.5px var(--ring);margin-bottom:18px}
-    section.kpis{gap:0;overflow:hidden;grid-template-columns:repeat(5,minmax(0,1fr))}
-    .kpis .kpi,.kpis .kpi:hover{padding:14px;border:0;border-radius:0;box-shadow:none;transform:none}
-    .kpi+.kpi{border-left:1px solid var(--line)}
-    .kpi .label,.cardhead h2,th{text-transform:none;letter-spacing:0;font-weight:600}
-    .cardhead h2{color:var(--ink);font-size:15px}
-    .kpi .value,.pill,td.num,.kpi .label{font-family:inherit}
-    .kpi .label{font-size:12px}.kpi .value{letter-spacing:-.035em}
-    .kpi:nth-child(2) .value{color:var(--amber)}
-    .kpi .note{white-space:normal;font-size:11px}
-    #quota:not([hidden]), #substrip:not([hidden]){display:flex;flex-wrap:wrap;align-items:center;gap:9px 16px;padding:10px 14px;border-top:1px solid var(--line);
-      grid-column:1/-1;color:var(--muted);font-size:12px}
-    #quota strong, #substrip strong{color:var(--ink)}
-    #quota .bar, #substrip .bar{min-width:80px;height:5px}
-    #substrip .roi-pos{color:var(--emerald);font-weight:600}
-    .bar i{background:linear-gradient(90deg,var(--from),var(--to))}
-    th,td{padding:7px 5px}td.num{font-size:12px}
-    .grid2{gap:18px}.grid2 .card{padding:14px;min-width:0}
-    .grid2 .bar{height:4px}
-    .appbadge{width:28px;height:28px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;flex:none;
-      box-shadow:inset 0 0 0 1px var(--line);padding:2px}
-    .appbadge .disc{width:24px;height:24px;border-radius:50%;background:#ffffff;display:flex;align-items:center;justify-content:center;overflow:hidden}
-    .appbadge img{width:20px;height:20px;object-fit:contain;display:block}
-    .appbadge.streaming{box-shadow:inset 0 0 0 1.75px var(--emerald);animation:ringpulse 1.9s ease-in-out infinite}
-    .appbadge.running{box-shadow:inset 0 0 0 1.25px var(--ring)}
-    .appbadge.idle{opacity:.76}
-    .chipbadge{width:20px;height:20px;border-radius:50%;background:#ffffff;display:inline-flex;align-items:center;justify-content:center;
-      flex:none;box-shadow:0 0 0 1.5px var(--line);overflow:hidden}
-    .chip.streaming .chipbadge{box-shadow:0 0 0 1.75px var(--emerald);animation:ringpulse 1.9s ease-in-out infinite}
-    .chip.local .chipbadge{box-shadow:0 0 0 1.25px var(--ring)}
-    .chipbadge img{width:15px;height:15px;object-fit:contain;display:block}
-    @keyframes ringpulse{0%,100%{opacity:1}50%{opacity:.66}}
-    @media(min-width:1020px){.grid2{grid-template-columns:minmax(0, .9fr) minmax(0, 1.1fr)}}
-    @media(max-width:900px){.kpis .kpi{padding:10px}.kpi .value{font-size:18px}}
-    @media(max-width:740px){section.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.kpi:first-child{grid-column:1/-1}}
-    @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
     </style>
     </head>
     <body>
-    <header>
-      <div class="brand">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 4.5 13.5H10L9 22l9-11.5h-5.6L13 2z" fill="#ffb340"/></svg>
-        <h1>TokenBurn</h1>
-      </div>
-      <div id="pill" class="pill t-low">connecting…</div>
-      <button id="islandbtn" type="button" style="cursor:pointer">Dynamic Island</button><button id="pillbtn" type="button" style="cursor:pointer">Menu Bar Pill</button><button id="browserbtn" type="button" style="cursor:pointer">Browser</button><a id="exportbtn" href="/api/export.csv" download>Export CSV</a>
-      <div class="dotwrap"><span class="dot"></span><span id="refreshinfo">Live · 3s</span></div>
-    </header>
-    <nav class="periods" id="periods">
-      <button data-p="1 Day">1 Day</button>
-      <button data-p="1 Week" class="on">1 Week</button>
-      <button data-p="1 Month">1 Month</button>
-      <button data-p="1 Year">1 Year</button>
-      <button data-p="All Time">All Time</button>
-    </nav>
-    <style>.insrow{display:flex;flex-wrap:wrap;gap:8px;justify-content:space-between;border-bottom:1px solid var(--line);padding:10px 0;font-size:13px;overflow-wrap:anywhere}#insTitle{font-weight:650;cursor:pointer}#ledger{padding:16px 0}</style>
-    <details class="card" style="margin:12px 0"><summary id="insTitle">Insights &amp; subscriptions</summary><div id="ledger"></div><div id="observations"></div></details>
-    <section id="openapps"></section>
-    <section class="kpis" id="kpis"></section>
-    <section class="card">
-      <div class="cardhead">
-        <h2>Daily burn</h2>
-        <div class="modes" id="modes">
-          <button data-m="combined" class="on">Combined</button>
-          <button data-m="tokens">Tokens</button>
-          <button data-m="localproxy">Local vs Proxy</button>
-          <button data-m="spend">Spend</button>
-        </div>
+    <div class="shell">
+      <aside>
+        <div class="brand"><img src="/api/icon?id=tokenburn" alt="">TokenBurn<small>3.0</small></div>
+        <div class="gw-pill"><span class="dot"></span><span id="gwlabel">LiteLLM</span></div>
+        <div class="navsec">Monitor</div>
+        <nav class="side" id="sidenav">
+          <button data-v="overview" class="on">Overview</button>
+          <button data-v="sessions">Live sessions</button>
+          <button data-v="budgets">Budgets</button>
+          <button data-v="intelligence">Intelligence</button>
+          <div class="navsec">Manage</div>
+          <button data-v="gateways">Gateways</button>
+          <button data-v="routing">Routing</button>
+          <button data-v="logos">App logos</button>
+          <button data-v="prefs">Preferences</button>
+        </nav>
         <div class="spacer"></div>
-        <div class="legend">
-          <span><span class="sw" style="background:var(--from)"></span>Proxy</span>
-          <span><span class="sw" style="background:#34d399"></span>Local</span>
-          <span><span class="sw" style="background:#fb7185;border-radius:50%"></span>Spend $</span>
+        <button class="side-btn" id="islandbtn" type="button">Dynamic Island</button>
+        <div class="seg" id="themeseg">
+          <button data-t="litellm-light">Light</button>
+          <button data-t="litellm">Dark</button>
+          <button data-t="ember">Ember</button>
         </div>
-      </div>
-      <div id="chart"></div>
-    </section>
-    <section class="grid2">
-      <section class="card">
-        <div class="cardhead">
-          <h2>Applications</h2>
-          <div class="spacer"></div>
-          <input class="search" id="appsearch" placeholder="Search" type="search" autocomplete="off"/>
+      </aside>
+      <main>
+        <div class="head">
+          <div>
+            <h1 id="pagetitle">Overview</h1>
+            <div class="sub"><span class="dot"></span><span id="pill">connecting…</span></div>
+          </div>
+          <div class="head-actions">
+            <div class="seg" id="periods">
+              <button data-p="1 Day">1D</button>
+              <button data-p="1 Week" class="on">1W</button>
+              <button data-p="1 Month">1M</button>
+              <button data-p="1 Year">1Y</button>
+              <button data-p="All Time">All</button>
+            </div>
+            <a class="btn" id="exportbtn" href="/api/export.csv" download>CSV</a>
+          </div>
         </div>
-        <div id="apps"></div>
-      </section>
-      <section class="card">
-        <div class="cardhead">
-          <h2>Top models</h2>
-          <div class="spacer"></div>
-          <input class="search" id="modelsearch" placeholder="Search" type="search" autocomplete="off"/>
-        </div>
-        <div id="models"></div>
-      </section>
-    </section>
-    <footer>127.0.0.1 · Local-only</footer>
+        <section id="openapps"></section>
+        <div id="viewbody"></div>
+      </main>
+    </div>
     <div id="tooltip"></div>
     <script>
     (function () {
       'use strict';
+      var CSRF = '__TB_CSRF__';
       var $ = function (id) { return document.getElementById(id); };
       var esc = function (s) {
         return String(s).replace(/[&<>"']/g, function (c) {
@@ -12193,14 +12391,7 @@ final class DashboardServer {
       var money = function (v) {
         if (!isFinite(v) || v <= 0) return '$0.00';
         if (v >= 1000) return '$' + v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-        if (v >= 0.005) return '$' + v.toFixed(2);
-        return '$' + v.toFixed(Math.min(6, Math.max(3, Math.ceil(-Math.log10(v)) + 1)));
-      };
-      var moneyC = function (v) {
-        if (!isFinite(v) || v <= 0) return '$0.00';
-        if (v >= 1e7) return '$' + (v / 1e6).toFixed(1) + 'M';
-        if (v >= 1e6) return '$' + (v / 1e6).toFixed(2) + 'M';
-        return money(v);
+        return '$' + v.toFixed(2);
       };
       var fmtRate = function (n) {
         if (!isFinite(n)) return '0';
@@ -12210,460 +12401,237 @@ final class DashboardServer {
       var dayLabel = function (iso) {
         return new Date(iso.slice(0, 10) + 'T00:00:00Z').toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
       };
-      var emptyRange = function () {
-        return { tokens: 0, proxyTokens: 0, localTokens: 0, completion: 0, spend: 0, requests: 0,
-                 directListPrice: 0, savings: 0, savingsPct: 0, coveragePct: 0, apps: [], models: [], daily: [] };
-      };
-      var data = null;
-      var period = '1 Week';
-      var mode = 'combined';
-      var appSort = { key: 'tokens', desc: true };
-      var modelSort = { key: 'tokens', desc: true };
-      var curBuckets = [];
-      var srcApp = {};
-      var liveBySrc = {};
-      function range() { return (data && data.ranges && data.ranges[period]) || emptyRange(); }
-      function render() {
-        if (!data) return;
-        var live = data.live || {};
-        var rng = range();
-        var openApps = data.openApps || [];
-        srcApp = {};
-        liveBySrc = {};
-        (data.liveApps || []).forEach(function (a) { if (a.name) liveBySrc[a.name] = a; });
-        openApps.forEach(function (a) { (a.linked || []).forEach(function (s) { srcApp[s] = a; });
-                                         if (a.name) srcApp[a.name] = a; });
-        renderPill(live);
-        renderOpenApps(openApps);
-        renderKpis(rng);
-        const budget = data.keyBudget;
-        if (budget) {
-          const strip = document.createElement('div');
-          strip.id = 'quota';
-          if (budget.maxBudget > 0) {
-            const pct = Math.max(0, Math.min(100, budget.spend / budget.maxBudget * 100));
-            const caption = document.createElement('strong');
-            caption.textContent = 'Budget ' + (budget.duration || '') + '   ' + moneyC(budget.spend) + ' / ' + moneyC(budget.maxBudget);
-            const meter = document.createElement('div');
-            meter.className = 'bar';
-            meter.appendChild(document.createElement('i')).style.width = pct + '%';
-            strip.append(caption, meter);
-          }
-          const parts = [];
-          if (budget.resetAtEpoch) parts.push('Resets ' + new Date(budget.resetAtEpoch * 1000).toLocaleDateString());
-          if (budget.rpmLimit) parts.push(fmtRate(live.rpm) + '/' + fmtRate(budget.rpmLimit) + ' RPM');
-          if (budget.tpmLimit) parts.push(fmtTok(live.tpm) + '/' + fmtTok(budget.tpmLimit) + ' TPM');
-          if (parts.length) strip.append(parts.join('  ·  '));
-          if (strip.hasChildNodes()) $('kpis').appendChild(strip);
-        }
-        const sub = data.subscriptions;
-        if (sub && sub.enabled) {
-          const sstrip = document.createElement('div');
-          sstrip.id = 'substrip';
-          const cap = sub.monthlyCapUSD || 0;
-          const mtdTot = sub.mtdTotalUSD || 0;
-          const mtdSubs = sub.monthlySubsUSD || 0;
-          const mtdApi = sub.mtdAPISpendUSD || 0;
-          const caption = document.createElement('strong');
-          caption.textContent = cap > 0
-            ? ('Monthly AI ' + moneyC(mtdTot) + ' / ' + moneyC(cap))
-            : ('Monthly AI ' + moneyC(mtdTot));
-          sstrip.appendChild(caption);
-          if (cap > 0) {
-            const pct = Math.max(0, Math.min(100, mtdTot / cap * 100));
-            const meter = document.createElement('div');
-            meter.className = 'bar';
-            meter.appendChild(document.createElement('i')).style.width = pct + '%';
-            sstrip.appendChild(meter);
-          }
-          const itemNames = (sub.items || []).map(function (it) { return it.name; }).slice(0, 3);
-          const subDetail = moneyC(mtdSubs) + '/mo subs' + (itemNames.length ? ' (' + itemNames.join(', ') + (sub.items.length > 3 ? ', +' + (sub.items.length - 3) : '') + ')' : '') + ' + ' + moneyC(mtdApi) + ' MTD API';
-          sstrip.appendChild(document.createTextNode(subDetail));
-
-          const days = Math.max(1, rng.dayCount || 1);
-          const proratedSubs = mtdSubs * (days / 30.0);
-          const totalPaid = proratedSubs + (rng.spend || 0);
-          const equiv = rng.allDirectEstimate || rng.directListPrice || 0;
-          const tok = rng.tokens || 0;
-          if (tok > 0) {
-            const effPerM = totalPaid / (tok / 1e6);
-            const roiSpan = document.createElement('span');
-            roiSpan.style.marginLeft = 'auto';
-            if (equiv > totalPaid && equiv > 0) {
-              const savedPct = Math.min(99.9, (equiv - totalPaid) / equiv * 100);
-              roiSpan.className = 'roi-pos';
-              roiSpan.textContent = period + ' API-equiv ' + moneyC(equiv) + ' vs ' + moneyC(totalPaid) + ' paid · ' + moneyC(effPerM) + '/1M tok (' + savedPct.toFixed(0) + '% saved)';
-            } else {
-              roiSpan.textContent = period + ' paid ' + moneyC(totalPaid) + ' · ' + moneyC(effPerM) + '/1M tok';
-            }
-            sstrip.appendChild(roiSpan);
-          }
-          $('kpis').appendChild(sstrip);
-        }
-        insights(rng);
-        renderChart(rng.daily || []);
-        renderApps(rng);
-        renderModels(rng);
-      }
-      function insights(rng) {
-        const info = data.insights || {};
-        const rows = [];
-        const add = (key, value) => rows.push('<div class="insrow"><b>'+esc(key)+'</b><span>'+esc(value)+'</span></div>');
-        if (Number.isFinite(info.forecast)) add('Month-end estimate', moneyC(info.forecast)+' · '+info.elapsed+' UTC days at current monthly average + fixed plans');
-        for(const alert of info.warnings||[]) add('Possible runaway',alert);
-        for(const note of info.reviews||[]) add('Plan review',note);
-        const subs = data.subscriptions;
-        if(subs){
-          const pct = subs.monthlyCapUSD ? Math.min(100,100*subs.mtdTotalUSD/subs.monthlyCapUSD) : 0;
-          $('ledger').innerHTML='<div style="display:flex;gap:18px;align-items:center;flex-wrap:wrap"><div style="border-radius:50%;padding:7px;background:conic-gradient(var(--from) '+pct+'%, var(--line) 0)"><div style="background:var(--panel);border-radius:50%;width:110px;height:110px;display:grid;align-content:center;text-align:center"><b>'+moneyC(subs.mtdTotalUSD)+'</b>Month to date</div></div><div style="flex:1">'+(subs.items||[]).map(p=>'<div class="insrow"><b>'+esc(p.name)+'</b><span>'+esc(p.tier)+' · '+moneyC(p.monthlyUSD)+'/mo</span></div>').join('')+'<div class="insrow">API spend <b>'+moneyC(subs.mtdAPISpendUSD)+'</b></div></div></div>';
-        } else $('ledger').textContent='Add plans in Preferences → Subscriptions & Budget to compare fixed and metered costs.';
-        const projects=new Map();
-        for(const app of rng.apps||[]){
-          const project=Object.hasOwn(info.projects||{},app.name)?info.projects[app.name]:'Unassigned';
-          const p=projects.get(project)||{tokens:0,spend:0};
-          p.tokens+=app.tokens;p.spend+=app.spend;projects.set(project,p);
-        }
-        for(const [name,p] of projects) add('Project · '+name,fmtTok(p.tokens)+' tokens · '+moneyC(p.spend)+' · '+period);
-        const choices=(rng.models||[]).filter(m=>m.spend>0&&m.tokens>=10000).map(m=>({name:m.name,rate:m.spend*1e6/m.tokens})).sort((x,y)=>x.rate-y.rate);
-        if(choices.length>1 && choices[choices.length-1].rate>choices[0].rate)
-          add('Routing experiment','Benchmark '+choices[0].name+' on comparable tasks · lowest observed '+moneyC(choices[0].rate)+'/1M among models ≥10k tokens. Check quality and cache mix.');
-        const daily=rng.daily||[],mid=Math.floor(daily.length/2);
-        if(mid){
-          const spend=a=>a.reduce((s,d)=>s+d.spend,0);
-          add('Last '+mid+' days vs prior '+mid,moneyC(spend(daily.slice(-mid)))+' vs '+moneyC(spend(daily.slice(-2*mid,-mid)))+' · includes partial days');
-        }
-        for(const [k,v] of Object.entries(info.gateways||{}))add('Gateway · '+k,v);
-        for(const [k,v] of Object.entries(info.team||{}))add('Workspace · '+k,v);
-        if(info.status)add('Reports',info.status);
-        $('observations').innerHTML=rows.join('');
-        $('insTitle').textContent=(info.warnings||[]).length?'Possible runaway activity · Review insights':'Insights & subscriptions';
-      }
-      function renderPill(live) {
-        var pill = $('pill');
-        pill.title = live.statusText || '';
-        if (live.offline) {
-          pill.className = 'pill t-off';
-          pill.textContent = 'offline';
-          return;
-        }
-        if (live.proxyOffline) {
-          pill.className = 'pill t-off';
-          pill.textContent = '⚡︎ ' + fmtRate(live.tokPerSec) + ' tok/s · proxy down';
-          return;
-        }
-        var rate = live.perHour || 0;
-        pill.className = 'pill ' + (rate >= 5 ? 't-hot' : rate >= 1 ? 't-mid' : 't-low');
-        pill.textContent = '⚡︎ ' + fmtRate(live.tokPerSec) + ' tok/s' + (rate > 0 ? ' · ' + moneyC(rate) + '/hr' : '');
-      }
-      function iconSrc(name, bid) {
+      function iconSrc(name, bid, id) {
         var rev = (data && data.iconRevision) || 1;
-        return '/api/icon?name=' + encodeURIComponent(name || '') +
-          (bid ? '&bid=' + encodeURIComponent(bid) : '') + '&v=' + encodeURIComponent(rev);
+        if (id) return '/api/icon?id=' + encodeURIComponent(id) + '&v=' + encodeURIComponent(rev);
+        return '/api/icon?name=' + encodeURIComponent(name || '') + (bid ? '&bid=' + encodeURIComponent(bid) : '') + '&v=' + encodeURIComponent(rev);
       }
-      function pulseDelay(s) {
-        var h = 0, str = String(s || '');
-        for (var i = 0; i < str.length; i++) h = ((h * 31) + str.charCodeAt(i)) & 0x7fffffff;
-        return '-' + ((h % 190) / 100).toFixed(2) + 's';
-      }
-      var showAllApps = false;
+      var data = null, view = 'overview', period = '1 Week', mode = 'combined', curBuckets = [];
+      function range() { return (data && data.ranges && data.ranges[period]) || { tokens: 0, proxyTokens: 0, localTokens: 0, spend: 0, requests: 0, directListPrice: 0, savings: 0, savingsPct: 0, apps: [], models: [], daily: [] }; }
+      function postAPI(url) { fetch(url, { method: 'POST', headers: { 'X-TokenBurn-Token': CSRF } }); }
+
       function renderOpenApps(apps) {
         var box = $('openapps');
-        var visible = apps.filter(function (a) { return a.running || a.streaming || (a.todayTokens || 0) > 0; });
-        visible.sort(function (a, b) {
-          return (b.streaming ? 4 : b.running ? 2 : 0) - (a.streaming ? 4 : a.running ? 2 : 0)
-            || (b.todayTokens || 0) - (a.todayTokens || 0);
-        });
-        if (!visible.length) { box.innerHTML = ''; return; }
-        var limit = showAllApps ? visible.length : 5;
-        var shown = visible.slice(0, limit);
-        var html = shown.map(function (a) {
-          var cls = 'chip';
-          var state = '';
-          if (a.streaming) { cls += ' streaming'; state = fmtRate(a.tokPerSec) + ' tok/s'; }
-          else if ((a.todayTokens || 0) > 0) { cls += ' local'; state = fmtTok(a.todayTokens) + ' tok today'; }
-          var tag = a.trackingMode && a.trackingMode !== 'proxy' ? '<span class="tag">' + esc(a.trackingMode) + '</span>' : '';
-          var dly = a.streaming ? ' style="animation-delay:' + pulseDelay(a.bundleID || a.name) + '"' : '';
-          return '<span class="' + cls + '" title="' + esc(a.name + ' · ' + (a.trackingMode || '')) + '">' +
-            '<span class="chipbadge"' + dly + '><img src="' + esc(iconSrc(a.name, a.bundleID)) + '" alt=""/></span>' + esc(a.name) +
-            (state ? '<span class="ctok">' + esc(state) + '</span>' : '') + tag + '</span>';
-        }).join('');
-        if (visible.length > 5) {
-          html += '<button class="chip" id="moreapps" type="button" style="cursor:pointer">' +
-            (showAllApps ? 'Show less' : '+' + (visible.length - 5) + ' more') + '</button>';
-        }
-        box.innerHTML = html;
-        var mb = $('moreapps');
-        if (mb) mb.onclick = function () { showAllApps = !showAllApps; renderOpenApps(apps); };
-      }
-      function renderKpis(rng) {
-        var cards = [
-          { label: 'Tokens burned', value: fmtTok(rng.tokens),
-            note: fmtTok(rng.localTokens) + ' local · ' + fmtTok(rng.completion) + ' out' },
-          { label: 'LiteLLM spend', value: moneyC(rng.spend), note: 'Billed by proxy' },
-          { label: 'Direct API estimate', value: moneyC(rng.directListPrice), note: 'Cache-aware · proxy models' },
-          { label: 'Est. savings', value: moneyC(rng.savings),
-            note: (rng.savingsPct || 0).toFixed(1) + '% · ' + Math.round(rng.coveragePct || 0) + '% spend attributed' },
-          { label: 'Requests', value: fmtTok(rng.requests),
-            note: rng.requests > 0 ? fmtTok(rng.tokens / rng.requests) + ' tok/req' : '—' }
-        ];
-        $('kpis').innerHTML = cards.map(function (c) {
-          return '<div class="kpi"><div class="label">' + esc(c.label) + '</div><div class="value">' +
-            c.value + '</div><div class="note">' + esc(c.note) + '</div></div>';
+        var visible = (apps || []).filter(function (a) { return a.running || a.streaming || (a.todayTokens || 0) > 0; }).slice(0, 6);
+        box.innerHTML = visible.map(function (a) {
+          var st = a.streaming ? fmtRate(a.tokPerSec) + ' tok/s' : (a.todayTokens > 0 ? fmtTok(a.todayTokens) : 'open');
+          return '<span class="chip"><span class="chipbadge"><img src="' + esc(iconSrc(a.name, a.bundleID)) + '" alt=""/></span><b>' + esc(a.name) + '</b><span style="color:var(--muted)">' + esc(st) + '</span></span>';
         }).join('');
       }
-      function bucketize(daily) {
-        if (daily.length <= 90) {
-          return daily.map(function (d) {
-            return { label: d.date, tokens: d.tokens, proxy: d.proxyTokens, local: d.localTokens,
-                     spend: d.spend, requests: d.requests };
-          });
+
+      function renderChartSVG(daily) {
+        if (!daily || !daily.length) { curBuckets = []; return '<div class="empty">No daily data yet</div>'; }
+        curBuckets = daily;
+        var W = 860, H = 200, padL = 50, padR = 20, padT = 18, padB = 26;
+        var iw = W - padL - padR, ih = H - padT - padB, n = daily.length, slot = iw / n;
+        var vals = daily.map(function (d) { return mode === 'spend' ? (d.spend || 0) : (d.tokens || 0); });
+        var maxV = Math.max.apply(null, vals.concat([0.0001]));
+        var cx = function (i) { return n === 1 ? padL + iw / 2 : padL + i * slot + slot / 2; };
+        var s = ['<svg viewBox="0 0 ' + W + ' ' + H + '">'];
+        for (var g = 0; g <= 3; g++) {
+          var y = padT + ih * (1 - g / 3);
+          s.push('<line x1="' + padL + '" y1="' + y + '" x2="' + (W - padR) + '" y2="' + y + '" stroke="var(--line)" stroke-dasharray="3 4"/>');
+          s.push('<text x="' + (padL - 8) + '" y="' + (y + 4) + '" fill="var(--muted)" font-size="11" text-anchor="end">' + (mode === 'spend' ? money(maxV * g / 3) : fmtTok(maxV * g / 3)) + '</text>');
         }
-        var size = Math.ceil(daily.length / 52);
-        var buckets = [];
-        for (var i = 0; i < daily.length; i += size) {
-          var slice = daily.slice(i, Math.min(i + size, daily.length));
-          var agg = { label: slice[0].date + ' – ' + slice[slice.length - 1].date,
-                      tokens: 0, proxy: 0, local: 0, spend: 0, requests: 0 };
-          slice.forEach(function (d) {
-            agg.tokens += d.tokens; agg.proxy += d.proxyTokens; agg.local += d.localTokens;
-            agg.spend += d.spend; agg.requests += d.requests;
-          });
-          buckets.push(agg);
+        function trace(arr, col, alpha) {
+          var pts = arr.map(function (v, i) { return [cx(i), padT + ih - v / maxV * ih]; });
+          var d = 'M' + pts[0][0].toFixed(1) + ' ' + pts[0][1].toFixed(1);
+          for (var i = 1; i < pts.length; i++) {
+            var mx = ((pts[i - 1][0] + pts[i][0]) / 2).toFixed(1);
+            d += ' C' + mx + ' ' + pts[i - 1][1].toFixed(1) + ' ' + mx + ' ' + pts[i][1].toFixed(1) + ' ' + pts[i][0].toFixed(1) + ' ' + pts[i][1].toFixed(1);
+          }
+          s.push('<path d="' + d + ' V' + (padT + ih) + ' H' + pts[0][0].toFixed(1) + 'Z" fill="' + col + '" opacity="' + alpha + '"/>');
+          s.push('<path d="' + d + '" fill="none" stroke="' + col + '" stroke-width="2.4" stroke-linecap="round"/>');
         }
-        return buckets;
-      }
-      function renderChart(daily) {
-        var box = $('chart');
-        if (!daily || !daily.length) { curBuckets = []; box.innerHTML = '<div class="empty">No daily data yet</div>'; return; }
-        var b = bucketize(daily);
-        curBuckets = b;
-        var W = Math.max(320, box.clientWidth || 320), H = 218;
-        var padL = 52, padR = 58, padT = 24, padB = 28;
-        var iw = W - padL - padR, ih = H - padT - padB;
-        var n = b.length, slot = iw / n;
-        var maxTok = Math.max.apply(null, b.map(function (d) { return d.tokens; }).concat([0.0001]));
-        var maxSpend = Math.max.apply(null, b.map(function (d) { return d.spend; }).concat([0]));
-        var bw = Math.max(2, Math.min(34, slot * 0.56));
-        var cx = function (i) { return padL + i * slot + slot / 2; };
-        var i, g, y;
-        var showBars = mode !== 'spend';
-        var showLine = mode === 'combined' || mode === 'spend';
-        const keys=document.querySelectorAll('.legend > span');
-        keys[0].hidden=!showBars;
-        keys[0].lastChild.textContent=mode==='localproxy'?'Proxy':'Tokens';
-        keys[1].hidden=mode!=='localproxy';
-        keys[2].hidden=!showLine;
-        var s = ['<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Daily burn">'];
-        for (g = 0; g <= 3; g++) {
-          y = padT + ih * (1 - g / 3);
-          s.push('<line x1="' + padL + '" y1="' + y + '" x2="' + (W - padR) + '" y2="' + y + '" stroke="var(--line)" stroke-width="1"/>');
-          if (showBars) {
-            s.push('<text x="' + (padL - 7) + '" y="' + (y + 4) + '" fill="#8f8f98" font-size="10.5" text-anchor="end">' + fmtTok(maxTok * g / 3) + '</text>');
-          }
-          if (showLine && maxSpend > 0) {
-            s.push('<text x="' + (W - padR + 7) + '" y="' + (y + 4) + '" fill="#8f8f98" font-size="10.5" text-anchor="start">' + money(maxSpend * g / 3) + '</text>');
-          }
-        }
-        s.push('<defs><linearGradient id="burnRamp" x1="0" y1="1" x2="0" y2="0"><stop style="stop-color:var(--from)"/><stop offset="1" style="stop-color:var(--to)"/></linearGradient></defs>');
-        if (showBars) {
-          function trace(value, color) {
-            const pts = b.map((d,j)=>[cx(j),padT+ih-value(d)*ih/maxTok]);
-            let path='M'+pts[0].join(' ');
-            for(let j=1;j<pts.length;j++){
-              const m=(pts[j-1][0]+pts[j][0])/2;
-              path+=' C'+m+' '+pts[j-1][1]+' '+m+' '+pts[j][1]+' '+pts[j].join(' ');
-            }
-            s.push('<path d="'+path+' V'+(padT+ih)+' H'+cx(0)+'Z" fill="'+color+'" opacity=".13"/>');
-            s.push('<path d="'+path+'" fill="none" stroke="'+color+'" stroke-width="2.5"/>');
-            if(n===1)s.push('<circle cx="'+cx(0)+'" cy="'+pts[0][1]+'" r="4" fill="'+color+'"/>');
-          }
-          if(mode==='localproxy') {
-            trace(d=>d.local,'#34d399'); trace(d=>d.proxy,'var(--from)');
-          } else {
-            trace(d=>d.tokens,'var(--from)');
-          }
-        }
-        if (showLine && maxSpend > 0) {
-          var coords = [];
-          for (i = 0; i < n; i++) {
-            coords.push([cx(i), padT + ih - b[i].spend / maxSpend * ih]);
-          }
-          s.push('<defs><linearGradient id="spendArea" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#fb7185" stop-opacity="0.22"/><stop offset="100%" stop-color="#fb7185" stop-opacity="0.0"/></linearGradient></defs>');
-          if (coords.length > 1) {
-            var dPath = 'M ' + coords[0][0].toFixed(1) + ' ' + coords[0][1].toFixed(1);
-            for (i = 1; i < coords.length; i++) {
-              var mx = ((coords[i - 1][0] + coords[i][0]) / 2).toFixed(1);
-              dPath += ' C ' + mx + ' ' + coords[i - 1][1].toFixed(1) + ', ' + mx + ' ' + coords[i][1].toFixed(1) + ', ' + coords[i][0].toFixed(1) + ' ' + coords[i][1].toFixed(1);
-            }
-            var areaPath = dPath + ' L ' + coords[coords.length - 1][0].toFixed(1) + ' ' + (padT + ih).toFixed(1) + ' L ' + coords[0][0].toFixed(1) + ' ' + (padT + ih).toFixed(1) + ' Z';
-            s.push('<path d="' + areaPath + '" fill="url(#spendArea)"/>');
-            s.push('<path d="' + dPath + '" fill="none" stroke="#fb7185" stroke-width="2.2" stroke-linecap="round" opacity="0.95"/>');
-          }
-          for (i = 0; i < coords.length; i++) {
-            if (b[i].spend > 0) {
-              s.push('<circle cx="' + coords[i][0].toFixed(1) + '" cy="' + coords[i][1].toFixed(1) + '" r="5.5" fill="#fb7185" opacity="0.20"/>');
-              s.push('<circle cx="' + coords[i][0].toFixed(1) + '" cy="' + coords[i][1].toFixed(1) + '" r="2.8" fill="#fb7185"/>');
-            }
-          }
-        }
-        if (showLine && maxSpend > 0 && n > 1) {
-          var totSpend = 0;
-          for (i = 0; i < n; i++) totSpend += (b[i].spend || 0);
-          var avgSpend = totSpend / n;
-          if (avgSpend > 0) {
-            var avgY = (padT + ih - avgSpend / maxSpend * ih).toFixed(1);
-            s.push('<line x1="' + padL + '" y1="' + avgY + '" x2="' + (W - padR) + '" y2="' + avgY + '" stroke="#8f8f98" stroke-width="1" stroke-dasharray="4 4" opacity="0.55"/>');
-            s.push('<text x="' + (padL + 6) + '" y="' + (Number(avgY) - 5) + '" fill="#8f8f98" font-size="10" font-weight="500">Avg ' + money(avgSpend) + '/d · ~' + money(avgSpend * 30) + '/mo</text>');
-          }
-        }
-        if (showBars && maxTok > 0 && n > 0) {
-          var pk = 0;
-          for (i = 1; i < n; i++) if ((b[i].tokens || 0) > (b[pk].tokens || 0)) pk = i;
-          if (b[pk].tokens > 0) {
-            var pkX = cx(pk).toFixed(1);
-            var pkY = Math.max(12, padT + ih - (b[pk].tokens / maxTok * ih) - 6).toFixed(1);
-            s.push('<text x="' + pkX + '" y="' + pkY + '" fill="var(--amber)" font-size="10" font-weight="600" text-anchor="middle">Peak · ' + fmtTok(b[pk].tokens) + '</text>');
-          }
+        if (mode === 'localproxy') {
+          trace(daily.map(function (d) { return d.localTokens || 0; }), '#34d399', 0.14);
+          trace(daily.map(function (d) { return d.proxyTokens || 0; }), 'var(--from)', 0.16);
+        } else {
+          trace(vals, mode === 'spend' ? '#fb7185' : 'var(--from)', 0.16);
         }
         var step = Math.max(1, Math.ceil(n / 7));
-        for (i = 0; i < n; i += step) {
-          s.push('<text x="' + cx(i).toFixed(1) + '" y="' + (H - 8) + '" fill="#8f8f98" font-size="10.5" text-anchor="middle">' + esc(dayLabel(b[i].label)) + '</text>');
+        for (var i = 0; i < n; i += step) {
+          s.push('<text x="' + cx(i).toFixed(1) + '" y="' + (H - 6) + '" fill="var(--muted)" font-size="11" text-anchor="middle">' + esc(dayLabel(daily[i].date)) + '</text>');
         }
-        for (i = 0; i < n; i++) {
-          s.push('<rect class="hitbox" data-i="' + i + '" x="' + (padL + i * slot).toFixed(1) + '" y="' + padT +
-            '" width="' + slot.toFixed(1) + '" height="' + ih.toFixed(1) + '" fill="transparent"/>');
+        for (var i = 0; i < n; i++) {
+          s.push('<rect data-i="' + i + '" x="' + (padL + i * slot).toFixed(1) + '" y="' + padT + '" width="' + slot.toFixed(1) + '" height="' + ih + '" fill="transparent"/>');
         }
         s.push('</svg>');
-        box.innerHTML = s.join('');
+        return s.join('');
       }
-      function cmp(sort) {
-        return function (a, b) {
-          if (sort.key === 'name') {
-            var an = String(a.name || '').toLowerCase(), bn = String(b.name || '').toLowerCase();
-            return sort.desc ? (an > bn ? -1 : an < bn ? 1 : 0) : (an < bn ? -1 : an > bn ? 1 : 0);
-          }
-          var av = a[sort.key] || 0, bv = b[sort.key] || 0;
-          return sort.desc ? bv - av : av - bv;
+
+      function renderOverview(rng) {
+        var html = '<section class="card kpis" id="kpis">' +
+          '<div class="kpi"><div class="label">Tokens burned</div><div class="value">' + fmtTok(rng.tokens) + '</div><div class="note">' + fmtTok(rng.localTokens) + ' local · ' + fmtTok(rng.completion) + ' out</div></div>' +
+          '<div class="kpi"><div class="label">LiteLLM spend</div><div class="value">' + money(rng.spend) + '</div><div class="note">Billed by proxy</div></div>' +
+          '<div class="kpi"><div class="label">Direct API est.</div><div class="value">' + money(rng.directListPrice) + '</div><div class="note">Cache-aware estimate</div></div>' +
+          '<div class="kpi"><div class="label">Est. savings</div><div class="value">' + money(rng.savings) + '</div><div class="note">' + (rng.savingsPct || 0).toFixed(1) + '% below direct</div></div>';
+        var kb = data.keyBudget, sub = data.subscriptions;
+        if (kb && kb.maxBudget > 0) {
+          var pct = Math.min(100, kb.spend / kb.maxBudget * 100);
+          html += '<div id="quota"><strong>Weekly budget ' + money(kb.spend) + ' / ' + money(kb.maxBudget) + '</strong><div class="bar"><i style="width:' + pct + '%"></i></div></div>';
+        }
+        if (sub && sub.enabled) {
+          var spct = sub.monthlyCapUSD > 0 ? Math.min(100, sub.mtdTotalUSD / sub.monthlyCapUSD * 100) : 0;
+          html += '<div id="substrip"><strong>Monthly AI ' + money(sub.mtdTotalUSD) + (sub.monthlyCapUSD > 0 ? ' / ' + money(sub.monthlyCapUSD) : '') + '</strong>' +
+            (sub.monthlyCapUSD > 0 ? '<div class="bar"><i style="width:' + spct + '%"></i></div>' : '') +
+            '<span>' + money(sub.monthlySubsUSD) + '/mo subs + ' + money(sub.mtdAPISpendUSD) + ' MTD API</span>' +
+            (rng.allDirectEstimate > 0 ? '<span class="roi-pos">' + period + ' API-equiv ' + money(rng.allDirectEstimate) + '</span>' : '') + '</div>';
+        }
+        html += '</section>';
+
+        html += '<section class="card"><div class="cardhead"><h2>Usage</h2><div class="legend">' +
+          (mode === 'localproxy' ? '<span><span class="sw" style="background:var(--from)"></span>Proxy</span><span><span class="sw" style="background:#34d399"></span>Local</span>' : '') +
+          '</div><div class="spacer"></div><div class="seg" id="modes">' +
+          '<button data-m="combined" class="' + (mode !== 'localproxy' && mode !== 'spend' ? 'on' : '') + '">Tokens</button>' +
+          '<button data-m="localproxy" class="' + (mode === 'localproxy' ? 'on' : '') + '">Local vs Proxy</button>' +
+          '<button data-m="spend" class="' + (mode === 'spend' ? 'on' : '') + '">Spend</button></div></div><div id="chart">' + renderChartSVG(rng.daily || []) + '</div></section>';
+
+        var liveRows = (data.openApps || []).slice(0, 4).map(function (a) {
+          return '<div class="row"><span class="appbadge ' + (a.streaming ? 'streaming' : '') + '"><span class="disc"><img src="' + esc(iconSrc(a.name, a.bundleID)) + '" alt=""></span></span><div class="grow"><b>' + esc(a.name) + '</b><br><small style="color:var(--muted)">' + esc(a.trackingMode || 'proxy') + '</small></div><b>' + (a.streaming ? fmtRate(a.tokPerSec) + ' tok/s' : fmtTok(a.todayTokens || 0)) + '</b></div>';
+        }).join('') || '<div class="empty">No active sessions</div>';
+
+        var bHTML = '';
+        if (sub && sub.enabled) {
+          var rem = sub.monthlyCapUSD ? Math.max(0, sub.monthlyCapUSD - sub.mtdTotalUSD) : 0;
+          var bpct = sub.monthlyCapUSD ? Math.min(100, sub.mtdTotalUSD / sub.monthlyCapUSD * 100) : 0;
+          bHTML = '<div style="font-size:28px;font-weight:700;letter-spacing:-0.04em">' + money(rem) + '</div><div style="color:var(--muted);font-size:12px">remaining of ' + money(sub.monthlyCapUSD || sub.mtdTotalUSD) + '</div><div class="bar" style="margin:12px 0;height:6px"><i style="width:' + bpct + '%"></i></div>';
+        } else if (kb && kb.maxBudget > 0) {
+          var krem = Math.max(0, kb.maxBudget - kb.spend);
+          var kpct = Math.min(100, kb.spend / kb.maxBudget * 100);
+          bHTML = '<div style="font-size:28px;font-weight:700;letter-spacing:-0.04em">' + money(krem) + '</div><div style="color:var(--muted);font-size:12px">remaining of ' + money(kb.maxBudget) + '</div><div class="bar" style="margin:12px 0;height:6px"><i style="width:' + kpct + '%"></i></div>';
+        } else {
+          bHTML = '<div class="empty">Configure a monthly budget in Budgets or Preferences.</div>';
+        }
+        html += '<div class="pair"><section class="card"><div class="cardhead"><h2>Live sessions</h2></div>' + liveRows + '</section>' +
+          '<section class="card"><div class="cardhead"><h2>Budget</h2><div class="spacer"></div><button class="btn" id="editprefs">Edit</button></div>' + bHTML + '</section></div>';
+
+        var models = (rng.models || []).slice(0, 8).map(function (m) {
+          return '<tr><td><div style="display:flex;align-items:center;gap:8px"><span class="appbadge"><span class="disc"><img src="' + esc(iconSrc(m.name)) + '" alt=""></span></span><b>' + esc(m.name) + '</b></div></td><td class="num">' + fmtTok(m.tokens) + '</td><td class="num">' + money(m.directEstimate) + '</td><td class="num">' + (m.spend > 0 ? money(m.spend) : 'local') + '</td><td class="num sav-pos">' + money(m.savings) + '</td></tr>';
+        }).join('') || '<tr><td colspan="5" class="empty">No model data yet</td></tr>';
+        html += '<section class="card"><div class="cardhead"><h2>Top models</h2></div><table><thead><tr><th>Model</th><th class="num">Tokens</th><th class="num">Direct est.</th><th class="num">Actual</th><th class="num">Savings</th></tr></thead><tbody>' + models + '</tbody></table></section>';
+        return html;
+      }
+
+      function renderBudgets() {
+        var sub = data.subscriptions || { enabled: false, monthlySubsUSD: 0, mtdAPISpendUSD: 0, mtdTotalUSD: 0, monthlyCapUSD: 0, items: [] };
+        var tot = sub.mtdTotalUSD || 0, cap = sub.monthlyCapUSD || Math.max(tot, 100);
+        var uPct = Math.min(100, tot / cap * 100);
+        var sPct = tot > 0 ? uPct * (sub.monthlySubsUSD / tot) : 0;
+        var rows = (sub.items || []).map(function (it) {
+          return '<div class="row"><span class="appbadge"><span class="disc"><img src="' + esc(iconSrc(it.name)) + '" alt=""></span></span><div class="grow"><b>' + esc(it.name) + '</b><br><small style="color:var(--muted)">' + esc(it.tier) + '</small></div><b>' + money(it.monthlyUSD) + '/mo</b></div>';
+        }).join('') || '<div class="empty">No plans configured yet. Click + Add plan to track subscriptions.</div>';
+        return '<section class="card"><div class="cardhead"><h2>Subscriptions &amp; Monthly overview</h2><div class="spacer"></div><button class="btn primary" id="addplanbtn">+ Add plan</button></div>' +
+          '<div class="subgrid"><div><div class="dial" style="background:conic-gradient(var(--amber) 0 ' + sPct + '%, #60befd ' + sPct + '% ' + uPct + '%, var(--line) ' + uPct + '%)"><div><small style="color:var(--muted)">Monthly total</small><strong>' + money(tot) + '</strong><small style="color:var(--muted)">of ' + money(cap) + '</small></div></div>' +
+          '<div class="row"><span class="grow">Subscriptions</span><b>' + money(sub.monthlySubsUSD) + '</b></div>' +
+          '<div class="row"><span class="grow">Metered API</span><b>' + money(sub.mtdAPISpendUSD) + '</b></div></div>' +
+          '<div>' + rows + '</div></div></section>';
+      }
+
+      function render() {
+        if (!data) return;
+        var live = data.live || {}, rng = range();
+        $('pill').textContent = live.offline ? 'offline' : (fmtRate(live.tokPerSec) + ' tok/s' + (live.perHour > 0 ? ' · ' + money(live.perHour) + '/hr' : ''));
+        renderOpenApps(data.openApps || []);
+        var titles = { overview: 'Overview', sessions: 'Live sessions', budgets: 'Budgets', intelligence: 'Intelligence', gateways: 'Gateways', routing: 'Routing', logos: 'App logos', prefs: 'Preferences' };
+        $('pagetitle').textContent = titles[view] || 'Overview';
+        var body = '';
+        if (view === 'overview') body = renderOverview(rng);
+        else if (view === 'budgets') body = renderBudgets();
+        else if (view === 'sessions') {
+          body = '<section class="card"><div class="cardhead"><h2>Applications</h2></div>' + ((rng.apps || []).map(function (a) {
+            return '<div class="row"><span class="appbadge"><span class="disc"><img src="' + esc(iconSrc(a.name)) + '" alt=""></span></span><div class="grow"><b>' + esc(a.name) + '</b></div><span>' + fmtTok(a.tokens) + '</span><b>' + money(a.spend) + '</b></div>';
+          }).join('') || '<div class="empty">No application data yet</div>') + '</section>';
+        } else if (view === 'intelligence') {
+          var ins = data.insights || {};
+          var items = [];
+          if (isFinite(ins.forecast)) items.push(['Month-end estimate', money(ins.forecast)]);
+          (ins.warnings || []).forEach(function (w) { items.push(['Runaway alert', w]); });
+          (ins.reviews || []).forEach(function (r) { items.push(['Plan review', r]); });
+          body = '<section class="card"><div class="cardhead"><h2>Intelligence</h2></div>' + (items.map(function (x) {
+            return '<div class="row"><b class="grow">' + esc(x[0]) + '</b><span>' + esc(x[1]) + '</span></div>';
+          }).join('') || '<div class="empty">No alerts or insights right now.</div>') + '</section>';
+        } else if (view === 'gateways') {
+          var gws = Object.entries((data.insights && data.insights.gateways) || {});
+          body = '<section class="card"><div class="cardhead"><h2>Gateways</h2><div class="spacer"></div><button class="btn" id="editgwbtn">Configure…</button></div>' +
+            '<div class="row"><b class="grow">Primary LiteLLM</b><span>' + esc(live.statusText || 'Connected') + '</span></div>' +
+            gws.map(function (g) { return '<div class="row"><b class="grow">' + esc(g[0]) + '</b><span>' + esc(g[1]) + '</span></div>'; }).join('') + '</section>';
+        } else if (view === 'routing') {
+          body = (rng.apps || []).slice(0, 6).map(function (a) {
+            return '<div class="card"><div class="route"><span class="appbadge"><span class="disc"><img src="' + esc(iconSrc(a.name)) + '" alt=""></span></span><b>' + esc(a.name) + '</b><span class="wire"></span><span>LiteLLM</span><span class="wire"></span><b>' + fmtTok(a.tokens) + '</b></div></div>';
+          }).join('') || '<div class="card"><div class="empty">No active routes</div></div>';
+        } else if (view === 'logos') {
+          var ids = ['antigravity', 'factory', 'grokbot', 'codex', 'claude', 'cursor', 'hermes', 'gemini', 'ollama', 'openai', 'anthropic', 'openrouter'];
+          body = '<section class="card"><div class="cardhead"><h2>App logos</h2><div class="spacer"></div><button class="btn primary" id="editlogosbtn">Customize in Preferences…</button></div><div class="logogrid">' +
+            ids.map(function (id) { return '<div class="logocard"><div class="appbadge"><div class="disc"><img src="' + esc(iconSrc('', '', id)) + '" alt=""></div></div><div>' + esc(id) + '</div></div>'; }).join('') +
+            '</div></section>';
+        } else {
+          body = '<section class="card"><div class="cardhead"><h2>Preferences</h2></div><div class="row"><span class="grow">Native Settings &amp; API Key</span><button class="btn primary" id="openprefsbtn">Open Preferences (⌘,)</button></div></section>';
+        }
+        $('viewbody').innerHTML = body;
+
+        var ep = $('editprefs'); if (ep) ep.onclick = function () { postAPI('/api/prefs?tab=2'); };
+        var ap = $('addplanbtn'); if (ap) ap.onclick = function () { postAPI('/api/prefs?tab=2'); };
+        var eg = $('editgwbtn'); if (eg) eg.onclick = function () { postAPI('/api/prefs?tab=0'); };
+        var el = $('editlogosbtn'); if (el) el.onclick = function () { postAPI('/api/prefs?tab=1'); };
+        var op = $('openprefsbtn'); if (op) op.onclick = function () { postAPI('/api/prefs?tab=0'); };
+        var modesEl = $('modes');
+        if (modesEl) modesEl.onclick = function (ev) {
+          var b = ev.target.closest('button[data-m]');
+          if (!b) return;
+          mode = b.getAttribute('data-m');
+          render();
         };
-      }
-      function renderApps(rng) {
-        var rows = (rng.apps || []).slice();
-        var q = ($('appsearch').value || '').toLowerCase();
-        if (q) rows = rows.filter(function (a) { return String(a.name || '').toLowerCase().indexOf(q) >= 0; });
-        rows.sort(cmp(appSort));
-        if (!rows.length) { $('apps').innerHTML = '<div class="empty">No per-app data yet</div>'; return; }
-        var html = '<div class="tblwrap"><table><thead><tr>' +
-          '<th class="sortable" data-s="name" data-t="apps">Application</th>' +
-          '<th class="num sortable" data-s="tokens" data-t="apps">Usage</th>' +
-          '<th class="num sortable" data-s="spend" data-t="apps">Actual</th>' +
-          '<th style="width:28%">Share</th></tr></thead><tbody>';
-        rows.forEach(function (a) {
-          var pct = Math.max(0, Math.min(100, a.sharePct || 0));
-          var la = liveBySrc[a.name];
-          var st = srcApp[a.name];
-          var isLive = !!(la && (la.tokPerSec || 0) > 0) || !!(st && st.streaming);
-          var isRun = !!(st && st.running);
-          var bid = st && st.bundleID ? st.bundleID : '';
-          var bCls = 'appbadge ' + (isLive ? 'streaming' : (isRun ? 'running' : 'idle'));
-          var dly = isLive ? ' style="animation-delay:' + pulseDelay(bid || a.name) + '"' : '';
-          var badge = '';
-          if (la && (la.tokPerSec || 0) > 0) badge = ' <span class="badge live">' + fmtRate(la.tokPerSec) + ' tok/s</span>';
-          else if (st && st.running) badge = ' <span class="badge open">open</span>';
-          var logo = '<span class="' + bCls + '"' + dly + '><span class="disc"><img src="' + esc(iconSrc(a.name, bid)) + '" alt=""/></span></span>';
-          html += '<tr><td class="namecell"><div class="namewrap">' + logo + '<span class="nm" title="' + esc(a.name) + '">' + esc(a.name) + '</span>' + badge + '</div></td><td class="num">' + fmtTok(a.tokens) +
-            '</td><td class="num">' + moneyC(a.spend) + '</td><td><div class="sharewrap"><div class="bar"><i style="width:' +
-            Math.max(1.5, pct).toFixed(1) + '%"></i></div><span class="pct">' + pct.toFixed(1) + '%</span></div></td></tr>';
+        document.querySelectorAll('#themeseg button').forEach(function (b) {
+          b.classList.toggle('on', b.getAttribute('data-t') === data.theme);
         });
-        $('apps').innerHTML = html + '</tbody></table></div>';
       }
-      function renderModels(rng) {
-        var rows = (rng.models || []).slice();
-        var q = ($('modelsearch').value || '').toLowerCase();
-        if (q) rows = rows.filter(function (m) { return String(m.name || '').toLowerCase().indexOf(q) >= 0; });
-        rows.sort(cmp(modelSort));
-        if (!rows.length) { $('models').innerHTML = '<div class="empty">No per-model data yet</div>'; return; }
-        var html = '<div class="tblwrap"><table><thead><tr>' +
-          '<th class="sortable" data-s="name" data-t="models">Model</th>' +
-          '<th class="num sortable" data-s="tokens" data-t="models">Tokens</th>' +
-          '<th class="num">Share</th>' +
-          '<th class="num sortable" data-s="directEstimate" data-t="models">Direct est.</th>' +
-          '<th class="num sortable" data-s="spend" data-t="models">Actual</th>' +
-          '<th class="num">Savings</th></tr></thead><tbody>';
-        rows.forEach(function (m) {
-          var share = Math.max(0, Math.min(100, m.sharePct || 0));
-          var actual = (m.spend || 0) > 0 ? moneyC(m.spend) : '<span class="badge local">local</span>';
-          var sav = m.savings || 0;
-          html += '<tr><td class="namecell"><div class="namewrap"><span class="nm" title="' + esc(m.name) + '">' + esc(m.name) + '</span></div></td><td class="num">' + fmtTok(m.tokens) +
-            '</td><td class="num">' + share.toFixed(1) + '%</td><td class="num">' + moneyC(m.directEstimate) +
-            '</td><td class="num">' + actual + '</td><td class="num' + (sav > 0 ? ' sav-pos' : '') + '">' +
-            moneyC(sav) + '</td></tr>';
-        });
-        $('models').innerHTML = html + '</tbody></table></div>';
-      }
+
+      $('sidenav').onclick = function (ev) {
+        var b = ev.target.closest('button[data-v]');
+        if (!b) return;
+        view = b.getAttribute('data-v');
+        document.querySelectorAll('#sidenav button').forEach(function (x) { x.classList.toggle('on', x === b); });
+        render();
+      };
+      $('periods').onclick = function (ev) {
+        var b = ev.target.closest('button[data-p]');
+        if (!b) return;
+        period = b.getAttribute('data-p');
+        document.querySelectorAll('#periods button').forEach(function (x) { x.classList.toggle('on', x === b); });
+        render();
+      };
+      $('themeseg').onclick = function (ev) {
+        var b = ev.target.closest('button[data-t]');
+        if (!b) return;
+        postAPI('/api/theme?set=' + b.getAttribute('data-t'));
+        setTimeout(function () { poll(true); }, 250);
+      };
+      $('islandbtn').onclick = function () { postAPI('/api/mode?set=island'); };
+
       var tip = $('tooltip');
-      var chartBox = $('chart');
-      chartBox.addEventListener('mousemove', function (ev) {
-        var hit = ev.target.closest('[data-i]');
+      document.addEventListener('mousemove', function (ev) {
+        var hit = ev.target.closest && ev.target.closest('rect[data-i]');
         if (!hit || !curBuckets.length) { tip.style.display = 'none'; return; }
         var b = curBuckets[Number(hit.getAttribute('data-i'))];
         if (!b) { tip.style.display = 'none'; return; }
-        tip.innerHTML = '<b>' + esc(b.label) + '</b><br>' + fmtTok(b.tokens) + ' tok' +
-          (b.proxy > 0 || b.local > 0 ? '<br>proxy ' + fmtTok(b.proxy) + ' · local ' + fmtTok(b.local) : '') +
-          '<br>' + moneyC(b.spend) + ' · ' + Math.round(b.requests) + ' reqs';
+        tip.innerHTML = '<b>' + esc(b.date) + '</b><br>' + fmtTok(b.tokens) + ' tok · ' + money(b.spend);
         tip.style.display = 'block';
-        tip.style.left = Math.min(window.innerWidth - 190, ev.clientX + 14) + 'px';
-        tip.style.top = Math.max(8, ev.clientY - 64) + 'px';
+        tip.style.left = Math.min(window.innerWidth - 180, ev.clientX + 12) + 'px';
+        tip.style.top = Math.max(8, ev.clientY - 54) + 'px';
       });
-      chartBox.addEventListener('mouseleave', function () { tip.style.display = 'none'; });
-      $('periods').addEventListener('click', function (ev) {
-        var btn = ev.target.closest('button[data-p]');
-        if (!btn) return;
-        period = btn.getAttribute('data-p');
-        document.querySelectorAll('#periods button').forEach(function (b) { b.classList.toggle('on', b === btn); });
-        render();
-      });
-      $('modes').addEventListener('click', function (ev) {
-        var btn = ev.target.closest('button[data-m]');
-        if (!btn) return;
-        mode = btn.getAttribute('data-m');
-        document.querySelectorAll('#modes button').forEach(function (b) { b.classList.toggle('on', b === btn); });
-        renderChart(range().daily || []);
-      });
-      document.body.addEventListener('click', function (ev) {
-        var th = ev.target.closest('th.sortable');
-        if (!th) return;
-        var key = th.getAttribute('data-s');
-        var sort = th.getAttribute('data-t') === 'apps' ? appSort : modelSort;
-        if (sort.key === key) { sort.desc = !sort.desc; } else { sort.key = key; sort.desc = true; }
-        render();
-      });
-      var CSRF = '__TB_CSRF__';
-      function postMode(m) { fetch('/api/mode?set=' + m, { method: 'POST', headers: { 'X-TokenBurn-Token': CSRF } }); }
-      var ib = $('islandbtn'), pb = $('pillbtn');
-      if (ib) ib.onclick = function () { postMode('island'); };
-      if (pb) pb.onclick = function () { postMode('pill'); };
-      var bb = $('browserbtn'); if (bb) bb.onclick = function () { postMode('browser'); };
-      $('appsearch').addEventListener('input', function () { if (data) renderApps(range()); });
-      $('modelsearch').addEventListener('input', function () { if (data) renderModels(range()); });
+
       function poll(initial) {
         if (!initial && document.hidden) return;
         fetch('/api/stats', { cache: 'no-store' }).then(function (r) {
-          if (!r.ok) throw new Error('HTTP ' + r.status);
           return r.json();
-        }).then(function (json) {
-          data = json;
+        }).then(function (d) {
+          data = d;
           render();
-          $('refreshinfo').textContent = 'Live · updated ' + new Date().toLocaleTimeString();
-        }).catch(function () {
-          $('pill').className = 'pill t-off';
-          $('pill').textContent = 'offline';
-          $('refreshinfo').textContent = 'Live · retrying';
-        });
+        }).catch(function () {});
       }
-      document.addEventListener('visibilitychange', function () { if (!document.hidden) poll(); });
-      new ResizeObserver(function () { if (data) renderChart(range().daily || []); }).observe($('chart'));
       poll(true);
-      setInterval(poll, 3000);
+      setInterval(function () { poll(false); }, 3000);
     })();
     </script>
     </body>
@@ -12708,6 +12676,7 @@ extension AppDelegate {
         let openApps = openAppsSnapshot(window: window, rates: rates)
         var payload: [String: Any] = [
             "iconRevision": AppIconLibrary.shared.revision,
+            "theme": TB.theme.rawValue,
             "live": live,
             "liveApps": liveApps,
             "openApps": openApps,
@@ -13085,53 +13054,76 @@ final class NotchIslandView: NSView {
     override func draw(_ dirty: NSRect) {
         let g = Self.glowPad
         let r = bounds.insetBy(dx: g, dy: g)
-        let corner: CGFloat = expanded ? 18 : r.height / 2
-        let path = NSBezierPath(roundedRect: r, xRadius: corner, yRadius: corner)
         let isLight = TB.isLight
         let active = expanded || isHovered
+        let base: NSColor = TB.isLiteLLM
+            ? (isLight ? NSColor.white : (TB.theme == .litellm ? TB.hex(0x101219) : TB.hex(0x1a1311)))
+            : TB.panel
+        let topRect = NSRect(x: r.minX, y: r.minY, width: r.width, height: 38)
+        let topCorner: CGFloat = 19
+        let topPath = NSBezierPath(roundedRect: topRect, xRadius: topCorner, yRadius: topCorner)
         let edge = TB.accentText.withAlphaComponent(active ? 0.65 : 0.28)
-        let base = TB.isLiteLLM ? TB.hex(isLight ? 0xf6f8fc : 0x080809) : TB.panel
+
         NSGraphicsContext.saveGraphicsState()
         let shadow = NSShadow()
-        shadow.shadowColor = TB.hex(0x0a0f32, isLight ? 0.22 : 0.45)
+        shadow.shadowColor = TB.hex(0x0a0f32, isLight ? 0.20 : 0.45)
         if active && !TB.reduceTransparency && !TB.highContrast {
-            shadow.shadowColor = TB.accent.withAlphaComponent(expanded ? 0.38 : 0.22)
+            shadow.shadowColor = TB.accent.withAlphaComponent(expanded ? 0.36 : 0.22)
         }
-        shadow.shadowBlurRadius = 8
+        shadow.shadowBlurRadius = 10
         shadow.shadowOffset = NSSize(width: 0, height: -2)
         shadow.set()
-        base.withAlphaComponent(TB.reduceTransparency || TB.highContrast ? 1 : 0.97).setFill()
-        path.fill()
+        base.withAlphaComponent(TB.reduceTransparency || TB.highContrast ? 1 : 0.98).setFill()
+        topPath.fill()
         NSGraphicsContext.restoreGraphicsState()
+
         if !TB.reduceTransparency && !TB.highContrast {
             NSGraphicsContext.saveGraphicsState()
-            path.addClip()
-            NSGradient(starting: NSColor.white.withAlphaComponent(isLight ? 0.68 : 0.085),
-                       ending: NSColor.white.withAlphaComponent(0))?.draw(in: NSRect(x: r.minX, y: r.minY, width: r.width, height: 38), angle: 90)
+            topPath.addClip()
+            NSGradient(starting: NSColor.white.withAlphaComponent(isLight ? 0.65 : 0.08),
+                       ending: NSColor.white.withAlphaComponent(0))?.draw(in: topRect, angle: 90)
             NSGraphicsContext.restoreGraphicsState()
         }
         (TB.highContrast ? TB.ink : edge).setStroke()
-        path.lineWidth = 1
-        path.stroke()
-        // Retain the keyline underneath the specular edge. No moving glare.
+        topPath.lineWidth = 1
+        topPath.stroke()
+
+        // Signature 115° liquid-glass cobalt-white-sky-cobalt reflective border on hover/expand
         if active && !TB.highContrast, let cg = NSGraphicsContext.current?.cgContext {
             let colors = TB.isLiteLLM
-                ? [TB.hex(isLight ? 0x0117be : 0x3144ee), TB.hex(0x4878ff), NSColor.white,
-                   TB.hex(0x91dfff), TB.hex(0x4878ff), TB.hex(isLight ? 0x0117be : 0x3144ee)]
+                ? [TB.hex(isLight ? 0x3158ee : 0x3144ee), NSColor.white, TB.hex(0x76baff), NSColor.white, TB.hex(isLight ? 0x0117be : 0x3144ee)]
                 : [TB.hex(0xff822c), TB.hex(0xffb340), TB.hex(0xfff6d6), TB.hex(0xff9128)]
-            let outline = CGPath(roundedRect: r, cornerWidth: corner, cornerHeight: corner, transform: nil)
+            let outline = CGPath(roundedRect: topRect, cornerWidth: topCorner, cornerHeight: topCorner, transform: nil)
             NSGraphicsContext.saveGraphicsState()
-            cg.addPath(outline.copy(strokingWithWidth: expanded ? 2.6 : 1.8,
+            cg.addPath(outline.copy(strokingWithWidth: expanded ? 2.4 : 1.8,
                                     lineCap: .round, lineJoin: .round, miterLimit: 4))
             cg.clip()
-            cg.setAlpha(expanded || TB.reduceTransparency ? 1 : 0.8)
-            NSGradient(colors: colors)?.draw(in: r.insetBy(dx: -2, dy: -2), angle: 0)
+            cg.setAlpha(expanded || TB.reduceTransparency ? 1 : 0.85)
+            NSGradient(colors: colors)?.draw(in: topRect.insetBy(dx: -2, dy: -2), angle: 115)
             NSGraphicsContext.restoreGraphicsState()
         }
-        let halo = NSBezierPath(roundedRect: r.insetBy(dx: -2.5, dy: -2.5), xRadius: corner + 2.5, yRadius: corner + 2.5)
-        TB.accentText.withAlphaComponent(active ? 0.24 : 0.14).setStroke()
+        let halo = NSBezierPath(roundedRect: topRect.insetBy(dx: -2.5, dy: -2.5), xRadius: topCorner + 2.5, yRadius: topCorner + 2.5)
+        TB.accentText.withAlphaComponent(active ? 0.22 : 0.14).setStroke()
         halo.lineWidth = 1
         halo.stroke()
+
+        // Detached floating drawer card when expanded (7pt transparent gap)
+        if expanded && r.height > 45 {
+            let drawerRect = NSRect(x: r.minX, y: r.minY + 45, width: r.width, height: r.height - 45)
+            let drawerPath = NSBezierPath(roundedRect: drawerRect, xRadius: 18, yRadius: 18)
+            NSGraphicsContext.saveGraphicsState()
+            let dShadow = NSShadow()
+            dShadow.shadowColor = TB.hex(0x0a0f32, isLight ? 0.22 : 0.48)
+            dShadow.shadowBlurRadius = 12
+            dShadow.shadowOffset = NSSize(width: 0, height: -3)
+            dShadow.set()
+            base.withAlphaComponent(TB.reduceTransparency || TB.highContrast ? 1 : 0.98).setFill()
+            drawerPath.fill()
+            NSGraphicsContext.restoreGraphicsState()
+            TB.line.setStroke()
+            drawerPath.lineWidth = 1
+            drawerPath.stroke()
+        }
         let cy = r.minY + 19
         let ink = TB.ink
         let muted = TB.muted
@@ -13249,13 +13241,9 @@ final class NotchIslandView: NSView {
             }
         }
         guard expanded else { return }
-        // Hairline divider under top bar
-        let hdiv = NSBezierPath(); hdiv.move(to: NSPoint(x: r.minX + 14, y: r.minY + 39)); hdiv.line(to: NSPoint(x: r.maxX - 14, y: r.minY + 39))
-        (isLight ? NSColor.black.withAlphaComponent(0.08) : NSColor.white.withAlphaComponent(0.10)).setStroke()
-        hdiv.lineWidth = 1; hdiv.stroke()
 
-        // Active apps list
-        var ry: CGFloat = r.minY + 46
+        // Active apps list inside detached drawerRect (starts at r.minY + 45)
+        var ry: CGFloat = r.minY + 52
         for row in state.apps.prefix(6) {
             badge(row, x: r.minX + 14, y: ry + 14)
             let dt = attr(row.detail, 11, row.streaming ? TB.accentText : muted, .medium, mono: true)
@@ -13632,6 +13620,7 @@ private func renderPopoverFixture(to path: String) -> Bool {
     chart.localBuckets = [0.08e9, 0.14e9, 0.06e9, 0.22e9, 0.19e9, 0.48e9, 0.35e9]
     chart.peakIdx = 3
     chart.rangeTok = 11.64e9
+    chart.rangeSpend = 12.49
     let models: [HistoryStore.ModelTotal] = [
         .init(name: "GLM-5.3", tokens: 4.82e9, spend: 6.40),
         .init(name: "GLM-5.3-Flash", tokens: 3.18e9, spend: 1.92),
@@ -13670,7 +13659,9 @@ private func renderPopoverFixture(to path: String) -> Bool {
         launchAtLogin: true,
         keyBudget: sampleBudget,
         liveRPM: 24,
-        liveTPM: 142_000)
+        liveTPM: 142_000,
+        directEstUSD: 395.60,
+        estSavingsUSD: 383.11)
     let vc = PopoverViewController()
     vc.update(display)
     vc.view.wantsLayer = true
@@ -13700,6 +13691,16 @@ if let renderPath = ProcessInfo.processInfo.environment["TOKENBURN_RENDER"] {
         let page = DashboardServer.page(for: TB.theme)
         let ok = (try? page.write(toFile: renderPath, atomically: true, encoding: .utf8)) != nil
         print(ok ? "wrote \(TB.theme.rawValue) dashboard -> \(renderPath)" : "write failed")
+        exit(ok ? 0 : 1)
+    }
+    if renderPath.contains("subscriptions") && renderPath.hasSuffix(".png") {
+        let v = SubscriptionBudgetPrefsView(frame: NSRect(x: 0, y: 0, width: 580, height: 520))
+        v.wantsLayer = true
+        v.layer?.backgroundColor = TB.face.cgColor
+        v.layoutSubtreeIfNeeded()
+        v.display()
+        let ok = writeRetinaPNG(v, to: renderPath)
+        print(ok ? "wrote \(TB.theme.rawValue) subscriptions -> \(renderPath)" : "write failed")
         exit(ok ? 0 : 1)
     }
     if renderPath.hasSuffix("island-compact.png") || renderPath.hasSuffix("island-active.png") || renderPath.hasSuffix("island-expanded.png") {

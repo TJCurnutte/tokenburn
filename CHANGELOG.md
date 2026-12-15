@@ -2,6 +2,11 @@
 
 All notable changes to TokenBurn are documented in this file.
 
+## [3.0.1] — 2026-12-15
+
+### Changed
+- **Complete TokenBurn 3.0 Visual Redesign:** Ported the borderless unified Menu Bar Popover (with scrubbable area trace, 3-column Proxy/Direct/Savings strip, conic budget ring, and `Plans` shortcut), the Detached-Drawer Floating Dynamic Island (`7pt` gap + `115°` liquid-glass border), and the Left-Sidebar Expanded App Dashboard (`Overview`, `Live sessions`, `Budgets` with Apple-style Subscriptions conic dial, `Intelligence`, `Gateways`, `Routing`, `App logos`, and `Preferences` + live `Light | Dark | Ember` theme switcher).
+
 ## [3.0.0] — 2026-12-15
 
 ### Added
