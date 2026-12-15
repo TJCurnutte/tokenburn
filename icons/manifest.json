@@ -1,0 +1,1133 @@
+{
+  "version": 1,
+  "categories": {
+    "proxy": {
+      "asset": "category-proxy.png",
+      "displayName": "Proxy / AI Gateway",
+      "provenance": {
+        "source": "TokenBurn original CoreGraphics symbol",
+        "upstream": "icons/category-proxy.png",
+        "license": "MIT"
+      }
+    },
+    "local-model": {
+      "asset": "category-local-model.png",
+      "displayName": "Local Model Runtime",
+      "provenance": {
+        "source": "TokenBurn original CoreGraphics symbol",
+        "upstream": "icons/category-local-model.png",
+        "license": "MIT"
+      }
+    },
+    "api": {
+      "asset": "category-api.png",
+      "displayName": "Model Provider / API",
+      "provenance": {
+        "source": "TokenBurn original CoreGraphics symbol",
+        "upstream": "icons/category-api.png",
+        "license": "MIT"
+      }
+    },
+    "terminal": {
+      "asset": "category-terminal.png",
+      "displayName": "Terminal / Shell",
+      "provenance": {
+        "source": "TokenBurn original CoreGraphics symbol",
+        "upstream": "icons/category-terminal.png",
+        "license": "MIT"
+      }
+    },
+    "agent": {
+      "asset": "category-agent.png",
+      "displayName": "Autonomous Agent / IDE",
+      "provenance": {
+        "source": "TokenBurn original CoreGraphics symbol",
+        "upstream": "icons/category-agent.png",
+        "license": "MIT"
+      }
+    },
+    "unknown": {
+      "asset": "category-unknown.png",
+      "displayName": "Unknown Provider / Client",
+      "provenance": {
+        "source": "TokenBurn original CoreGraphics symbol",
+        "upstream": "icons/category-unknown.png",
+        "license": "MIT"
+      }
+    }
+  },
+  "identities": [
+    {
+      "id": "antigravity",
+      "displayName": "Antigravity",
+      "category": "agent",
+      "bundleIDs": [
+        "com.google.antigravity"
+      ],
+      "aliases": [
+        "antigravity",
+        "google antigravity",
+        "agy"
+      ],
+      "modelPrefixes": [],
+      "asset": "antigravity.png",
+      "provenance": {
+        "source": "TokenBurn v2.5 bundled asset",
+        "upstream": "icons/ (existing approved repository asset)",
+        "license": "MIT"
+      }
+    },
+    {
+      "id": "factory",
+      "displayName": "Factory",
+      "category": "agent",
+      "bundleIDs": [
+        "com.electron.factory"
+      ],
+      "aliases": [
+        "factory",
+        "factory droid",
+        "factory (direct)",
+        "factory-cli",
+        "droid"
+      ],
+      "modelPrefixes": [],
+      "asset": "factory.png",
+      "provenance": {
+        "source": "TokenBurn v2.5 bundled asset",
+        "upstream": "icons/ (existing approved repository asset)",
+        "license": "MIT"
+      }
+    },
+    {
+      "id": "grokbot",
+      "displayName": "Grok Bot",
+      "category": "agent",
+      "bundleIDs": [
+        "com.anysphere.sand"
+      ],
+      "aliases": [
+        "grok bot",
+        "grokbot",
+        "grok"
+      ],
+      "modelPrefixes": [],
+      "asset": "grokbot.png",
+      "provenance": {
+        "source": "TokenBurn v2.5 bundled asset",
+        "upstream": "icons/ (existing approved repository asset)",
+        "license": "MIT"
+      }
+    },
+    {
+      "id": "cursor",
+      "displayName": "Cursor",
+      "category": "agent",
+      "bundleIDs": [
+        "com.todesktop.230313mzl4w4u92"
+      ],
+      "aliases": [
+        "cursor",
+        "cursor-agent",
+        "cursor ide"
+      ],
+      "modelPrefixes": [],
+      "asset": "cursor.png",
+      "provenance": {
+        "source": "TokenBurn v2.5 bundled asset",
+        "upstream": "icons/ (existing approved repository asset)",
+        "license": "MIT"
+      }
+    },
+    {
+      "id": "codex",
+      "displayName": "Codex",
+      "category": "agent",
+      "bundleIDs": [
+        "com.openai.codex"
+      ],
+      "aliases": [
+        "codex",
+        "codex-cli",
+        "openai codex"
+      ],
+      "modelPrefixes": [],
+      "asset": "codex.png",
+      "provenance": {
+        "source": "TokenBurn v2.5 bundled asset",
+        "upstream": "icons/ (existing approved repository asset)",
+        "license": "MIT"
+      }
+    },
+    {
+      "id": "claude",
+      "displayName": "Claude",
+      "category": "agent",
+      "bundleIDs": [
+        "com.anthropic.claudefordesktop"
+      ],
+      "aliases": [
+        "claude",
+        "claude desktop"
+      ],
+      "modelPrefixes": [],
+      "asset": "claude.png",
+      "provenance": {
+        "source": "TokenBurn v2.5 bundled asset",
+        "upstream": "icons/ (existing approved repository asset)",
+        "license": "MIT"
+      }
+    },
+    {
+      "id": "hermes",
+      "displayName": "Hermes",
+      "category": "agent",
+      "bundleIDs": [
+        "com.nousresearch.hermes"
+      ],
+      "aliases": [
+        "hermes",
+        "hermes (local)",
+        "hermes-agent"
+      ],
+      "modelPrefixes": [],
+      "asset": "hermes.png",
+      "provenance": {
+        "source": "TokenBurn v2.5 bundled asset",
+        "upstream": "icons/ (existing approved repository asset)",
+        "license": "MIT"
+      }
+    },
+    {
+      "id": "gemini",
+      "displayName": "Gemini",
+      "category": "api",
+      "bundleIDs": [
+        "com.google.GeminiMacOS"
+      ],
+      "aliases": [
+        "gemini",
+        "gemini-cli",
+        "google gemini"
+      ],
+      "modelPrefixes": [
+        "gemini-"
+      ],
+      "asset": "gemini.png",
+      "provenance": {
+        "source": "TokenBurn v2.5 bundled asset",
+        "upstream": "icons/ (existing approved repository asset)",
+        "license": "MIT"
+      }
+    },
+    {
+      "id": "vilya",
+      "displayName": "Vilya",
+      "category": "agent",
+      "bundleIDs": [
+        "io.neural-forge.command-deck",
+        "io.neural-forge.vilya"
+      ],
+      "aliases": [
+        "vilya",
+        "command deck",
+        "command-deck"
+      ],
+      "modelPrefixes": [],
+      "asset": "vilya.png",
+      "provenance": {
+        "source": "First-party Neural Forge / TokenBurn asset",
+        "upstream": "Local workspace approved artwork",
+        "license": "MIT"
+      }
+    },
+    {
+      "id": "hark",
+      "displayName": "Hark",
+      "category": "agent",
+      "bundleIDs": [
+        "com.harklabs.hark.mac",
+        "io.neural-forge.hark"
+      ],
+      "aliases": [
+        "hark"
+      ],
+      "modelPrefixes": [],
+      "asset": "hark.png",
+      "provenance": {
+        "source": "First-party Neural Forge / TokenBurn asset",
+        "upstream": "Local workspace approved artwork",
+        "license": "MIT"
+      }
+    },
+    {
+      "id": "tokenburn",
+      "displayName": "TokenBurn",
+      "category": "proxy",
+      "bundleIDs": [
+        "local.tokenburn"
+      ],
+      "aliases": [
+        "tokenburn"
+      ],
+      "modelPrefixes": [],
+      "asset": "tokenburn.png",
+      "provenance": {
+        "source": "First-party Neural Forge / TokenBurn asset",
+        "upstream": "Local workspace approved artwork",
+        "license": "MIT"
+      }
+    },
+    {
+      "id": "litellm",
+      "displayName": "LiteLLM",
+      "category": "proxy",
+      "bundleIDs": [],
+      "aliases": [
+        "litellm",
+        "litellm proxy",
+        "litellm-proxy"
+      ],
+      "modelPrefixes": [],
+      "asset": null,
+      "provenance": {
+        "source": "No redistributable official mark bundled",
+        "upstream": "Resolved via installed macOS app or original category symbol",
+        "license": "N/A (not bundled)"
+      }
+    },
+    {
+      "id": "ollama",
+      "displayName": "Ollama",
+      "category": "local-model",
+      "bundleIDs": [
+        "com.ollama.ollama"
+      ],
+      "aliases": [
+        "ollama",
+        "ollama-local"
+      ],
+      "modelPrefixes": [],
+      "asset": "ollama.png",
+      "provenance": {
+        "source": "@lobehub/icons-static-png@2.13.0",
+        "upstream": "https://github.com/lobehub/lobe-icons",
+        "license": "MIT"
+      }
+    },
+    {
+      "id": "openai",
+      "displayName": "OpenAI",
+      "category": "api",
+      "bundleIDs": [
+        "com.openai.chat"
+      ],
+      "aliases": [
+        "openai",
+        "chatgpt",
+        "openai-python",
+        "openai-node"
+      ],
+      "modelPrefixes": [
+        "gpt-",
+        "o1-",
+        "o3-",
+        "o4-",
+        "chatgpt-"
+      ],
+      "asset": "openai.png",
+      "provenance": {
+        "source": "@lobehub/icons-static-png@2.13.0",
+        "upstream": "https://github.com/lobehub/lobe-icons",
+        "license": "MIT"
+      }
+    },
+    {
+      "id": "anthropic",
+      "displayName": "Anthropic",
+      "category": "api",
+      "bundleIDs": [],
+      "aliases": [
+        "anthropic",
+        "anthropic api",
+        "anthropic-sdk",
+        "anthropic-python"
+      ],
+      "modelPrefixes": [
+        "claude-"
+      ],
+      "asset": "anthropic.png",
+      "provenance": {
+        "source": "@lobehub/icons-static-png@2.13.0",
+        "upstream": "https://github.com/lobehub/lobe-icons",
+        "license": "MIT"
+      }
+    },
+    {
+      "id": "openrouter",
+      "displayName": "OpenRouter",
+      "category": "proxy",
+      "bundleIDs": [],
+      "aliases": [
+        "openrouter",
+        "openrouter.ai"
+      ],
+      "modelPrefixes": [
+        "openrouter/"
+      ],
+      "asset": "openrouter.png",
+      "provenance": {
+        "source": "@lobehub/icons-static-png@2.13.0",
+        "upstream": "https://github.com/lobehub/lobe-icons",
+        "license": "MIT"
+      }
+    },
+    {
+      "id": "claude-code",
+      "displayName": "Claude Code",
+      "category": "agent",
+      "bundleIDs": [],
+      "aliases": [
+        "claude code",
+        "claude-code",
+        "claudecode"
+      ],
+      "modelPrefixes": [],
+      "asset": "claude-code.png",
+      "provenance": {
+        "source": "@lobehub/icons-static-png@2.13.0",
+        "upstream": "https://github.com/lobehub/lobe-icons",
+        "license": "MIT"
+      }
+    },
+    {
+      "id": "github-copilot",
+      "displayName": "GitHub Copilot",
+      "category": "agent",
+      "bundleIDs": [],
+      "aliases": [
+        "github copilot",
+        "github-copilot",
+        "copilot cli",
+        "gh-copilot"
+      ],
+      "modelPrefixes": [],
+      "asset": "github-copilot.png",
+      "provenance": {
+        "source": "@lobehub/icons-static-png@2.13.0",
+        "upstream": "https://github.com/lobehub/lobe-icons",
+        "license": "MIT"
+      }
+    },
+    {
+      "id": "windsurf",
+      "displayName": "Windsurf",
+      "category": "agent",
+      "bundleIDs": [
+        "com.exafunction.windsurf",
+        "com.codeium.windsurf"
+      ],
+      "aliases": [
+        "windsurf",
+        "codeium windsurf"
+      ],
+      "modelPrefixes": [],
+      "asset": "windsurf.png",
+      "provenance": {
+        "source": "@lobehub/icons-static-png@2.13.0",
+        "upstream": "https://github.com/lobehub/lobe-icons",
+        "license": "MIT"
+      }
+    },
+    {
+      "id": "cline",
+      "displayName": "Cline",
+      "category": "agent",
+      "bundleIDs": [],
+      "aliases": [
+        "cline",
+        "claude dev",
+        "saoudrizwan.claude-dev"
+      ],
+      "modelPrefixes": [],
+      "asset": "cline.png",
+      "provenance": {
+        "source": "@lobehub/icons-static-png@2.13.0",
+        "upstream": "https://github.com/lobehub/lobe-icons",
+        "license": "MIT"
+      }
+    },
+    {
+      "id": "opencode",
+      "displayName": "OpenCode",
+      "category": "agent",
+      "bundleIDs": [
+        "ai.opencode.desktop"
+      ],
+      "aliases": [
+        "opencode",
+        "opencode-ai"
+      ],
+      "modelPrefixes": [],
+      "asset": "opencode.png",
+      "provenance": {
+        "source": "@lobehub/icons-static-png@2.13.0",
+        "upstream": "https://github.com/lobehub/lobe-icons",
+        "license": "MIT"
+      }
+    },
+    {
+      "id": "lm-studio",
+      "displayName": "LM Studio",
+      "category": "local-model",
+      "bundleIDs": [
+        "ai.elementlabs.lmstudio"
+      ],
+      "aliases": [
+        "lm studio",
+        "lm-studio",
+        "lmstudio"
+      ],
+      "modelPrefixes": [],
+      "asset": "lm-studio.png",
+      "provenance": {
+        "source": "@lobehub/icons-static-png@2.13.0",
+        "upstream": "https://github.com/lobehub/lobe-icons",
+        "license": "MIT"
+      }
+    },
+    {
+      "id": "mistral",
+      "displayName": "Mistral",
+      "category": "api",
+      "bundleIDs": [],
+      "aliases": [
+        "mistral",
+        "mistral ai",
+        "le chat"
+      ],
+      "modelPrefixes": [
+        "mistral-",
+        "codestral",
+        "pixtral",
+        "ministral"
+      ],
+      "asset": "mistral.png",
+      "provenance": {
+        "source": "@lobehub/icons-static-png@2.13.0",
+        "upstream": "https://github.com/lobehub/lobe-icons",
+        "license": "MIT"
+      }
+    },
+    {
+      "id": "deepseek",
+      "displayName": "DeepSeek",
+      "category": "api",
+      "bundleIDs": [],
+      "aliases": [
+        "deepseek",
+        "deepseek-ai"
+      ],
+      "modelPrefixes": [
+        "deepseek-"
+      ],
+      "asset": "deepseek.png",
+      "provenance": {
+        "source": "@lobehub/icons-static-png@2.13.0",
+        "upstream": "https://github.com/lobehub/lobe-icons",
+        "license": "MIT"
+      }
+    },
+    {
+      "id": "qwen",
+      "displayName": "Qwen",
+      "category": "api",
+      "bundleIDs": [],
+      "aliases": [
+        "qwen",
+        "tongyi qianwen",
+        "alibaba qwen"
+      ],
+      "modelPrefixes": [
+        "qwen",
+        "qwq-"
+      ],
+      "asset": "qwen.png",
+      "provenance": {
+        "source": "@lobehub/icons-static-png@2.13.0",
+        "upstream": "https://github.com/lobehub/lobe-icons",
+        "license": "MIT"
+      }
+    },
+    {
+      "id": "vscode",
+      "displayName": "VS Code",
+      "category": "agent",
+      "bundleIDs": [
+        "com.microsoft.VSCode",
+        "com.microsoft.VSCodeInsiders",
+        "com.visualstudio.code.oss"
+      ],
+      "aliases": [
+        "vs code",
+        "vscode",
+        "visual studio code"
+      ],
+      "modelPrefixes": [],
+      "asset": null,
+      "provenance": {
+        "source": "No redistributable official VS Code ribbon mark bundled (proprietary Microsoft brand asset; microsoft/vscode ships Code-OSS icon)",
+        "upstream": "Resolved via installed macOS com.microsoft.VSCode app icon or category-agent.png fallback",
+        "license": "N/A (not bundled)"
+      }
+    },
+    {
+      "id": "terminal",
+      "displayName": "Terminal",
+      "category": "terminal",
+      "bundleIDs": [
+        "com.apple.Terminal"
+      ],
+      "aliases": [
+        "terminal",
+        "apple terminal",
+        "macos terminal"
+      ],
+      "modelPrefixes": [],
+      "asset": null,
+      "provenance": {
+        "source": "No redistributable official mark bundled",
+        "upstream": "Resolved via installed macOS app or original category symbol",
+        "license": "N/A (not bundled)"
+      }
+    },
+    {
+      "id": "xai",
+      "displayName": "xAI",
+      "category": "api",
+      "bundleIDs": [],
+      "aliases": [
+        "xai",
+        "x.ai"
+      ],
+      "modelPrefixes": [
+        "grok-"
+      ],
+      "asset": "xai.png",
+      "provenance": {
+        "source": "@lobehub/icons-static-png@2.13.0",
+        "upstream": "https://github.com/lobehub/lobe-icons",
+        "license": "MIT"
+      }
+    },
+    {
+      "id": "zai",
+      "displayName": "Z.ai",
+      "category": "api",
+      "bundleIDs": [],
+      "aliases": [
+        "z.ai",
+        "zai",
+        "zhipu",
+        "zhipu ai",
+        "chatglm"
+      ],
+      "modelPrefixes": [
+        "glm-"
+      ],
+      "asset": "zai.png",
+      "provenance": {
+        "source": "@lobehub/icons-static-png@2.13.0",
+        "upstream": "https://github.com/lobehub/lobe-icons",
+        "license": "MIT"
+      }
+    },
+    {
+      "id": "minimax",
+      "displayName": "MiniMax",
+      "category": "api",
+      "bundleIDs": [],
+      "aliases": [
+        "minimax",
+        "minimax ai"
+      ],
+      "modelPrefixes": [
+        "minimax-",
+        "abab"
+      ],
+      "asset": "minimax.png",
+      "provenance": {
+        "source": "@lobehub/icons-static-png@2.13.0",
+        "upstream": "https://github.com/lobehub/lobe-icons",
+        "license": "MIT"
+      }
+    },
+    {
+      "id": "kimi",
+      "displayName": "Kimi",
+      "category": "api",
+      "bundleIDs": [],
+      "aliases": [
+        "kimi",
+        "moonshot",
+        "moonshot ai",
+        "kimi code"
+      ],
+      "modelPrefixes": [
+        "kimi-",
+        "moonshot-"
+      ],
+      "asset": "kimi.png",
+      "provenance": {
+        "source": "@lobehub/icons-static-png@2.13.0",
+        "upstream": "https://github.com/lobehub/lobe-icons",
+        "license": "MIT"
+      }
+    },
+    {
+      "id": "perplexity",
+      "displayName": "Perplexity",
+      "category": "api",
+      "bundleIDs": [
+        "ai.perplexity.mac"
+      ],
+      "aliases": [
+        "perplexity",
+        "perplexity ai"
+      ],
+      "modelPrefixes": [
+        "sonar"
+      ],
+      "asset": "perplexity.png",
+      "provenance": {
+        "source": "@lobehub/icons-static-png@2.13.0",
+        "upstream": "https://github.com/lobehub/lobe-icons",
+        "license": "MIT"
+      }
+    },
+    {
+      "id": "groq",
+      "displayName": "Groq",
+      "category": "api",
+      "bundleIDs": [],
+      "aliases": [
+        "groq",
+        "groqcloud"
+      ],
+      "modelPrefixes": [
+        "groq/"
+      ],
+      "asset": "groq.png",
+      "provenance": {
+        "source": "@lobehub/icons-static-png@2.13.0",
+        "upstream": "https://github.com/lobehub/lobe-icons",
+        "license": "MIT"
+      }
+    },
+    {
+      "id": "cohere",
+      "displayName": "Cohere",
+      "category": "api",
+      "bundleIDs": [],
+      "aliases": [
+        "cohere",
+        "cohere ai"
+      ],
+      "modelPrefixes": [
+        "command-r",
+        "command-a"
+      ],
+      "asset": "cohere.png",
+      "provenance": {
+        "source": "@lobehub/icons-static-png@2.13.0",
+        "upstream": "https://github.com/lobehub/lobe-icons",
+        "license": "MIT"
+      }
+    },
+    {
+      "id": "together",
+      "displayName": "Together AI",
+      "category": "api",
+      "bundleIDs": [],
+      "aliases": [
+        "together ai",
+        "together",
+        "together.xyz"
+      ],
+      "modelPrefixes": [
+        "together_ai/"
+      ],
+      "asset": "together.png",
+      "provenance": {
+        "source": "@lobehub/icons-static-png@2.13.0",
+        "upstream": "https://github.com/lobehub/lobe-icons",
+        "license": "MIT"
+      }
+    },
+    {
+      "id": "fireworks",
+      "displayName": "Fireworks AI",
+      "category": "api",
+      "bundleIDs": [],
+      "aliases": [
+        "fireworks ai",
+        "fireworks"
+      ],
+      "modelPrefixes": [
+        "fireworks_ai/"
+      ],
+      "asset": "fireworks.png",
+      "provenance": {
+        "source": "@lobehub/icons-static-png@2.13.0",
+        "upstream": "https://github.com/lobehub/lobe-icons",
+        "license": "MIT"
+      }
+    },
+    {
+      "id": "huggingface",
+      "displayName": "Hugging Face",
+      "category": "api",
+      "bundleIDs": [],
+      "aliases": [
+        "hugging face",
+        "huggingface",
+        "hf-inference"
+      ],
+      "modelPrefixes": [
+        "huggingface/"
+      ],
+      "asset": "huggingface.png",
+      "provenance": {
+        "source": "@lobehub/icons-static-png@2.13.0",
+        "upstream": "https://github.com/lobehub/lobe-icons",
+        "license": "MIT"
+      }
+    },
+    {
+      "id": "meta",
+      "displayName": "Meta",
+      "category": "api",
+      "bundleIDs": [],
+      "aliases": [
+        "meta",
+        "meta ai",
+        "llama"
+      ],
+      "modelPrefixes": [
+        "llama-",
+        "meta-llama/"
+      ],
+      "asset": "meta.png",
+      "provenance": {
+        "source": "@lobehub/icons-static-png@2.13.0",
+        "upstream": "https://github.com/lobehub/lobe-icons",
+        "license": "MIT"
+      }
+    },
+    {
+      "id": "bedrock",
+      "displayName": "AWS Bedrock",
+      "category": "api",
+      "bundleIDs": [],
+      "aliases": [
+        "aws bedrock",
+        "amazon bedrock",
+        "bedrock"
+      ],
+      "modelPrefixes": [
+        "bedrock/"
+      ],
+      "asset": "bedrock.png",
+      "provenance": {
+        "source": "@lobehub/icons-static-png@2.13.0",
+        "upstream": "https://github.com/lobehub/lobe-icons",
+        "license": "MIT"
+      }
+    },
+    {
+      "id": "vertex-ai",
+      "displayName": "Vertex AI",
+      "category": "api",
+      "bundleIDs": [],
+      "aliases": [
+        "vertex ai",
+        "google vertex ai",
+        "vertex_ai"
+      ],
+      "modelPrefixes": [
+        "vertex_ai/"
+      ],
+      "asset": "vertex-ai.png",
+      "provenance": {
+        "source": "@lobehub/icons-static-png@2.13.0",
+        "upstream": "https://github.com/lobehub/lobe-icons",
+        "license": "MIT"
+      }
+    },
+    {
+      "id": "azure-ai",
+      "displayName": "Azure OpenAI",
+      "category": "api",
+      "bundleIDs": [],
+      "aliases": [
+        "azure openai",
+        "azure ai",
+        "azure"
+      ],
+      "modelPrefixes": [
+        "azure/"
+      ],
+      "asset": "azure-ai.png",
+      "provenance": {
+        "source": "@lobehub/icons-static-png@2.13.0",
+        "upstream": "https://github.com/lobehub/lobe-icons",
+        "license": "MIT"
+      }
+    },
+    {
+      "id": "vercel",
+      "displayName": "Vercel AI Gateway",
+      "category": "proxy",
+      "bundleIDs": [],
+      "aliases": [
+        "vercel",
+        "vercel ai gateway",
+        "ai-sdk",
+        "v0"
+      ],
+      "modelPrefixes": [],
+      "asset": "vercel.png",
+      "provenance": {
+        "source": "@lobehub/icons-static-png@2.13.0",
+        "upstream": "https://github.com/lobehub/lobe-icons",
+        "license": "MIT"
+      }
+    },
+    {
+      "id": "devin",
+      "displayName": "Devin",
+      "category": "agent",
+      "bundleIDs": [
+        "ai.cognition.devin"
+      ],
+      "aliases": [
+        "devin",
+        "cognition devin"
+      ],
+      "modelPrefixes": [],
+      "asset": "devin.png",
+      "provenance": {
+        "source": "@lobehub/icons-static-png@2.13.0",
+        "upstream": "https://github.com/lobehub/lobe-icons",
+        "license": "MIT"
+      }
+    },
+    {
+      "id": "goose",
+      "displayName": "Goose",
+      "category": "agent",
+      "bundleIDs": [
+        "com.block.goose"
+      ],
+      "aliases": [
+        "goose",
+        "codename goose"
+      ],
+      "modelPrefixes": [],
+      "asset": "goose.png",
+      "provenance": {
+        "source": "@lobehub/icons-static-png@2.13.0",
+        "upstream": "https://github.com/lobehub/lobe-icons",
+        "license": "MIT"
+      }
+    },
+    {
+      "id": "roo-code",
+      "displayName": "Roo Code",
+      "category": "agent",
+      "bundleIDs": [],
+      "aliases": [
+        "roo code",
+        "roo-code",
+        "roocode",
+        "roo cline"
+      ],
+      "modelPrefixes": [],
+      "asset": "roo-code.png",
+      "provenance": {
+        "source": "@lobehub/icons-static-png@2.13.0",
+        "upstream": "https://github.com/lobehub/lobe-icons",
+        "license": "MIT"
+      }
+    },
+    {
+      "id": "trae",
+      "displayName": "Trae",
+      "category": "agent",
+      "bundleIDs": [
+        "com.trae.app",
+        "com.bytedance.trae"
+      ],
+      "aliases": [
+        "trae",
+        "trae ide"
+      ],
+      "modelPrefixes": [],
+      "asset": "trae.png",
+      "provenance": {
+        "source": "@lobehub/icons-static-png@2.13.0",
+        "upstream": "https://github.com/lobehub/lobe-icons",
+        "license": "MIT"
+      }
+    },
+    {
+      "id": "zed",
+      "displayName": "Zed",
+      "category": "agent",
+      "bundleIDs": [
+        "dev.zed.Zed",
+        "dev.zed.Zed-Preview"
+      ],
+      "aliases": [
+        "zed",
+        "zed editor"
+      ],
+      "modelPrefixes": [],
+      "asset": "zed.png",
+      "provenance": {
+        "source": "simple-icons@16.41.0",
+        "upstream": "https://github.com/simple-icons/simple-icons",
+        "license": "CC0-1.0"
+      }
+    },
+    {
+      "id": "warp",
+      "displayName": "Warp",
+      "category": "terminal",
+      "bundleIDs": [
+        "dev.warp.Warp-Stable"
+      ],
+      "aliases": [
+        "warp",
+        "warp terminal"
+      ],
+      "modelPrefixes": [],
+      "asset": "warp.png",
+      "provenance": {
+        "source": "simple-icons@16.41.0",
+        "upstream": "https://github.com/simple-icons/simple-icons",
+        "license": "CC0-1.0"
+      }
+    },
+    {
+      "id": "iterm2",
+      "displayName": "iTerm2",
+      "category": "terminal",
+      "bundleIDs": [
+        "com.googlecode.iterm2"
+      ],
+      "aliases": [
+        "iterm2",
+        "iterm"
+      ],
+      "modelPrefixes": [],
+      "asset": "iterm2.png",
+      "provenance": {
+        "source": "simple-icons@16.41.0",
+        "upstream": "https://github.com/simple-icons/simple-icons",
+        "license": "CC0-1.0"
+      }
+    },
+    {
+      "id": "ghostty",
+      "displayName": "Ghostty",
+      "category": "terminal",
+      "bundleIDs": [
+        "com.mitchellh.ghostty"
+      ],
+      "aliases": [
+        "ghostty"
+      ],
+      "modelPrefixes": [],
+      "asset": "ghostty.png",
+      "provenance": {
+        "source": "simple-icons@16.41.0",
+        "upstream": "https://github.com/simple-icons/simple-icons",
+        "license": "CC0-1.0"
+      }
+    },
+    {
+      "id": "raycast",
+      "displayName": "Raycast",
+      "category": "agent",
+      "bundleIDs": [
+        "com.raycast.macos"
+      ],
+      "aliases": [
+        "raycast",
+        "raycast ai"
+      ],
+      "modelPrefixes": [],
+      "asset": "raycast.png",
+      "provenance": {
+        "source": "simple-icons@16.41.0",
+        "upstream": "https://github.com/simple-icons/simple-icons",
+        "license": "CC0-1.0"
+      }
+    },
+    {
+      "id": "python-sdk",
+      "displayName": "Python SDK",
+      "category": "api",
+      "bundleIDs": [],
+      "aliases": [
+        "python sdk",
+        "python-httpx",
+        "python-requests",
+        "aiohttp"
+      ],
+      "modelPrefixes": [],
+      "asset": "python-sdk.png",
+      "provenance": {
+        "source": "simple-icons@16.41.0",
+        "upstream": "https://github.com/simple-icons/simple-icons",
+        "license": "CC0-1.0"
+      }
+    },
+    {
+      "id": "aider",
+      "displayName": "Aider",
+      "category": "agent",
+      "bundleIDs": [],
+      "aliases": [
+        "aider",
+        "aider-chat"
+      ],
+      "modelPrefixes": [],
+      "asset": null,
+      "provenance": {
+        "source": "No redistributable official mark bundled",
+        "upstream": "Resolved via installed macOS app or original category symbol",
+        "license": "N/A (not bundled)"
+      }
+    },
+    {
+      "id": "continue",
+      "displayName": "Continue",
+      "category": "agent",
+      "bundleIDs": [],
+      "aliases": [
+        "continue",
+        "continue.dev",
+        "continue-dev"
+      ],
+      "modelPrefixes": [],
+      "asset": null,
+      "provenance": {
+        "source": "No redistributable official mark bundled",
+        "upstream": "Resolved via installed macOS app or original category symbol",
+        "license": "N/A (not bundled)"
+      }
+    }
+  ]
+}

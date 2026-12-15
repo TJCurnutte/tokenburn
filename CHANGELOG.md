@@ -2,6 +2,15 @@
 
 All notable changes to TokenBurn are documented in this file.
 
+## [2.6.3] — 2026-12-15
+
+### Added
+- **Shared Local 54-Identity Logo Library (`icons/manifest.json`):** Bundled `55` normalized sRGB icons covering `Antigravity`, `Factory`, `Grok Bot`, `Vilya`, `Cursor`, `Codex`, `Claude`, `Claude Code`, `Hermes`, `Gemini`, `Ollama`, `OpenAI`, `Anthropic`, `OpenRouter`, `GitHub Copilot`, `Windsurf`, `Cline`, `OpenCode`, `LM Studio`, `Mistral`, `DeepSeek`, `Qwen`, `xAI`, `Z.ai`, `MiniMax`, `Kimi`, `Perplexity`, `Groq`, `Cohere`, `Together AI`, `Fireworks AI`, `Hugging Face`, `Meta`, `AWS Bedrock`, `Vertex AI`, `Azure OpenAI`, `Vercel AI Gateway`, `Devin`, `Goose`, `Roo Code`, `Trae`, `Zed`, `Warp`, `iTerm2`, `Ghostty`, `Raycast`, `Python SDK`, `Hark`, and `TokenBurn`, plus installed macOS app lookups (`Terminal`, `VS Code`) and `6` original generic category symbols (`proxy`, `local-model`, `api`, `terminal`, `agent`, `unknown`) with zero runtime network downloads.
+- **Native `Preferences → Applications & Logos` Picker & Safe Custom Importer:** Searchable master-detail logo manager with `1×` / `2×` live badge previews, identity provenance & source tags, per-app `Automatic` / `Library` / `Installed App…` / `Choose Image…` / `Reset` controls, and drag-and-drop support (`PNG`, `JPEG`, `ICNS`, `WebP`, and offline script-free/network-free `SVG` normalized to `128×128` sRGB PNGs under `~/Library/Application Support/TokenBurn/`).
+
+### Changed
+- **Unified LiteLLM Visual Language Across Popover, Dynamic Island & Expanded Dashboard:** Redesigned the Menu Bar Popover, Expanded Dashboard (with circular white-disc application badges served over loopback `/api/icon` with zero exposed local paths), and Dynamic Island (resting double-ring, hover illumination, and expanded cobalt–white–blue liquid-glass outline with independent per-badge streaming ring pulses).
+
 ## [2.6.2] — 2026-12-15
 
 ### Fixed

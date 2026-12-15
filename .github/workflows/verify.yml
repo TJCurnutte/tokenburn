@@ -37,12 +37,15 @@ jobs:
           done
           TOKENBURN_RENDER="/tmp/prefs.png" /tmp/TokenBurn
           test -s "/tmp/prefs.png"
+          TOKENBURN_RENDER="/tmp/picker.png" /tmp/TokenBurn
+          test -s "/tmp/picker.png"
 
       - name: Run offline & virtual-environment verification suites
         run: |
           python3 tests/ab_fixture_check.py
           python3 tests/replay_check.py --check
           python3 tests/headline_check.py
+          python3 tests/logo_library_check.py
           TOKENBURN_BIN=/tmp/TokenBurn python3 tests/virtual_env_matrix.py
 
       - name: Verify release stamps & zip integrity

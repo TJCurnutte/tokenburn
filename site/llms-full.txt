@@ -1,6 +1,6 @@
 # TokenBurn: Live LiteLLM Token Usage & Cost for Mac
 
-> TokenBurn (v2.6.2) is a free, MIT-licensed native macOS app (Universal `arm64` + `x86_64`, macOS 13.0+) written in a single Swift file (`main.swift`). It tracks live LiteLLM proxy and local AI harness token usage (`tok/s` and `$/hr`) across three native surfaces with zero telemetry and zero required configuration.
+> TokenBurn (v2.6.3) is a free, MIT-licensed native macOS app (Universal `arm64` + `x86_64`, macOS 13.0+) written in a single Swift file (`main.swift`). It tracks live LiteLLM proxy and local AI harness token usage (`tok/s` and `$/hr`) across three native surfaces with zero telemetry and zero required configuration.
 
 ## Three Native Surfaces
 

@@ -1,5 +1,7 @@
 import AppKit
 import CryptoKit
+import ImageIO
+import UniformTypeIdentifiers
 import WebKit
 import ServiceManagement
 import SQLite3
@@ -4607,7 +4609,7 @@ private enum TB {
     static var highContrast: Bool { NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast }
     static var reduceTransparency: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency }
 
-    private static func hex(_ v: UInt32, _ a: CGFloat = 1) -> NSColor {
+    static func hex(_ v: UInt32, _ a: CGFloat = 1) -> NSColor {
         NSColor(srgbRed: CGFloat((v >> 16) & 0xff) / 255, green: CGFloat((v >> 8) & 0xff) / 255,
                 blue: CGFloat(v & 0xff) / 255, alpha: a)
     }
@@ -4639,7 +4641,7 @@ private enum TB {
         switch theme {
         case .ember: return hex(0xf4f4f5)
         case .litellm: return hex(0xf8fafc)
-        case .litellmLight: return hex(0x0f172a)
+        case .litellmLight: return hex(0x080809)
         }
     }
     static var muted: NSColor {
@@ -4999,6 +5001,11 @@ final class SegmentedPeriodBar: NSView {
     init() {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
+        wantsLayer = true
+        layer?.cornerRadius = 10
+        layer?.backgroundColor = (TB.isLight ? NSColor.black.withAlphaComponent(0.04) : NSColor.white.withAlphaComponent(0.05)).cgColor
+        layer?.borderWidth = 1
+        layer?.borderColor = TB.line.cgColor
         let row = NSStackView()
         row.orientation = .horizontal
         row.distribution = .fillEqually
@@ -5010,8 +5017,8 @@ final class SegmentedPeriodBar: NSView {
                                ink: TB.muted,
                                hoverFill: TB.hoverFill,
                                pressedFill: TB.pressedFill,
-                               corner: 6,
-                               height: 22)
+                               corner: 8,
+                               height: 25)
             b.layer?.borderWidth = 0
             b.onPress = { [weak self] in self?.select(span) }
             buttons.append(b)
@@ -5019,10 +5026,10 @@ final class SegmentedPeriodBar: NSView {
         }
         addSubview(row)
         NSLayoutConstraint.activate([
-            row.leadingAnchor.constraint(equalTo: leadingAnchor),
-            row.trailingAnchor.constraint(equalTo: trailingAnchor),
-            row.topAnchor.constraint(equalTo: topAnchor),
-            row.bottomAnchor.constraint(equalTo: bottomAnchor),
+            row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 2),
+            row.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -2),
+            row.topAnchor.constraint(equalTo: topAnchor, constant: 2),
+            row.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -2),
         ])
         renderSelection()
     }
@@ -5064,7 +5071,7 @@ class CardView: NSView {
         stack = NSStackView()
         super.init(frame: .zero)
         wantsLayer = true
-        layer?.cornerRadius = TB.isLiteLLM ? 8 : 10
+        layer?.cornerRadius = TB.isLiteLLM ? 12 : 10
         layer?.borderWidth = 1
         layer?.borderColor = TB.line.cgColor
         layer?.backgroundColor = TB.card.cgColor
@@ -5084,22 +5091,22 @@ class CardView: NSView {
 
     required init?(coder: NSCoder) { fatalError("unsupported") }
 
-    private let innerRing = CALayer()
+    private let outerRing = CALayer()
     override func layout() {
         super.layout()
-        guard TB.enhanced, let l = layer else { innerRing.removeFromSuperlayer(); layer?.shadowOpacity = 0; return }
-        // Soft outer halo + faint inner ring (the "double ring" look).
+        guard TB.enhanced, let l = layer else { outerRing.removeFromSuperlayer(); layer?.shadowOpacity = 0; return }
+        // Crisp unblurred outer ring + tight elevation shadow (matching tokenburn.neural-forge.io .kpi-card).
         let halo = TB.isLiteLLM ? TB.accentText : TB.amber
         l.masksToBounds = false
-        l.shadowColor = halo.cgColor
-        l.shadowOpacity = TB.isLight ? 0.16 : 0.30
-        l.shadowRadius = 7
-        l.shadowOffset = .zero
-        innerRing.frame = bounds.insetBy(dx: 2.5, dy: 2.5)
-        innerRing.cornerRadius = max((l.cornerRadius) - 2.5, 3)
-        innerRing.borderWidth = 1
-        innerRing.borderColor = halo.withAlphaComponent(TB.isLight ? 0.10 : 0.14).cgColor
-        if innerRing.superlayer == nil { l.insertSublayer(innerRing, at: 0) }
+        l.shadowColor = (TB.isLiteLLM ? TB.hex(0x0a0f32) : halo).cgColor
+        l.shadowOpacity = TB.isLight ? 0.06 : 0.28
+        l.shadowRadius = 2
+        l.shadowOffset = CGSize(width: 0, height: -1)
+        outerRing.frame = bounds.insetBy(dx: -2.5, dy: -2.5)
+        outerRing.cornerRadius = l.cornerRadius + 2.5
+        outerRing.borderWidth = 1
+        outerRing.borderColor = halo.withAlphaComponent(TB.isLight ? 0.13 : 0.24).cgColor
+        if outerRing.superlayer == nil { l.insertSublayer(outerRing, at: 0) }
     }
 }
 
@@ -5117,7 +5124,7 @@ final class SparkChartView: NSView {
     init() {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
-        heightAnchor.constraint(equalToConstant: 44).isActive = true
+        heightAnchor.constraint(equalToConstant: 50).isActive = true
     }
     required init?(coder: NSCoder) { fatalError("unsupported") }
 
@@ -5134,15 +5141,29 @@ final class SparkChartView: NSView {
         TB.line.setFill()
         baseline.fill()
         guard count > 0 else { return }
+        let drawH = bounds.height - 4
+        // Subtle 50% and 100% dashed reference gridlines
+        for frac: CGFloat in [0.5, 1.0] {
+            let gy = floor(1 + drawH * frac) + 0.5
+            let g = NSBezierPath()
+            g.move(to: NSPoint(x: 0, y: gy))
+            g.line(to: NSPoint(x: bounds.width, y: gy))
+            g.lineWidth = 0.5
+            g.setLineDash([2, 3], count: 2, phase: 0)
+            TB.line.setStroke()
+            g.stroke()
+        }
         let slot = bounds.width / CGFloat(count)
-        let barW = max(2.0, min(14.0, slot * 0.62))
+        let barW = count <= 10 ? max(2.0, min(26.0, slot * 0.5)) : max(2.0, min(14.0, slot * 0.62))
+        // One proxy ramp across buckets. The local cap preserves source attribution.
+        let ramp = NSGradient(starting: TB.isLight ? TB.accent : TB.hex(0x3144ee),
+                              ending: TB.isLight ? TB.hex(0x4878ff) : TB.hex(0x91baff))
         var maxTotal = 0.0
         for i in 0..<count {
             let p = i < proxy.count ? proxy[i] : 0
             let l = i < local.count ? local[i] : 0
             maxTotal = max(maxTotal, p + l)
         }
-        let drawH = bounds.height - 3
         for i in 0..<count {
             let p = i < proxy.count ? proxy[i] : 0
             let l = i < local.count ? local[i] : 0
@@ -5154,20 +5175,35 @@ final class SparkChartView: NSView {
                 NSBezierPath(roundedRect: tick, xRadius: 1, yRadius: 1).fill()
                 continue
             }
-            let hTotal = CGFloat(total / maxTotal) * drawH
+            let hTotal = max(3, CGFloat(total / maxTotal) * drawH)
             let hLocal = l > 0 ? CGFloat(l / total) * hTotal : 0
             let hProxy = hTotal - hLocal
             let isPeak = i == chartModel.peakIdx
+            if isPeak {
+                TB.accentText.withAlphaComponent(0.05).setFill()
+                NSBezierPath(roundedRect: NSRect(x: x - 3, y: 1, width: barW + 6, height: drawH), xRadius: 4, yRadius: 4).fill()
+            }
+            let fullRect = NSRect(x: x, y: 1, width: barW, height: hTotal)
+            NSGraphicsContext.saveGraphicsState()
+            NSBezierPath(roundedRect: fullRect, xRadius: 2.5, yRadius: 2.5).addClip()
             if hProxy > 0 {
-                TB.accentText.withAlphaComponent(isPeak ? 1.0 : 0.85).setFill()
-                NSBezierPath(roundedRect: NSRect(x: x, y: 1, width: barW, height: hProxy),
-                             xRadius: 2, yRadius: 2).fill()
+                if TB.isLiteLLM, let grad = ramp {
+                    grad.draw(in: NSRect(x: x, y: 1, width: barW, height: hProxy), angle: 90)
+                } else {
+                    TB.accentText.withAlphaComponent(isPeak ? 1.0 : 0.76).setFill()
+                    NSRect(x: x, y: 1, width: barW, height: hProxy).fill()
+                }
             }
             if hLocal > 0 {
+                let sep: CGFloat = hProxy > 0 ? min(0.5, hLocal / 3) : 0
+                if sep > 0 {
+                    TB.card.setFill()
+                    NSRect(x: x, y: 1 + hProxy, width: barW, height: sep).fill()
+                }
                 TB.localSeries.withAlphaComponent(isPeak ? 1.0 : 0.90).setFill()
-                NSBezierPath(roundedRect: NSRect(x: x, y: 1 + hProxy, width: barW, height: hLocal),
-                             xRadius: 2, yRadius: 2).fill()
+                NSRect(x: x, y: 1 + hProxy + sep, width: barW, height: max(0, hLocal - sep)).fill()
             }
+            NSGraphicsContext.restoreGraphicsState()
         }
     }
 }
@@ -5180,13 +5216,24 @@ final class BudgetProgressBarView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         let r = bounds.height / 2
-        TB.line.setFill()
+        let track = TB.isLiteLLM
+            ? (TB.isLight ? TB.hex(0x0117be, 0.08) : NSColor.white.withAlphaComponent(0.10))
+            : TB.line
+        track.setFill()
         NSBezierPath(roundedRect: bounds, xRadius: r, yRadius: r).fill()
         guard fraction > 0, bounds.width > 0 else { return }
         let fillW = min(bounds.width, max(bounds.height, bounds.width * CGFloat(fraction)))
-        barColor.setFill()
-        NSBezierPath(roundedRect: NSRect(x: 0, y: 0, width: fillW, height: bounds.height),
-                     xRadius: r, yRadius: r).fill()
+        let fillRect = NSRect(x: 0, y: 0, width: fillW, height: bounds.height)
+        if TB.isLiteLLM && barColor == TB.accentText,
+           let grad = NSGradient(starting: TB.accent, ending: TB.hex(0x3b82f6)) {
+            NSGraphicsContext.saveGraphicsState()
+            NSBezierPath(roundedRect: fillRect, xRadius: r, yRadius: r).addClip()
+            grad.draw(in: fillRect, angle: 0)
+            NSGraphicsContext.restoreGraphicsState()
+        } else {
+            barColor.setFill()
+            NSBezierPath(roundedRect: fillRect, xRadius: r, yRadius: r).fill()
+        }
     }
 }
 
@@ -5303,9 +5350,9 @@ final class SummaryCardView: CardView {
     private(set) var detailLabel: NSTextField!
 
     init() {
-        super.init(edge: 10, spacing: 8)
-        micro = TB.isLiteLLM ? TB.label("", size: 12, color: TB.ink, weight: .semibold) : TB.micro("")
-        hero = TB.label("", size: 22, color: TB.isLiteLLM ? TB.ink : TB.amber, weight: .bold, mono: true)
+        super.init(edge: 12, spacing: 8)
+        micro = TB.isLiteLLM ? TB.label("", size: 11, color: TB.muted, weight: .semibold) : TB.micro("")
+        hero = TB.label("", size: 27, color: TB.isLiteLLM ? TB.ink : TB.amber, weight: .bold)
         hero.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         rangeLabel = TB.label("", size: 10.5, color: TB.muted, mono: true)
         detailLabel = TB.label("", size: 10.5, color: TB.muted, mono: true)
@@ -5315,7 +5362,7 @@ final class SummaryCardView: CardView {
         let leftCol = NSStackView(views: [micro, hero])
         leftCol.orientation = .vertical
         leftCol.alignment = .leading
-        leftCol.spacing = 0
+        leftCol.spacing = 2
         let metricsCol = NSStackView()
         metricsCol.orientation = .vertical
         metricsCol.alignment = .trailing
@@ -5364,60 +5411,86 @@ final class SummaryCardView: CardView {
     }
 }
 
-/// One open-app chip: status dot + name + compact live/today readout, with full
-/// details in the tooltip. Laid out purely with Auto Layout (same stack pattern as
-/// PillButton and ModelsCardView) so NSVisualEffectView never clips or drops it.
+/// One open-app circular logo badge (28×28): bundled PNG icon or centered monogram
+/// inside a crisp ring (pulsing emerald when streaming, neutral when open, faint when idle).
+/// Preserves `nameText`, `readoutText`, `dotColor`, and `toolTip` for test parity.
 final class AppChipView: NSView {
     private(set) var nameText = ""
     private(set) var readoutText = ""
     private(set) var dotColor: NSColor = TB.idleDot
     private(set) var isStreaming = false
     private(set) var isActiveToday = false
-    private let dot = NSView()
-    private let name = NSTextField(labelWithString: "")
-    private let readout = NSTextField(labelWithString: "")
-    private lazy var widthPin: NSLayoutConstraint = widthAnchor.constraint(equalToConstant: 60)
+    private var isOverflow = false
+    private let avatar = NSView()
+    private let iconView = NSImageView()
+    private let monogram = NSTextField(labelWithString: "")
+    private let ringLayer = CAShapeLayer()
+    private let liveDot = NSView()
+    private lazy var widthPin: NSLayoutConstraint = widthAnchor.constraint(equalToConstant: 28)
 
     init() {
         super.init(frame: .zero)
-        wantsLayer = true
-        layer?.cornerRadius = 12
-        layer?.borderWidth = 1
-        layer?.borderColor = TB.line.cgColor
-        layer?.backgroundColor = TB.card.cgColor
         translatesAutoresizingMaskIntoConstraints = false
-        dot.translatesAutoresizingMaskIntoConstraints = false
-        dot.wantsLayer = true
-        dot.layer?.cornerRadius = 3.5
-        name.translatesAutoresizingMaskIntoConstraints = false
-        name.font = TB.sans(11.5)
-        name.textColor = TB.ink
-        name.usesSingleLineMode = true
-        name.maximumNumberOfLines = 1
-        readout.translatesAutoresizingMaskIntoConstraints = false
-        readout.font = TB.mono(11)
-        readout.textColor = TB.muted
-        readout.usesSingleLineMode = true
-        readout.maximumNumberOfLines = 1
-        let row = NSStackView(views: [dot, name, readout])
-        row.orientation = .horizontal
-        row.alignment = .centerY
-        row.spacing = 6
-        row.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(row)
+        wantsLayer = true
+        avatar.translatesAutoresizingMaskIntoConstraints = false
+        avatar.wantsLayer = true
+        avatar.layer?.cornerRadius = 12
+        avatar.layer?.masksToBounds = true
+        avatar.layer?.backgroundColor = (TB.isLight ? NSColor.white : TB.hex(0x1a1d28)).cgColor
+
+        iconView.translatesAutoresizingMaskIntoConstraints = false
+        iconView.imageScaling = .scaleProportionallyUpOrDown
+        monogram.translatesAutoresizingMaskIntoConstraints = false
+        monogram.font = TB.sans(10.5, .bold)
+        monogram.textColor = TB.ink
+        monogram.alignment = .center
+
+        avatar.addSubview(iconView)
+        avatar.addSubview(monogram)
+
+        liveDot.translatesAutoresizingMaskIntoConstraints = false
+        liveDot.wantsLayer = true
+        liveDot.layer?.cornerRadius = 3.5
+        liveDot.layer?.borderWidth = 1.2
+        liveDot.layer?.borderColor = TB.card.cgColor
+        liveDot.isHidden = true
+
+        addSubview(avatar)
+        addSubview(liveDot)
+        layer?.addSublayer(ringLayer)
+
         NSLayoutConstraint.activate([
-            dot.widthAnchor.constraint(equalToConstant: 7),
-            dot.heightAnchor.constraint(equalToConstant: 7),
-            row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
-            row.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
-            row.centerYAnchor.constraint(equalTo: centerYAnchor),
-            heightAnchor.constraint(equalToConstant: 24),
+            widthPin,
+            heightAnchor.constraint(equalToConstant: 28),
+            avatar.centerXAnchor.constraint(equalTo: centerXAnchor),
+            avatar.centerYAnchor.constraint(equalTo: centerYAnchor),
+            avatar.widthAnchor.constraint(equalToConstant: 24),
+            avatar.heightAnchor.constraint(equalToConstant: 24),
+            iconView.leadingAnchor.constraint(equalTo: avatar.leadingAnchor, constant: 2),
+            iconView.trailingAnchor.constraint(equalTo: avatar.trailingAnchor, constant: -2),
+            iconView.topAnchor.constraint(equalTo: avatar.topAnchor, constant: 2),
+            iconView.bottomAnchor.constraint(equalTo: avatar.bottomAnchor, constant: -2),
+            monogram.centerXAnchor.constraint(equalTo: avatar.centerXAnchor),
+            monogram.centerYAnchor.constraint(equalTo: avatar.centerYAnchor),
+            liveDot.widthAnchor.constraint(equalToConstant: 7),
+            liveDot.heightAnchor.constraint(equalToConstant: 7),
+            liveDot.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -1),
+            liveDot.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -1),
         ])
     }
     required init?(coder: NSCoder) { fatalError("unsupported") }
 
+    override func layout() {
+        super.layout()
+        let ringRect = NSRect(x: 1, y: 1, width: bounds.width - 2, height: bounds.height - 2)
+        ringLayer.frame = bounds
+        ringLayer.path = CGPath(roundedRect: ringRect, cornerWidth: ringRect.height / 2, cornerHeight: ringRect.height / 2, transform: nil)
+    }
+
     func configure(_ app: [String: Any]) {
+        isOverflow = false
         nameText = app["name"] as? String ?? ""
+        let bundleID = app["bundleID"] as? String
         let streaming = app["streaming"] as? Bool ?? false
         let running = app["running"] as? Bool ?? false
         let todayTokens = app["todayTokens"] as? Double ?? 0
@@ -5426,49 +5499,93 @@ final class AppChipView: NSView {
         let mode = app["trackingMode"] as? String ?? "proxy"
         isStreaming = streaming
         isActiveToday = todayTokens > 0
-        name.stringValue = nameText
         if streaming {
             readoutText = fmt(tokPerSec) + "/s"
         } else if todayTokens > 0 {
             readoutText = bigFmt(todayTokens)
-        } else if mode == "cloud-only" {
-            readoutText = ""   // usage never surfaces locally; the tooltip says "tracking: cloud-only"
         } else {
             readoutText = ""
         }
-        readout.stringValue = readoutText
-        readout.isHidden = readoutText.isEmpty
-        readout.textColor = streaming ? TB.emerald : TB.muted
         dotColor = streaming ? TB.emerald : (running || todayTokens > 0 ? TB.accentText : TB.idleDot)
-        dot.layer?.backgroundColor = dotColor.cgColor
+
+        let resolved = AppIconLibrary.shared.resolve(name: nameText, bundleID: bundleID)
+        if let img = resolved.image {
+            iconView.image = img
+            iconView.isHidden = false
+            monogram.isHidden = true
+        } else {
+            iconView.isHidden = true
+            monogram.isHidden = false
+            monogram.stringValue = resolved.monogram
+            monogram.font = TB.sans(10, .bold)
+            monogram.textColor = TB.hex(0x0A0F32)
+        }
+
+        avatar.alphaValue = (streaming || running || TB.highContrast) ? 1.0 : 0.72
+        avatar.layer?.backgroundColor = NSColor.white.cgColor
+        ringLayer.fillColor = NSColor.clear.cgColor
+        if streaming {
+            ringLayer.strokeColor = TB.emerald.cgColor
+            ringLayer.lineWidth = TB.highContrast ? 2.1 : 1.75
+            liveDot.layer?.backgroundColor = TB.emerald.cgColor
+            liveDot.isHidden = false
+            if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+                ringLayer.removeAnimation(forKey: "pulse")
+            } else if ringLayer.animation(forKey: "pulse") == nil {
+                let anim = CABasicAnimation(keyPath: "opacity")
+                anim.fromValue = 0.56
+                anim.toValue = 1.0
+                anim.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                anim.duration = 0.95
+                anim.timeOffset = AppIconLibrary.pulseTimeOffset(for: bundleID ?? nameText)
+                anim.autoreverses = true
+                anim.repeatCount = .infinity
+                ringLayer.add(anim, forKey: "pulse")
+            }
+        } else {
+            ringLayer.removeAnimation(forKey: "pulse")
+            let runAlpha: CGFloat = TB.highContrast ? 0.80 : 0.38
+            ringLayer.strokeColor = (running ? TB.accentText.withAlphaComponent(runAlpha) : TB.line).cgColor
+            ringLayer.lineWidth = running ? (TB.highContrast ? 1.6 : 1.35) : 1.0
+            liveDot.isHidden = true
+        }
+
         var tip = nameText
+        if streaming && tokPerSec > 0 { tip += " · \(fmt(tokPerSec)) tok/s" }
         if todayTokens > 0 { tip += " · \(bigFmt(todayTokens)) tok today" }
         if todaySpend > 0 { tip += " · \(money(todaySpend))" }
+        if !streaming && running && todayTokens == 0 { tip += " · open" }
         tip += " · tracking: \(mode)"
         toolTip = tip
-        widthPin.constant = desiredWidth
-        widthPin.isActive = true
+        setAccessibilityElement(true)
+        setAccessibilityRole(.image)
+        setAccessibilityLabel(tip)
+        widthPin.constant = 28
     }
 
-    var desiredWidth: CGFloat {
-        let nameW = ceil(name.attributedStringValue.size().width)
-        let readW = readoutText.isEmpty ? 0 : ceil(readout.attributedStringValue.size().width) + 6
-        return (dot.isHidden ? 0 : 13) + 10 + nameW + readW + 10
-    }
+    var desiredWidth: CGFloat { isOverflow ? 32 : 28 }
 
-    /// The trailing "+N" chip: the chips that did not fit on the single row, listed in the tooltip.
+    /// The trailing "+N" badge: the apps that did not fit on the single row, listed in the tooltip.
     func configureOverflow(count: Int, names: [String]) {
+        isOverflow = true
         nameText = "+\(count)"
         readoutText = ""
         isStreaming = false
         isActiveToday = false
-        name.stringValue = nameText
-        name.textColor = TB.muted
-        readout.isHidden = true
-        dot.isHidden = true
+        iconView.isHidden = true
+        monogram.isHidden = false
+        monogram.stringValue = nameText
+        monogram.font = TB.mono(10.5, .semibold)
+        monogram.textColor = TB.muted
+        avatar.alphaValue = 1.0
+        avatar.layer?.backgroundColor = TB.card.cgColor
+        ringLayer.removeAnimation(forKey: "pulse")
+        ringLayer.fillColor = NSColor.clear.cgColor
+        ringLayer.strokeColor = TB.line.cgColor
+        ringLayer.lineWidth = 1.0
+        liveDot.isHidden = true
         toolTip = names.isEmpty ? nil : "Also open: " + names.joined(separator: ", ")
-        widthPin.constant = desiredWidth
-        widthPin.isActive = true
+        widthPin.constant = 32
     }
 }
 
@@ -5482,7 +5599,7 @@ final class OpenAppsView: NSView {
     private var rowStacks: [NSStackView] = []
     private var lastWidth: CGFloat = 408
     private var lastLayoutSig = ""
-    private static let gap: CGFloat = 6
+    private static let gap: CGFloat = 8
 
     init() {
         super.init(frame: .zero)
@@ -5496,7 +5613,7 @@ final class OpenAppsView: NSView {
         let outer = NSStackView(views: [header, rowsStack])
         outer.orientation = .vertical
         outer.alignment = .leading
-        outer.spacing = 6
+        outer.spacing = 7
         outer.translatesAutoresizingMaskIntoConstraints = false
         addSubview(outer)
         NSLayoutConstraint.activate([
@@ -5541,13 +5658,14 @@ final class OpenAppsView: NSView {
         relayout(width: width)
     }
 
+    private static let maxInlineBadges = 7
     private let overflowChip = AppChipView()
 
-    /// One row only: as many chips as fit, then a "+N" chip for the rest (their names live
-    /// in its tooltip). No orphan second row, no popover height jumping as apps open.
+    /// One row only: as many chips as fit (up to 7 circular badges), then a "+N" chip for
+    /// the rest (their names live in its tooltip). No orphan second row, no popover height jumping.
     private func relayout(width: CGFloat) {
         guard width > 0 else { return }
-        let sig = "\(Int(width))|" + chips.map { "\($0.nameText):\($0.readoutText)" }.joined(separator: ",")
+        let sig = "\(Int(width))|r\(AppIconLibrary.shared.revision)|" + chips.map { $0.nameText }.joined(separator: ",")
         guard sig != lastLayoutSig else { return }
         lastLayoutSig = sig
         for row in rowStacks {
@@ -5568,7 +5686,7 @@ final class OpenAppsView: NSView {
             }
             return t
         }
-        var k = chips.count
+        var k = min(chips.count, Self.maxInlineBadges)
         while k > 1 && total(k) > width { k -= 1 }
         let row = NSStackView()
         row.orientation = .horizontal
@@ -5592,26 +5710,37 @@ final class ModelBarRowView: NSView {
     private(set) var spendLabel: NSTextField!
     private(set) var fillFraction: Double = 0
     private(set) var isLocal = false
+    private let track = NSView()
     private let fill = NSView()
+    private let fillGrad = CAGradientLayer()
     private let divider = NSView()
+    var showDivider = true { didSet { divider.isHidden = !showDivider || !TB.isLiteLLM } }
 
     init() {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
-        heightAnchor.constraint(equalToConstant: TB.isLiteLLM ? 26 : 22).isActive = true
+        heightAnchor.constraint(equalToConstant: TB.isLiteLLM ? 29 : 22).isActive = true
+        track.wantsLayer = true
+        track.layer?.cornerRadius = 1.75
+        track.layer?.backgroundColor = (TB.isLight ? TB.hex(0x0117be, 0.08) : NSColor.white.withAlphaComponent(0.08)).cgColor
+        track.isHidden = !TB.isLiteLLM
+        addSubview(track)
+
         fill.wantsLayer = true
-        fill.layer?.backgroundColor = TB.accentText.withAlphaComponent(TB.isLiteLLM ? 0.16 : 0.10).cgColor
-        fill.layer?.cornerRadius = 4
-        addSubview(fill)
+        fill.layer?.backgroundColor = TB.accentText.withAlphaComponent(TB.isLiteLLM ? 1.0 : 0.10).cgColor
+        fill.layer?.cornerRadius = TB.isLiteLLM ? 1.75 : 4
         if TB.isLiteLLM {
-            // LiteLLM table style: hairline row divider + a thin usage bar with clear descender gap.
-            fill.layer?.backgroundColor = TB.accentText.withAlphaComponent(TB.isLight ? 0.55 : 0.65).cgColor
-            fill.layer?.cornerRadius = 1
+            fillGrad.colors = [(TB.isLight ? TB.accent : TB.hex(0x3144ee)).cgColor, TB.hex(0x588aff).cgColor]
+            fillGrad.startPoint = CGPoint(x: 0, y: 0.5)
+            fillGrad.endPoint = CGPoint(x: 1, y: 0.5)
+            fillGrad.cornerRadius = 1.75
+            fill.layer?.addSublayer(fillGrad)
             divider.wantsLayer = true
             divider.layer?.backgroundColor = TB.line.cgColor
             addSubview(divider)
         }
-        nameLabel = TB.label("", size: 12, color: TB.ink)
+        addSubview(fill)
+        nameLabel = TB.label("", size: 13, color: TB.ink)
         nameLabel.usesSingleLineMode = true
         nameLabel.maximumNumberOfLines = 1
         nameLabel.lineBreakMode = .byTruncatingTail
@@ -5625,7 +5754,7 @@ final class ModelBarRowView: NSView {
         addSubview(nameLabel)
         addSubview(tokenLabel)
         addSubview(spendLabel)
-        let yOffset: CGFloat = TB.isLiteLLM ? -1.5 : 0
+        let yOffset: CGFloat = TB.isLiteLLM ? -3.0 : 0
         let tokW: CGFloat = TB.isLiteLLM ? 60 : 58
         let spendW: CGFloat = TB.isLiteLLM ? 64 : 62
         NSLayoutConstraint.activate([
@@ -5642,13 +5771,16 @@ final class ModelBarRowView: NSView {
     }
     required init?(coder: NSCoder) { fatalError("unsupported") }
 
-    func update(name: String, tokens: String, spend: String, local: Bool, fill fraction: Double) {
+    func update(name: String, tokens: String, spend: String, local: Bool, fill fraction: Double, showDivider: Bool = true) {
         nameLabel.stringValue = name
         tokenLabel.stringValue = tokens
         spendLabel.stringValue = spend
         isLocal = local
-        spendLabel.textColor = local ? TB.muted : TB.ink
+        spendLabel.textColor = local ? TB.localSeries.withAlphaComponent(0.90) : TB.ink
         fillFraction = fraction
+        self.showDivider = showDivider
+        fillGrad.isHidden = local || !TB.isLiteLLM
+        fill.layer?.backgroundColor = (local ? TB.localSeries.withAlphaComponent(0.60) : TB.accentText.withAlphaComponent(TB.isLiteLLM ? 1.0 : 0.10)).cgColor
         needsDisplay = true
         needsLayout = true
     }
@@ -5656,9 +5788,12 @@ final class ModelBarRowView: NSView {
     override func layout() {
         super.layout()
         if TB.isLiteLLM {
-            let track = max(0, bounds.width - 20 - 144)   // name column only (tokens 60 + spend 64 + gaps)
-            fill.frame = NSRect(x: 10, y: 2, width: max(2, track * CGFloat(fillFraction)), height: 2)
-            divider.frame = NSRect(x: 0, y: bounds.height - 1, width: bounds.width, height: 1)
+            let trackW = max(0, bounds.width - 20 - 144)   // name column only (tokens 60 + spend 64 + gaps)
+            track.frame = NSRect(x: 10, y: 3, width: trackW, height: 3.5)
+            fill.frame = NSRect(x: 10, y: 3, width: max(3.5, trackW * CGFloat(fillFraction)), height: 3.5)
+            fillGrad.frame = fill.bounds
+            divider.isHidden = !showDivider
+            divider.frame = NSRect(x: 10, y: 0, width: max(0, bounds.width - 20), height: 0.5)
             return
         }
         fill.frame = NSRect(x: 0, y: 0, width: max(0, bounds.width * CGFloat(fillFraction)), height: bounds.height)
@@ -5684,7 +5819,7 @@ final class ModelsCardView: CardView {
             columnLabel.isHidden = true
             let tok = TB.label("Tokens", size: 10.5, color: TB.muted, weight: .medium); tok.alignment = .right
             let spend = TB.label("Spend", size: 10.5, color: TB.muted, weight: .medium); spend.alignment = .right
-            let title = TB.label("Top models", size: 12, color: TB.ink, weight: .semibold)
+            let title = TB.label("Top models", size: 13, color: TB.ink, weight: .semibold)
             let titleRow = NSStackView(views: [title, TB.spacer()])
             titleRow.orientation = .horizontal
             stack.addArrangedSubview(titleRow)
@@ -5700,7 +5835,14 @@ final class ModelsCardView: CardView {
             ])
             stack.addArrangedSubview(cols)
             cols.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
-            stack.spacing = 3
+            let hdrRule = NSView()
+            hdrRule.wantsLayer = true
+            hdrRule.layer?.backgroundColor = TB.line.cgColor
+            hdrRule.translatesAutoresizingMaskIntoConstraints = false
+            hdrRule.heightAnchor.constraint(equalToConstant: 1).isActive = true
+            stack.addArrangedSubview(hdrRule)
+            hdrRule.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -20).isActive = true
+            stack.spacing = 4
             return
         }
         let headerRow = NSStackView(views: [headerLabel, TB.spacer(), columnLabel])
@@ -5725,7 +5867,8 @@ final class ModelsCardView: CardView {
             rows[i].update(name: AppDelegate.shortModelName(m.name), tokens: bigFmt(m.tokens),
                            spend: m.spend > 0 ? compactMoney(m.spend) : "local",
                            local: m.spend <= 0,
-                           fill: maxTokens > 0 ? m.tokens / maxTokens : 0)
+                           fill: maxTokens > 0 ? m.tokens / maxTokens : 0,
+                           showDivider: i < models.count - 1)
         }
         isHidden = models.isEmpty
     }
@@ -5733,32 +5876,65 @@ final class ModelsCardView: CardView {
 
 /// The connection status strip: colored dot + text (no hostname — that lives in the
 /// tooltip) plus the full connection details on hover.
-/// v2.4: compact `App o--o Model` accent for the status line while a stream is live.
+/// v2.6.3: tinted LiteLLM gateway route pill (`App → [⚡] → Model`).
 final class FlowChipView: NSView {
     var app = "" { didSet { invalidateIntrinsicContentSize(); needsDisplay = true } }
     var model = "" { didSet { invalidateIntrinsicContentSize(); needsDisplay = true } }
     override var isFlipped: Bool { true }
-    private func a(_ s: String, _ c: NSColor) -> NSAttributedString {
-        NSAttributedString(string: s, attributes: [.font: TB.mono(10), .foregroundColor: c])
+    private func a(_ s: String, _ w: NSFont.Weight, _ c: NSColor) -> NSAttributedString {
+        NSAttributedString(string: s, attributes: [.font: TB.mono(10, w), .foregroundColor: c])
     }
     override var intrinsicContentSize: NSSize {
-        NSSize(width: a(app, TB.muted).size().width + a(model, TB.muted).size().width + 52, height: 18)
+        let w = a(app, .medium, TB.muted).size().width + a(model, .semibold, TB.ink).size().width + 44
+        return NSSize(width: min(176, w), height: 20)
     }
     override func draw(_ dirty: NSRect) {
-        let at = a(app, TB.muted), mt = a(model, TB.muted)
+        let pill = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 10, yRadius: 10)
+        TB.accentText.withAlphaComponent(TB.isLight ? 0.07 : 0.12).setFill()
+        pill.fill()
+        TB.accentText.withAlphaComponent(0.22).setStroke()
+        pill.lineWidth = 1
+        pill.stroke()
+
+        let at = a(app, .medium, TB.muted)
+        let mt = a(model, .semibold, TB.isLiteLLM ? TB.accentText : TB.ink)
         let y = bounds.midY
-        at.draw(at: NSPoint(x: 0, y: y - at.size().height / 2))
-        let x0 = at.size().width + 8, x1 = bounds.width - mt.size().width - 8
-        guard x1 - x0 > 16 else { return }
-        let c = TB.accentText
-        let p = NSBezierPath(); p.move(to: NSPoint(x: x0 + 3, y: y)); p.line(to: NSPoint(x: x1 - 3, y: y))
-        c.setStroke(); p.lineWidth = 1.3; p.stroke()
-        for x in [x0, x1] {
-            let o = NSBezierPath(ovalIn: NSRect(x: x - 3.5, y: y - 3.5, width: 7, height: 7))
-            TB.card.setFill(); o.fill(); c.setStroke(); o.lineWidth = 1.3; o.stroke()
+        let pad: CGFloat = 7
+        // Bound each label independently so a long route never overprints its peer.
+        let usable = max(0, bounds.width - 2 * pad - 12)
+        let left = min(at.size().width, max(usable * 0.42, usable - mt.size().width))
+        let right = min(mt.size().width, usable - left)
+        at.draw(with: NSRect(x: pad, y: y - at.size().height / 2, width: left, height: at.size().height),
+                options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+        let x0 = pad + left + 5
+        let x1 = bounds.width - pad - right - 5
+        if x1 - x0 > 14 {
+            let mid = (x0 + x1) / 2
+            let line = NSBezierPath()
+            line.move(to: NSPoint(x: x0, y: y))
+            line.line(to: NSPoint(x: x1 - 3, y: y))
+            TB.accentText.withAlphaComponent(0.65).setStroke()
+            line.lineWidth = 1.2
+            line.stroke()
+
+            // Center LiteLLM hub badge
+            let hub = NSRect(x: mid - 4.5, y: y - 4.5, width: 9, height: 9)
+            TB.accent.setFill()
+            NSBezierPath(roundedRect: hub, xRadius: 2.5, yRadius: 2.5).fill()
+            TB.emerald.setFill()
+            NSBezierPath(ovalIn: NSRect(x: mid - 1.5, y: y - 1.5, width: 3, height: 3)).fill()
+
+            // Directional arrowhead into model
+            let arr = NSBezierPath()
+            arr.move(to: NSPoint(x: x1 - 4, y: y - 2.5))
+            arr.line(to: NSPoint(x: x1, y: y))
+            arr.line(to: NSPoint(x: x1 - 4, y: y + 2.5))
+            arr.close()
+            TB.accentText.setFill()
+            arr.fill()
         }
-        TB.emerald.setFill(); NSBezierPath(ovalIn: NSRect(x: (x0 + x1) / 2 - 2.5, y: y - 2.5, width: 5, height: 5)).fill()
-        mt.draw(at: NSPoint(x: bounds.width - mt.size().width, y: y - mt.size().height / 2))
+        mt.draw(with: NSRect(x: bounds.width - pad - right, y: y - mt.size().height / 2, width: right, height: mt.size().height),
+                options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
     }
 }
 
@@ -5767,24 +5943,25 @@ final class StatusStripView: NSView {
     private var trailingAccessory: NSView?
     func setFlow(app: String?, model: String?) {
         guard TB.enhanced, let app, let model, !app.isEmpty else { flow.isHidden = true; return }
-        flow.app = app; flow.model = String(model.prefix(18)); flow.isHidden = false
+        let short = AppDelegate.shortModelName(model)
+        flow.app = app; flow.model = short.count > 15 ? String(short.prefix(14)) + "…" : short; flow.isHidden = false
     }
     enum State { case healthy, reconnecting, attention }
     private(set) var label: NSTextField!
     private(set) var state: State = .healthy
     private let dot = NSView()
     var onAttentionClick: (() -> Void)?
-    private lazy var heightC: NSLayoutConstraint = heightAnchor.constraint(equalToConstant: 18)
+    private lazy var heightC: NSLayoutConstraint = heightAnchor.constraint(equalToConstant: 24)
 
     /// Pins a small accessory (the Refresh icon) to the trailing edge of the status line.
     func attachTrailing(_ v: NSView) {
         v.translatesAutoresizingMaskIntoConstraints = false
         addSubview(v)
-        heightC.constant = 24
+        heightC.constant = 32
         trailingAccessory = v
         NSLayoutConstraint.activate([
-            flow.trailingAnchor.constraint(equalTo: v.leadingAnchor, constant: -10),
-            v.trailingAnchor.constraint(equalTo: trailingAnchor),
+            flow.trailingAnchor.constraint(equalTo: v.leadingAnchor, constant: -6),
+            v.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
             v.centerYAnchor.constraint(equalTo: centerYAnchor),
             label.trailingAnchor.constraint(lessThanOrEqualTo: v.leadingAnchor, constant: -8),
         ])
@@ -5793,6 +5970,11 @@ final class StatusStripView: NSView {
     init() {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
+        wantsLayer = true
+        layer?.cornerRadius = TB.isLiteLLM ? 8 : 7
+        layer?.backgroundColor = TB.card.cgColor
+        layer?.borderWidth = TB.isLiteLLM ? 0 : 1
+        layer?.borderColor = TB.line.cgColor
         dot.translatesAutoresizingMaskIntoConstraints = false
         dot.wantsLayer = true
         dot.layer?.cornerRadius = 3.5
@@ -5804,17 +5986,18 @@ final class StatusStripView: NSView {
         addSubview(dot)
         addSubview(label)
         flow.translatesAutoresizingMaskIntoConstraints = false
+        flow.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
         flow.isHidden = true
         addSubview(flow)
         NSLayoutConstraint.activate([
             flow.centerYAnchor.constraint(equalTo: centerYAnchor),
-            flow.leadingAnchor.constraint(greaterThanOrEqualTo: label.trailingAnchor, constant: 10),
-            dot.leadingAnchor.constraint(equalTo: leadingAnchor),
+            flow.leadingAnchor.constraint(greaterThanOrEqualTo: label.trailingAnchor, constant: 8),
+            dot.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
             dot.centerYAnchor.constraint(equalTo: centerYAnchor),
             dot.widthAnchor.constraint(equalToConstant: 7),
             dot.heightAnchor.constraint(equalToConstant: 7),
             label.leadingAnchor.constraint(equalTo: dot.trailingAnchor, constant: 7),
-            label.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor),
+            label.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -10),
             label.centerYAnchor.constraint(equalTo: centerYAnchor),
             heightC,
         ])
@@ -6074,7 +6257,7 @@ final class PopoverViewController: NSViewController {
         let overlay = NSView()
         overlay.wantsLayer = true
         overlay.translatesAutoresizingMaskIntoConstraints = false
-        overlay.layer?.backgroundColor = TB.overlay.cgColor
+        overlay.layer?.backgroundColor = (TB.isLiteLLM ? (TB.isLight ? TB.hex(0xf6f8fc) : TB.hex(0x080809)) : TB.overlay).cgColor
         overlay.layer?.cornerRadius = TB.isLiteLLM ? 8 : 10
         overlay.layer?.borderWidth = 1
         overlay.layer?.borderColor = TB.line.cgColor
@@ -6089,7 +6272,7 @@ final class PopoverViewController: NSViewController {
         stack = NSStackView()
         stack.orientation = .vertical
         stack.alignment = .width
-        stack.spacing = 10
+        stack.spacing = 12
         stack.translatesAutoresizingMaskIntoConstraints = false
         effect.addSubview(stack)
         NSLayoutConstraint.activate([
@@ -6112,7 +6295,7 @@ final class PopoverViewController: NSViewController {
 
     private func buildHeader() {
         let bolt = BoltView(size: 13)
-        brandLabel = TB.label("TokenBurn", size: 14, color: TB.ink, weight: .bold)
+        brandLabel = TB.label("TokenBurn", size: 16, color: TB.ink, weight: .bold)
         ratePill = TB.label("", size: 11, color: TB.ink, weight: .semibold, mono: true)
         ratePill.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         periodBar = SegmentedPeriodBar()
@@ -6140,12 +6323,13 @@ final class PopoverViewController: NSViewController {
         refreshButton = PillButton(title: "Refresh", fill: .clear, ink: TB.muted,
                                    hoverFill: TB.hoverFill, pressedFill: TB.pressedFill,
                                    corner: 6, height: 22, hoverInk: TB.ink,
-                                   symbol: "arrow.clockwise", iconWidth: 28,
+                                   symbol: "arrow.clockwise", iconWidth: 26,
                                    axLabel: "Refresh Now")
+        refreshButton.layer?.borderWidth = 0
         refreshButton.toolTip = "Refresh now  ⌘R"
         refreshButton.onPress = { [weak self] in self?.onRefresh?() }
         statusStrip.attachTrailing(refreshButton)
-        stack.addArrangedSubview(statusStrip)
+        if !TB.isLiteLLM { stack.addArrangedSubview(statusStrip) }
         deepWarning = WarningBannerView()
         stack.addArrangedSubview(deepWarning)
         baseWarning = WarningBannerView()
@@ -6153,12 +6337,16 @@ final class PopoverViewController: NSViewController {
     }
 
     private func buildFooter() {
-        let c: CGFloat = TB.isLiteLLM ? 7 : 8
+        let c: CGFloat = TB.isLiteLLM ? 8 : 8
         dashboardButton = PillButton(title: "Expand Dashboard",
-                                     fill: TB.card, ink: TB.ink,
-                                     hoverFill: TB.hoverFill, pressedFill: TB.pressedFill,
-                                     corner: c, height: 32, symbol: "arrow.up.left.and.arrow.down.right", iconWidth: 34,
+                                     fill: TB.accent, ink: TB.accentInk,
+                                     hoverFill: TB.accentHover, pressedFill: TB.accentPress,
+                                     corner: c, height: 32,
+                                     keyHint: "⌘D",
+                                     hintColor: TB.accentInk.withAlphaComponent(0.86),
                                      axLabel: "Open Dashboard…")
+        dashboardButton.layer?.borderColor = TB.accentBorder.cgColor
+        dashboardButton.setContentHuggingPriority(.init(1), for: .horizontal)
         dashboardButton.toolTip = "Expand Dashboard  ⌘D"
         dashboardButton.onPress = { [weak self] in self?.onDashboard?() }
         copyButton = PillButton(title: "Copy", fill: TB.card, ink: TB.ink,
@@ -6185,12 +6373,21 @@ final class PopoverViewController: NSViewController {
                                 axLabel: "More actions")
         moreButton.toolTip = "More actions"
         moreButton.onPress = { [weak self] in self?.showMoreMenu() }
-        let bar = NSStackView(views: [TB.spacer(), dashboardButton, copyButton, islandButton, prefsButton, moreButton, TB.spacer()])
+        let bar = NSStackView(views: [dashboardButton, copyButton, islandButton, prefsButton, moreButton])
         bar.orientation = .horizontal
         bar.alignment = .centerY
         bar.distribution = .fill
         bar.spacing = 6
-        stack.addArrangedSubview(bar)
+        if TB.isLiteLLM {
+            let tray = CardView(edge: 6, spacing: 5)
+            for row in [statusStrip as NSView, bar] {
+                tray.stack.addArrangedSubview(row)
+                row.widthAnchor.constraint(equalTo: tray.stack.widthAnchor).isActive = true
+            }
+            stack.addArrangedSubview(tray)
+        } else {
+            stack.addArrangedSubview(bar)
+        }
     }
 
     /// The "⋯" overflow menu: Export CSV… and Quit (⌘Q still works from the keyboard).
@@ -6454,6 +6651,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// down cleanly at terminate instead of leaking the registration.
     private var wakeObserver: NSObjectProtocol?
     private var a11yObserver: NSObjectProtocol?
+    private var iconObserver: NSObjectProtocol?
     private enum BarState { case offline, waiting, streaming, average, idle }
     private var barState: BarState = .idle
     private var pendingState: BarState?
@@ -6738,6 +6936,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ) { [weak self] _ in
             self?.island.handleScreenChange()
         }
+        iconObserver = NotificationCenter.default.addObserver(
+            forName: .tokenBurnIconsDidChange, object: nil, queue: .main
+        ) { [weak self] _ in
+            guard let self else { return }
+            let rates = self.liveRates(window: self.windowSpan())
+            if self.popoverOpen {
+                self.popoverController.content.update(self.popoverDisplay(rates))
+            }
+            self.island.refreshDisplay()
+            self.dashboardWindow.reloadIfOpen()
+        }
         // Built-in dashboard: loopback-only HTTP server for the local web view.
         // Never started in CLI modes (--once, --once-fast, --export-csv).
         if !Config.isCLIMode { dashboard.start() }
@@ -6844,7 +7053,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let rangeLocal = chart.localBuckets.reduce(0, +)
         var metrics: [(String, NSColor?)] = []
         if chart.rangeSpend > 0 && !proxyBillsNothing {
-            metrics.append(("\(money(chart.rangeSpend)) burned", nil))
+            metrics.append(("\(money(chart.rangeSpend)) burned", TB.isLiteLLM ? TB.accentText : nil))
         }
         if chart.rangeReqs > 0 {
             metrics.append(("\(bigFmt(chart.rangeReqs)) reqs", nil))
@@ -6978,7 +7187,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return out
     }
 
-    private struct OpenAppSpec {
+    struct OpenAppSpec {
         let bundleID: String
         let name: String
         let linked: [String]
@@ -6998,6 +7207,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         .init(bundleID: "com.todesktop.230313mzl4w4u92", name: "Cursor", linked: ["Cursor"], mode: "proxy"),
         .init(bundleID: "com.openai.codex", name: "Codex", linked: ["Codex"], mode: "local-db"),
         .init(bundleID: "com.anthropic.claudefordesktop", name: "Claude", linked: ["Claude Code", "Claude"], mode: "proxy+local"),
+        .init(bundleID: "com.nousresearch.hermes", name: "Hermes", linked: ["Hermes (local)"], mode: "proxy"),
+        .init(bundleID: "com.google.GeminiMacOS", name: "Gemini", linked: [], mode: "cloud-only"),
         .init(bundleID: "com.ollama.ollama", name: "Ollama", linked: ["Ollama"], mode: "local"),
     ]
     private static var userAppsCache: (path: String, mtime: Date?, specs: [OpenAppSpec])?
@@ -7005,7 +7216,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Resolves built-in watched apps merged with optional user JSON overrides at
     /// `~/Library/Application Support/TokenBurn/apps.json` or `~/.config/tokenburn/apps.json`.
     /// Entries with matching `bundleID` replace built-in entries; `"disabled": true` hides one.
-    private static var openAppSpecs: [OpenAppSpec] {
+    static var openAppSpecs: [OpenAppSpec] {
         let candidates = [
             Config.appSupportDir.appendingPathComponent("TokenBurn/apps.json").path,
             Config.homeDir + "/.config/tokenburn/apps.json",
@@ -7057,6 +7268,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 if let st = rec?.bySource?[name] { todayTokens += st.t; todaySpend += st.s }
             }
             out.append(["name": spec.name,
+                        "bundleID": spec.bundleID,
                         "running": isRunning,
                         "streaming": liveTokens / window.span > 0,
                         "tokPerSec": liveOut / window.span,
@@ -7595,6 +7807,2064 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
+// MARK: - Shared Local Icon Library & Safe Custom Importer
+
+extension Notification.Name {
+    static let tokenBurnIconsDidChange = Notification.Name("TokenBurnIconsDidChange")
+}
+
+enum IconResolutionSource: String, Equatable {
+    case userCustomImage = "User Image"
+    case userLibraryPin = "Pinned Library"
+    case userInstalledApp = "Pinned App"
+    case bundledAsset = "Bundled Library"
+    case installedApp = "Installed macOS App"
+    case providerFamily = "Model Family"
+    case categorySymbol = "Category Symbol"
+    case monogram = "Monogram"
+}
+
+enum IconImportError: LocalizedError, Equatable {
+    case missingOrNotRegularFile
+    case emptyFile
+    case fileTooLarge(Int)
+    case unsupportedFormat(String)
+    case unsafeSVG(String)
+    case invalidDimensions(Int, Int)
+    case decodeFailed(String)
+    case writeFailed(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .missingOrNotRegularFile:
+            return "Selected item is missing or is not a regular image file."
+        case .emptyFile:
+            return "Image file is empty."
+        case .fileTooLarge(let bytes):
+            return "Image file exceeds the 8 MB limit (\(bytes / 1024) KB)."
+        case .unsupportedFormat(let detail):
+            return "Unsupported image format (\(detail)). Choose PNG, JPEG, ICNS, WebP, or a safe local SVG."
+        case .unsafeSVG(let reason):
+            return "Rejected SVG for safety: \(reason)."
+        case .invalidDimensions(let w, let h):
+            return "Image dimensions \(w)×\(h) are outside the allowed 8×8 to 4096×4096 range."
+        case .decodeFailed(let detail):
+            return "Could not decode image data (\(detail))."
+        case .writeFailed(let detail):
+            return "Could not save normalized icon (\(detail))."
+        }
+    }
+}
+
+enum IconImporter {
+    static let maxRasterBytes = 8 * 1024 * 1024
+    static let maxSVGBytes = 512 * 1024
+    static let minDimension = 8
+    static let maxDimension = 4096
+    static let maxPixels = 16_777_216
+    static let normalizedSize = 128
+
+    /// Validates, safely decodes without scripts or network access, normalizes to a
+    /// 128×128 transparent square sRGB PNG with aspect-fit padding, and writes atomically
+    /// to `destDir` under a stable generated filename (`custom-<slug>-<sha12>.png`).
+    /// Never modifies or overwrites the source file.
+    static func importAndNormalize(from sourceURL: URL, targetSlug: String, into destDir: URL) throws -> (filename: String, pngData: Data, image: NSImage) {
+        let values = try? sourceURL.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
+        guard values?.isRegularFile == true else {
+            throw IconImportError.missingOrNotRegularFile
+        }
+        if let fsz = values?.fileSize {
+            if fsz == 0 { throw IconImportError.emptyFile }
+            if fsz > maxRasterBytes { throw IconImportError.fileTooLarge(fsz) }
+        }
+        let rawData: Data
+        do {
+            rawData = try Data(contentsOf: sourceURL, options: [.mappedIfSafe])
+        } catch {
+            throw IconImportError.missingOrNotRegularFile
+        }
+        guard !rawData.isEmpty else { throw IconImportError.emptyFile }
+        guard rawData.count <= maxRasterBytes else { throw IconImportError.fileTooLarge(rawData.count) }
+
+        let ext = sourceURL.pathExtension.lowercased()
+        let cgImage = try decodeBoundedImage(data: rawData, ext: ext)
+        let pngData = try renderNormalizedSRGBPNG(from: cgImage, paddingInset: 8)
+        guard let nsImg = NSImage(data: pngData) else {
+            throw IconImportError.decodeFailed("normalized PNG verification failed")
+        }
+        nsImg.size = NSSize(width: normalizedSize, height: normalizedSize)
+
+        let slug = sanitizeSlug(targetSlug)
+        let digest = SHA256.hash(data: pngData).compactMap { String(format: "%02x", $0) }.joined()
+        let sha12 = String(digest.prefix(12))
+        let filename = "custom-\(slug)-\(sha12).png"
+
+        let fm = FileManager.default
+        do {
+            try fm.createDirectory(at: destDir, withIntermediateDirectories: true,
+                                   attributes: [.posixPermissions: 0o700])
+            let outURL = destDir.appendingPathComponent(filename, isDirectory: false)
+            try pngData.write(to: outURL, options: [.atomic])
+            try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: outURL.path)
+        } catch {
+            throw IconImportError.writeFailed(error.localizedDescription)
+        }
+        return (filename, pngData, nsImg)
+    }
+
+    static func sanitizeSlug(_ raw: String) -> String {
+        var chars: [Character] = []
+        var lastDash = true
+        for ch in raw.lowercased() {
+            if ch.isASCII && (ch.isLetter || ch.isNumber) {
+                chars.append(ch)
+                lastDash = false
+            } else if !lastDash {
+                chars.append("-")
+                lastDash = true
+            }
+            if chars.count >= 40 { break }
+        }
+        while chars.last == "-" { chars.removeLast() }
+        return chars.isEmpty ? "app" : String(chars)
+    }
+
+    static func renderNormalizedSRGBPNG(from cg: CGImage, paddingInset: CGFloat = 8) throws -> Data {
+        let N = normalizedSize
+        guard let srgb = CGColorSpace(name: CGColorSpace.sRGB),
+              let ctx = CGContext(data: nil, width: N, height: N,
+                                  bitsPerComponent: 8, bytesPerRow: 0, space: srgb,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
+            throw IconImportError.decodeFailed("sRGB context unavailable")
+        }
+        ctx.interpolationQuality = .high
+        let box = CGFloat(N) - 2 * paddingInset
+        let sw = CGFloat(cg.width), sh = CGFloat(cg.height)
+        let scale = min(box / max(sw, 1), box / max(sh, 1))
+        let dw = sw * scale, dh = sh * scale
+        let dst = CGRect(x: (CGFloat(N) - dw) / 2, y: (CGFloat(N) - dh) / 2, width: dw, height: dh)
+        ctx.draw(cg, in: dst)
+        guard let outCG = ctx.makeImage() else {
+            throw IconImportError.decodeFailed("context makeImage failed")
+        }
+        let rep = NSBitmapImageRep(cgImage: outCG)
+        rep.size = NSSize(width: N, height: N)
+        guard let png = rep.representation(using: .png, properties: [:]) else {
+            throw IconImportError.decodeFailed("PNG encoding failed")
+        }
+        return png
+    }
+
+    static func normalizeNSImageToSRGBPNG(_ img: NSImage, paddingInset: CGFloat = 6) -> (Data, NSImage)? {
+        let N = normalizedSize
+        guard let srgb = CGColorSpace(name: CGColorSpace.sRGB),
+              let ctx = CGContext(data: nil, width: N, height: N,
+                                  bitsPerComponent: 8, bytesPerRow: 0, space: srgb,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
+            return nil
+        }
+        ctx.interpolationQuality = .high
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
+        let box = CGFloat(N) - 2 * paddingInset
+        let sz = img.size.width > 0 && img.size.height > 0 ? img.size : NSSize(width: box, height: box)
+        let scale = min(box / sz.width, box / sz.height)
+        let dw = sz.width * scale, dh = sz.height * scale
+        img.draw(in: NSRect(x: (CGFloat(N) - dw) / 2, y: (CGFloat(N) - dh) / 2, width: dw, height: dh),
+                 from: .zero, operation: .sourceOver, fraction: 1.0)
+        NSGraphicsContext.restoreGraphicsState()
+        guard let outCG = ctx.makeImage() else { return nil }
+        let rep = NSBitmapImageRep(cgImage: outCG)
+        rep.size = NSSize(width: N, height: N)
+        guard let png = rep.representation(using: .png, properties: [:]),
+              let outImg = NSImage(data: png) else { return nil }
+        outImg.size = NSSize(width: N, height: N)
+        return (png, outImg)
+    }
+
+    private enum DetectedKind { case png, jpeg, icns, webp, svg }
+
+    private static func detectFormat(data: Data, ext: String) throws -> DetectedKind {
+        let bytes = [UInt8](data.prefix(64))
+        if bytes.count >= 8 && Array(bytes.prefix(8)) == [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A] {
+            return .png
+        }
+        if bytes.count >= 3 && bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF {
+            return .jpeg
+        }
+        if bytes.count >= 4 && Array(bytes.prefix(4)) == [0x69, 0x63, 0x6E, 0x73] {
+            return .icns
+        }
+        if bytes.count >= 12 && Array(bytes[0..<4]) == [0x52, 0x49, 0x46, 0x46]
+            && Array(bytes[8..<12]) == [0x57, 0x45, 0x42, 0x50] {
+            return .webp
+        }
+        // Check if text XML/SVG
+        let head = String(data: data.prefix(1024), encoding: .utf8)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased() ?? ""
+        if ext == "svg" || head.hasPrefix("<svg") || (head.hasPrefix("<?xml") && head.contains("<svg")) {
+            return .svg
+        }
+        throw IconImportError.unsupportedFormat(ext.isEmpty ? "unknown header" : ".\(ext)")
+    }
+
+    private static func decodeBoundedImage(data: Data, ext: String) throws -> CGImage {
+        let kind = try detectFormat(data: data, ext: ext)
+        if kind == .svg {
+            return try decodeSafeLocalSVG(data: data)
+        }
+        let opts: [CFString: Any] = [kCGImageSourceShouldCache: false]
+        guard let src = CGImageSourceCreateWithData(data as CFData, opts as CFDictionary) else {
+            throw IconImportError.decodeFailed("ImageIO could not open header")
+        }
+        if let uti = CGImageSourceGetType(src) as String? {
+            let allowedUTIs: Set<String> = [
+                UTType.png.identifier,
+                UTType.jpeg.identifier,
+                UTType.icns.identifier,
+                UTType.webP.identifier,
+                "org.webmproject.webp",
+                "public.webp"
+            ]
+            if !allowedUTIs.contains(uti) {
+                throw IconImportError.unsupportedFormat(uti)
+            }
+        }
+        let count = CGImageSourceGetCount(src)
+        guard count > 0 else {
+            throw IconImportError.decodeFailed("no image frames present")
+        }
+
+        // Pick best bounded representation (for multi-rep .icns, prefer largest <= 1024 within bounds).
+        var chosenIdx: Int?
+        var chosenArea = -1
+        var sawOutOfRange: (Int, Int)?
+        for i in 0..<count {
+            guard let props = CGImageSourceCopyPropertiesAtIndex(src, i, nil) as? [CFString: Any],
+                  let w = props[kCGImagePropertyPixelWidth] as? Int,
+                  let h = props[kCGImagePropertyPixelHeight] as? Int else { continue }
+            if w < minDimension || h < minDimension || w > maxDimension || h > maxDimension || w * h > maxPixels {
+                sawOutOfRange = (w, h)
+                continue
+            }
+            let area = w * h
+            // Prefer crisp icon sizes up to 1024x1024 for ICNS, or largest valid frame
+            if chosenIdx == nil || (w <= 1024 && h <= 1024 && area > chosenArea) || (chosenArea > 1024 * 1024 && area < chosenArea) {
+                chosenIdx = i
+                chosenArea = area
+            }
+        }
+        guard let idx = chosenIdx else {
+            if let bad = sawOutOfRange {
+                throw IconImportError.invalidDimensions(bad.0, bad.1)
+            }
+            throw IconImportError.decodeFailed("missing pixel dimensions")
+        }
+        let thumbOpts: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: 512,
+            kCGImageSourceShouldCacheImmediately: true
+        ]
+        if let thumb = CGImageSourceCreateThumbnailAtIndex(src, idx, thumbOpts as CFDictionary) {
+            return thumb
+        }
+        if let cg = CGImageSourceCreateImageAtIndex(src, idx, nil) {
+            return cg
+        }
+        throw IconImportError.decodeFailed("corrupt pixel stream")
+    }
+
+    /// Strict offline SVG validator and CoreGraphics vector rasterizer.
+    /// Rejects DTD/XXE entities, scripts, event attributes, foreignObject, external URLs,
+    /// CSS @import, and unbounded viewBox/dimensions. Never invokes WebKit or network I/O.
+    private static func decodeSafeLocalSVG(data: Data) throws -> CGImage {
+        if data.count > maxSVGBytes {
+            throw IconImportError.fileTooLarge(data.count)
+        }
+        guard !data.contains(0), let rawText = String(data: data, encoding: .utf8) else {
+            throw IconImportError.unsafeSVG("invalid UTF-8 encoding")
+        }
+        let lower = rawText.lowercased()
+        guard lower.contains("<svg") && lower.contains("</svg>") else {
+            throw IconImportError.unsafeSVG("missing <svg> root element")
+        }
+        // Reject DTDs, entity expansion, scripts, active tags, and external references.
+        let forbiddenSubstrings: [(token: String, reason: String)] = [
+            ("<!doctype", "DOCTYPE declarations are not allowed"),
+            ("<!entity", "XML entity declarations are not allowed"),
+            ("<script", "script elements are not allowed"),
+            ("javascript:", "javascript: URIs are not allowed"),
+            ("vbscript:", "vbscript: URIs are not allowed"),
+            ("data:text/html", "HTML data URIs are not allowed"),
+            ("data:image/svg", "nested SVG data URIs are not allowed"),
+            ("<foreignobject", "foreignObject elements are not allowed"),
+            ("<iframe", "iframe elements are not allowed"),
+            ("<embed", "embed elements are not allowed"),
+            ("<object", "object elements are not allowed"),
+            ("<audio", "audio elements are not allowed"),
+            ("<video", "video elements are not allowed"),
+            ("<link", "external link elements are not allowed"),
+            ("@import", "CSS @import rules are not allowed"),
+            ("http://", "external HTTP URLs are not allowed"),
+            ("https://", "external HTTPS URLs are not allowed"),
+            ("ftp://", "external FTP URLs are not allowed"),
+            ("file://", "local file:// URIs are not allowed"),
+        ]
+        // Strip standard xmlns="http://www.w3.org/..." namespace declarations before checking URLs
+        let withoutStandardXMLNS = lower
+            .replacingOccurrences(of: "http://www.w3.org/2000/svg", with: "")
+            .replacingOccurrences(of: "https://www.w3.org/2000/svg", with: "")
+            .replacingOccurrences(of: "http://www.w3.org/1999/xlink", with: "")
+            .replacingOccurrences(of: "https://www.w3.org/1999/xlink", with: "")
+            .replacingOccurrences(of: "http://purl.org/dc/elements/1.1/", with: "")
+            .replacingOccurrences(of: "http://creativecommons.org/ns#", with: "")
+            .replacingOccurrences(of: "http://www.w3.org/1999/02/22-rdf-syntax-ns#", with: "")
+        for rule in forbiddenSubstrings {
+            if withoutStandardXMLNS.contains(rule.token) {
+                throw IconImportError.unsafeSVG(rule.reason)
+            }
+        }
+        // Reject protocol-relative URLs (e.g. href="//evil.com" or url(//evil.com))
+        if withoutStandardXMLNS.range(of: #"(?:href|src|url\s*\()\s*['"]?//"#, options: .regularExpression) != nil {
+            throw IconImportError.unsafeSVG("protocol-relative external URLs are not allowed")
+        }
+        // Reject any inline event handler attributes (onload=, onerror=, onclick=, onbegin=, etc.)
+        if withoutStandardXMLNS.range(of: #"[\s<]on[a-z]+\s*="#, options: .regularExpression) != nil {
+            throw IconImportError.unsafeSVG("event handler attributes are not allowed")
+        }
+        // Reject encoded script/entity smuggling inside attributes (&#x...; / &#...;)
+        if withoutStandardXMLNS.range(of: #"&#x?[0-9a-f]+;"#, options: .regularExpression) != nil {
+            throw IconImportError.unsafeSVG("numeric character entities in SVG are not allowed")
+        }
+        // Validate explicit root <svg> width / height / viewBox bounds if specified
+        if let svgTagRange = withoutStandardXMLNS.range(of: #"<svg\b[^>]*>"#, options: .regularExpression) {
+            let tag = String(withoutStandardXMLNS[svgTagRange])
+            for attrName in ["width", "height"] {
+                if let r = tag.range(of: "\\b\(attrName)\\s*=\\s*['\"]([^'\"]+)['\"]", options: .regularExpression) {
+                    let kv = String(tag[r])
+                    if !kv.contains("%"),
+                       let numR = kv.range(of: #"[0-9]+(?:\.[0-9]+)?"#, options: .regularExpression),
+                       let val = Double(kv[numR]) {
+                        if val < 1 || val > Double(maxDimension) {
+                            throw IconImportError.invalidDimensions(Int(val), Int(val))
+                        }
+                    }
+                }
+            }
+            if let vbR = tag.range(of: #"viewbox\s*=\s*['"]([^'"]+)['"]"#, options: .regularExpression) {
+                let vbStr = String(tag[vbR])
+                if let q1 = vbStr.firstIndex(where: { $0 == "'" || $0 == "\"" }),
+                   let q2 = vbStr.lastIndex(where: { $0 == "'" || $0 == "\"" }), q1 < q2 {
+                    let inner = vbStr[vbStr.index(after: q1)..<q2]
+                    let nums = inner.split(whereSeparator: { $0 == " " || $0 == "," || $0 == "\t" }).compactMap { Double($0) }
+                    if nums.count == 4 {
+                        let vw = nums[2], vh = nums[3]
+                        if vw <= 0 || vh <= 0 || vw > Double(maxDimension) || vh > Double(maxDimension) {
+                            throw IconImportError.invalidDimensions(Int(vw), Int(vh))
+                        }
+                    }
+                }
+            }
+        }
+
+        // Offline CoreGraphics / AppKit NSImage rasterization (no WebKit, no JS, no network)
+        guard let img = NSImage(data: data), img.isValid,
+              img.size.width > 0, img.size.height > 0 else {
+            throw IconImportError.decodeFailed("SVG vector decode failed")
+        }
+        let targetSide = 256
+        guard let srgb = CGColorSpace(name: CGColorSpace.sRGB),
+              let ctx = CGContext(data: nil, width: targetSide, height: targetSide,
+                                  bitsPerComponent: 8, bytesPerRow: 0, space: srgb,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
+            throw IconImportError.decodeFailed("SVG raster context failed")
+        }
+        ctx.interpolationQuality = .high
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
+        let sw = img.size.width, sh = img.size.height
+        let scale = min(CGFloat(targetSide) / sw, CGFloat(targetSide) / sh)
+        let dw = sw * scale, dh = sh * scale
+        img.draw(in: NSRect(x: (CGFloat(targetSide) - dw) / 2, y: (CGFloat(targetSide) - dh) / 2, width: dw, height: dh),
+                 from: .zero, operation: .sourceOver, fraction: 1.0)
+        NSGraphicsContext.restoreGraphicsState()
+        guard let cg = ctx.makeImage() else {
+            throw IconImportError.decodeFailed("SVG raster image empty")
+        }
+        return cg
+    }
+}
+
+final class AppIconLibrary {
+    static let shared = AppIconLibrary()
+
+    struct Provenance: Equatable {
+        let source: String
+        let upstream: String
+        let license: String
+    }
+
+    struct ManifestEntry: Equatable {
+        let id: String
+        let displayName: String
+        let category: String
+        let bundleIDs: [String]
+        let aliases: [String]
+        let modelPrefixes: [String]
+        let asset: String?
+        let provenance: Provenance
+    }
+
+    struct CategorySpec: Equatable {
+        let id: String
+        let displayName: String
+        let asset: String
+        let provenance: Provenance
+    }
+
+    enum OverrideMode: String {
+        case custom
+        case library
+        case installed
+    }
+
+    struct UserOverride: Equatable {
+        let mode: OverrideMode
+        let value: String
+        let updatedAt: Int
+    }
+
+    struct ResolvedIcon {
+        let image: NSImage?
+        let pngData: Data?
+        let monogram: String
+        let source: IconResolutionSource
+        let canonicalID: String?
+        let displayName: String
+        let category: String
+        let provenance: String
+    }
+
+    enum LookupRole: String {
+        case client
+        case proxy
+        case provider
+    }
+
+    private let lock = NSLock()
+    private var loadedIconsDir = ""
+    private var loadedSupportPath = ""
+    private var entriesByID: [String: ManifestEntry] = [:]
+    private var orderedEntries: [ManifestEntry] = []
+    private var categoriesByID: [String: CategorySpec] = [:]
+    private var bundleToID: [String: String] = [:]
+    private var aliasToID: [String: String] = [:]
+    private var overrides: [String: UserOverride] = [:]
+
+    private var assetImageCache: [String: (NSImage, Data)] = [:]
+    private var missingAssets: Set<String> = []
+    private var installedBundleCache: [String: (NSImage, Data)] = [:]
+    private var missingInstalledBundles: Set<String> = []
+    private var customFileCache: [String: (NSImage, Data)] = [:]
+    private var resolvedCache: [String: ResolvedIcon] = [:]
+    private var monogramPNGCache: [String: Data] = [:]
+    private var _revision: Int = 1
+
+    var revision: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return _revision
+    }
+
+    private init() {
+        lock.lock()
+        ensureLoadedLocked()
+        lock.unlock()
+    }
+
+    static func bundledIconsDirectory() -> String {
+        if let env = ProcessInfo.processInfo.environment["TOKENBURN_ICONS_DIR"], !env.isEmpty {
+            return env
+        }
+        let execDir = (CommandLine.arguments.first as NSString?)?.deletingLastPathComponent
+        let candidates = [
+            Bundle.main.resourcePath.map { "\($0)/icons" },
+            execDir.map { "\($0)/../Resources/icons" },
+            FileManager.default.currentDirectoryPath + "/icons"
+        ].compactMap { $0 }
+        let fm = FileManager.default
+        for c in candidates where fm.fileExists(atPath: c + "/manifest.json") || fm.fileExists(atPath: c + "/grokbot.png") {
+            return c
+        }
+        return candidates.first ?? (FileManager.default.currentDirectoryPath + "/icons")
+    }
+
+    static var userSupportRoot: URL {
+        Config.appSupportDir.appendingPathComponent("TokenBurn", isDirectory: true)
+    }
+    static var userIconsDirectory: URL {
+        userSupportRoot.appendingPathComponent("icons", isDirectory: true)
+    }
+    static var overridesFileURL: URL {
+        userSupportRoot.appendingPathComponent("icon-overrides.json", isDirectory: false)
+    }
+
+    static func normalizeKey(_ raw: String) -> String {
+        var out: [Character] = []
+        var prevSpace = true
+        for ch in raw.lowercased().trimmingCharacters(in: .whitespacesAndNewlines) {
+            if ch.isLetter || ch.isNumber {
+                out.append(ch)
+                prevSpace = false
+            } else if !prevSpace {
+                out.append(" ")
+                prevSpace = true
+            }
+        }
+        while out.last == " " { out.removeLast() }
+        return String(out)
+    }
+
+    static func deterministicMonogram(for raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "?" }
+        let words = normalizeKey(trimmed).split(separator: " ")
+        if words.count >= 2, let c0 = words[0].first, let c1 = words[1].first {
+            return String([c0, c1]).uppercased()
+        }
+        if let w = words.first, !w.isEmpty {
+            return String(w.prefix(2)).uppercased()
+        }
+        return String(trimmed.prefix(1)).uppercased()
+    }
+
+    /// Deterministic per-app phase offset in [0, 2π) so concurrent streaming badges pulse independently.
+    static func pulsePhaseOffset(for identity: String) -> CGFloat {
+        var hash: UInt64 = 1469598103934665603
+        for b in identity.lowercased().utf8 {
+            hash ^= UInt64(b)
+            hash &*= 1099511628211
+        }
+        return CGFloat(hash % 6283) / 1000.0
+    }
+
+    /// Deterministic CoreAnimation timeOffset in [0, 1.9) seconds for Popover CABasicAnimation rings.
+    static func pulseTimeOffset(for identity: String) -> CFTimeInterval {
+        Double(pulsePhaseOffset(for: identity)) / (2.0 * .pi) * 1.9
+    }
+
+    static func isGrok(name: String, bundleID: String? = nil) -> Bool {
+        if let b = bundleID?.lowercased(), b == "com.anysphere.sand" { return true }
+        let id = shared.canonicalIdentityID(name: name, bundleID: bundleID)
+        if id == "grokbot" { return true }
+        let n = normalizeKey(name)
+        return n == "grok" || n == "grok bot" || n == "grokbot"
+    }
+
+    func reload() {
+        lock.lock()
+        loadedIconsDir = ""
+        loadedSupportPath = ""
+        assetImageCache.removeAll()
+        missingAssets.removeAll()
+        installedBundleCache.removeAll()
+        missingInstalledBundles.removeAll()
+        customFileCache.removeAll()
+        resolvedCache.removeAll()
+        monogramPNGCache.removeAll()
+        ensureLoadedLocked()
+        _revision += 1
+        lock.unlock()
+        postDidChange()
+    }
+
+    func allManifestEntries() -> [ManifestEntry] {
+        lock.lock()
+        ensureLoadedLocked()
+        let copy = orderedEntries
+        lock.unlock()
+        return copy
+    }
+
+    func allCategories() -> [CategorySpec] {
+        lock.lock()
+        ensureLoadedLocked()
+        let order = ["agent", "proxy", "local-model", "api", "terminal", "unknown"]
+        let copy = order.compactMap { categoriesByID[$0] }
+        lock.unlock()
+        return copy
+    }
+
+    func currentOverrides() -> [String: UserOverride] {
+        lock.lock()
+        ensureLoadedLocked()
+        let copy = overrides
+        lock.unlock()
+        return copy
+    }
+
+    func overrideForTarget(name: String, bundleID: String? = nil) -> (key: String, override: UserOverride)? {
+        lock.lock()
+        defer { lock.unlock() }
+        ensureLoadedLocked()
+        for k in candidateOverrideKeysLocked(name: name, bundleID: bundleID) {
+            if let ov = overrides[k] { return (k, ov) }
+        }
+        return nil
+    }
+
+    /// Canonical target key for saving overrides so bundleID, manifest ID, and display name stay unified.
+    func primaryOverrideKey(name: String, bundleID: String? = nil) -> String {
+        lock.lock()
+        defer { lock.unlock() }
+        ensureLoadedLocked()
+        if let entry = matchManifestEntryLocked(name: name, bundleID: bundleID, role: .client) {
+            return entry.id
+        }
+        if let bid = bundleID?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !bid.isEmpty {
+            return bid
+        }
+        let n = Self.normalizeKey(name)
+        return n.isEmpty ? "unknown" : n
+    }
+
+    func canonicalIdentityID(name: String, bundleID: String? = nil, role: LookupRole = .client) -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        ensureLoadedLocked()
+        return matchManifestEntryLocked(name: name, bundleID: bundleID, role: role)?.id
+    }
+
+    // MARK: - Mutation APIs (User Overrides)
+
+    @discardableResult
+    func importCustomImage(from url: URL, forName name: String, bundleID: String? = nil) throws -> ResolvedIcon {
+        let key = primaryOverrideKey(name: name, bundleID: bundleID)
+        let imported = try IconImporter.importAndNormalize(from: url, targetSlug: key, into: Self.userIconsDirectory)
+        lock.lock()
+        ensureLoadedLocked()
+        let oldCustomFile: String? = {
+            if let prev = overrides[key], prev.mode == .custom, prev.value != imported.filename {
+                return prev.value
+            }
+            return nil
+        }()
+        for k in candidateOverrideKeysLocked(name: name, bundleID: bundleID) where k != key {
+            overrides.removeValue(forKey: k)
+        }
+        overrides[key] = UserOverride(mode: .custom, value: imported.filename, updatedAt: Int(Date().timeIntervalSince1970))
+        customFileCache[imported.filename] = (imported.image, imported.pngData)
+        try persistOverridesLocked()
+        resolvedCache.removeAll()
+        _revision += 1
+        lock.unlock()
+        if let old = oldCustomFile {
+            try? FileManager.default.removeItem(at: Self.userIconsDirectory.appendingPathComponent(old))
+        }
+        postDidChange()
+        return resolve(name: name, bundleID: bundleID)
+    }
+
+    func setLibraryOverride(_ libraryID: String, forName name: String, bundleID: String? = nil) throws {
+        let key = primaryOverrideKey(name: name, bundleID: bundleID)
+        lock.lock()
+        ensureLoadedLocked()
+        let oldCustomFile: String? = (overrides[key]?.mode == .custom) ? overrides[key]?.value : nil
+        for k in candidateOverrideKeysLocked(name: name, bundleID: bundleID) where k != key {
+            overrides.removeValue(forKey: k)
+        }
+        overrides[key] = UserOverride(mode: .library, value: libraryID, updatedAt: Int(Date().timeIntervalSince1970))
+        try persistOverridesLocked()
+        resolvedCache.removeAll()
+        _revision += 1
+        lock.unlock()
+        if let old = oldCustomFile {
+            try? FileManager.default.removeItem(at: Self.userIconsDirectory.appendingPathComponent(old))
+        }
+        postDidChange()
+    }
+
+    func setInstalledAppOverride(appURL: URL, forName name: String, bundleID: String? = nil) throws {
+        let pickedBundleID = Bundle(url: appURL)?.bundleIdentifier?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let icon = NSWorkspace.shared.icon(forFile: appURL.path)
+        guard let (pngData, normImg) = IconImporter.normalizeNSImageToSRGBPNG(icon, paddingInset: 4) else {
+            throw IconImportError.decodeFailed("could not render installed application icon")
+        }
+        let key = primaryOverrideKey(name: name, bundleID: bundleID)
+        if !pickedBundleID.isEmpty,
+           NSWorkspace.shared.urlForApplication(withBundleIdentifier: pickedBundleID) != nil {
+            lock.lock()
+            ensureLoadedLocked()
+            let oldCustomFile: String? = (overrides[key]?.mode == .custom) ? overrides[key]?.value : nil
+            for k in candidateOverrideKeysLocked(name: name, bundleID: bundleID) where k != key {
+                overrides.removeValue(forKey: k)
+            }
+            installedBundleCache[pickedBundleID.lowercased()] = (normImg, pngData)
+            missingInstalledBundles.remove(pickedBundleID.lowercased())
+            overrides[key] = UserOverride(mode: .installed, value: pickedBundleID, updatedAt: Int(Date().timeIntervalSince1970))
+            try persistOverridesLocked()
+            resolvedCache.removeAll()
+            _revision += 1
+            lock.unlock()
+            if let old = oldCustomFile {
+                try? FileManager.default.removeItem(at: Self.userIconsDirectory.appendingPathComponent(old))
+            }
+        } else {
+            // Unregistered .app bundle path: save normalized PNG into user icons dir so we never persist arbitrary paths!
+            let slug = IconImporter.sanitizeSlug(key)
+            let digest = SHA256.hash(data: pngData).compactMap { String(format: "%02x", $0) }.joined()
+            let filename = "custom-\(slug)-\(digest.prefix(12)).png"
+            let fm = FileManager.default
+            try fm.createDirectory(at: Self.userIconsDirectory, withIntermediateDirectories: true,
+                                   attributes: [.posixPermissions: 0o700])
+            let outURL = Self.userIconsDirectory.appendingPathComponent(filename)
+            try pngData.write(to: outURL, options: [.atomic])
+            try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: outURL.path)
+            lock.lock()
+            ensureLoadedLocked()
+            let oldCustomFile: String? = (overrides[key]?.mode == .custom && overrides[key]?.value != filename) ? overrides[key]?.value : nil
+            overrides[key] = UserOverride(mode: .custom, value: filename, updatedAt: Int(Date().timeIntervalSince1970))
+            customFileCache[filename] = (normImg, pngData)
+            try persistOverridesLocked()
+            resolvedCache.removeAll()
+            _revision += 1
+            lock.unlock()
+            if let old = oldCustomFile {
+                try? FileManager.default.removeItem(at: Self.userIconsDirectory.appendingPathComponent(old))
+            }
+        }
+        postDidChange()
+    }
+
+    func resetOverride(forName name: String, bundleID: String? = nil) throws {
+        let key = primaryOverrideKey(name: name, bundleID: bundleID)
+        lock.lock()
+        ensureLoadedLocked()
+        var customFilesToRemove: [String] = []
+        for k in Set([key] + candidateOverrideKeysLocked(name: name, bundleID: bundleID)) {
+            if let prev = overrides.removeValue(forKey: k), prev.mode == .custom {
+                customFilesToRemove.append(prev.value)
+                customFileCache.removeValue(forKey: prev.value)
+            }
+        }
+        try persistOverridesLocked()
+        resolvedCache.removeAll()
+        _revision += 1
+        lock.unlock()
+        for f in customFilesToRemove {
+            try? FileManager.default.removeItem(at: Self.userIconsDirectory.appendingPathComponent(f))
+        }
+        postDidChange()
+    }
+
+    // MARK: - Resolution Pipeline (5-Tier Cached)
+
+    /// Splits a composite route like "Factory → LiteLLM → Anthropic" into distinct
+    /// originating client, proxy, and model provider resolutions.
+    func resolveRoute(_ route: String) -> (client: ResolvedIcon, proxy: ResolvedIcon?, provider: ResolvedIcon?) {
+        let segments = Self.splitRouteSegments(route)
+        let clientSeg = segments.first ?? route
+        let client = resolve(name: clientSeg, role: .client)
+        if segments.count >= 3 {
+            let proxy = resolve(name: segments[1], role: .proxy)
+            let provider = resolve(name: segments[segments.count - 1], role: .provider)
+            return (client, proxy, provider)
+        } else if segments.count == 2 {
+            let second = resolve(name: segments[1], role: .provider)
+            return (client, nil, second)
+        }
+        return (client, nil, nil)
+    }
+
+    /// Resolves an application, proxy, or model provider strictly in order:
+    /// 1) User override -> 2) Bundled asset -> 3) Installed macOS app via NSWorkspace & bundle ID ->
+    /// 4) Unambiguous provider / model family -> 5) Original category symbol or deterministic monogram.
+    func resolve(name: String, bundleID: String? = nil, role: LookupRole = .client, categoryHint: String? = nil) -> ResolvedIcon {
+        let cleanBid = bundleID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let cacheKey = "\(role.rawValue)|\(cleanBid.lowercased())|\(name)|\(categoryHint ?? "")"
+        lock.lock()
+        defer { lock.unlock() }
+        ensureLoadedLocked()
+        if let hit = resolvedCache[cacheKey] {
+            return hit
+        }
+        let computed = computeResolutionLocked(name: name, bundleID: cleanBid.isEmpty ? nil : cleanBid, role: role, categoryHint: categoryHint)
+        resolvedCache[cacheKey] = computed
+        return computed
+    }
+
+    /// Returns cached 128×128 PNG bytes for HTTP `/api/icon` serving (rendering a deterministic
+    /// monogram badge PNG when `.monogram` is selected so no broken `<img>` or filesystem path is ever exposed).
+    func pngData(name: String, bundleID: String? = nil, id: String? = nil) -> Data? {
+        if let explicitID = id?.trimmingCharacters(in: .whitespacesAndNewlines), !explicitID.isEmpty {
+            let res = resolve(name: explicitID, bundleID: nil)
+            if let d = res.pngData { return d }
+            return monogramPNG(for: res.monogram)
+        }
+        let res = resolve(name: name, bundleID: bundleID)
+        if let d = res.pngData { return d }
+        return monogramPNG(for: res.monogram)
+    }
+
+    /// Returns bundled asset image directly for a manifest entry ID or `cat:<category>` ID (used by Picker menu).
+    func libraryPreview(for id: String) -> (NSImage, Data)? {
+        lock.lock()
+        defer { lock.unlock() }
+        ensureLoadedLocked()
+        if id.hasPrefix("cat:") {
+            let catKey = String(id.dropFirst(4))
+            if let cat = categoriesByID[catKey] {
+                return loadBundledAssetLocked(cat.asset)
+            }
+            return nil
+        }
+        if let entry = entriesByID[id] {
+            if let asset = entry.asset, let loaded = loadBundledAssetLocked(asset) {
+                return loaded
+            }
+            for bid in entry.bundleIDs {
+                if let inst = loadInstalledBundleIconLocked(bid) { return inst }
+            }
+            if let cat = categoriesByID[entry.category] {
+                return loadBundledAssetLocked(cat.asset)
+            }
+        }
+        return nil
+    }
+
+    // MARK: - Internal Locked Helpers
+
+    private static func splitRouteSegments(_ raw: String) -> [String] {
+        var normalized = raw
+            .replacingOccurrences(of: "->", with: "→")
+            .replacingOccurrences(of: "⇢", with: "→")
+        if normalized.contains("→") {
+            let parts = normalized.split(separator: "→").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+            if !parts.isEmpty { return parts }
+        }
+        normalized = raw
+        return [normalized.trimmingCharacters(in: .whitespacesAndNewlines)]
+    }
+
+    private func ensureLoadedLocked() {
+        let curIcons = Self.bundledIconsDirectory()
+        let curSupport = Self.userSupportRoot.path
+        if curIcons != loadedIconsDir {
+            loadManifestLocked(from: curIcons)
+            loadedIconsDir = curIcons
+            assetImageCache.removeAll()
+            missingAssets.removeAll()
+            resolvedCache.removeAll()
+        }
+        if curSupport != loadedSupportPath {
+            loadOverridesLocked()
+            loadedSupportPath = curSupport
+            customFileCache.removeAll()
+            resolvedCache.removeAll()
+        }
+    }
+
+    private func loadManifestLocked(from dir: String) {
+        entriesByID.removeAll()
+        orderedEntries.removeAll()
+        categoriesByID.removeAll()
+        bundleToID.removeAll()
+        aliasToID.removeAll()
+
+        let manifestPath = dir + "/manifest.json"
+        if let data = try? Data(contentsOf: URL(fileURLWithPath: manifestPath)),
+           let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            if let cats = root["categories"] as? [String: [String: Any]] {
+                for (cid, dict) in cats {
+                    guard let asset = dict["asset"] as? String else { continue }
+                    let disp = dict["displayName"] as? String ?? cid.capitalized
+                    let provDict = dict["provenance"] as? [String: Any] ?? [:]
+                    let prov = Provenance(
+                        source: provDict["source"] as? String ?? "Bundled category symbol",
+                        upstream: provDict["upstream"] as? String ?? asset,
+                        license: provDict["license"] as? String ?? "MIT"
+                    )
+                    categoriesByID[cid] = CategorySpec(id: cid, displayName: disp, asset: asset, provenance: prov)
+                }
+            }
+            if let arr = root["identities"] as? [[String: Any]] {
+                for item in arr {
+                    guard let id = item["id"] as? String, !id.isEmpty,
+                          let displayName = item["displayName"] as? String else { continue }
+                    let category = item["category"] as? String ?? "unknown"
+                    let bundleIDs = item["bundleIDs"] as? [String] ?? []
+                    let aliases = item["aliases"] as? [String] ?? []
+                    let modelPrefixes = item["modelPrefixes"] as? [String] ?? []
+                    let asset = item["asset"] as? String
+                    let provDict = item["provenance"] as? [String: Any] ?? [:]
+                    let prov = Provenance(
+                        source: provDict["source"] as? String ?? "Bundled library",
+                        upstream: provDict["upstream"] as? String ?? (asset ?? id),
+                        license: provDict["license"] as? String ?? "MIT"
+                    )
+                    let entry = ManifestEntry(
+                        id: id, displayName: displayName, category: category,
+                        bundleIDs: bundleIDs, aliases: aliases, modelPrefixes: modelPrefixes,
+                        asset: asset, provenance: prov
+                    )
+                    entriesByID[id] = entry
+                    orderedEntries.append(entry)
+                    for bid in bundleIDs {
+                        bundleToID[bid.lowercased()] = id
+                    }
+                    for al in Set([id, displayName] + aliases) {
+                        let nk = Self.normalizeKey(al)
+                        if !nk.isEmpty { aliasToID[nk] = id }
+                    }
+                }
+            }
+        }
+        // Minimal hardcoded safety net if manifest.json were ever absent in a stripped test dir
+        if entriesByID.isEmpty {
+            let fallbackEight: [(String, String, String, String)] = [
+                ("antigravity", "Antigravity", "com.google.antigravity", "antigravity.png"),
+                ("factory", "Factory", "com.electron.factory", "factory.png"),
+                ("grokbot", "Grok Bot", "com.anysphere.sand", "grokbot.png"),
+                ("cursor", "Cursor", "com.todesktop.230313mzl4w4u92", "cursor.png"),
+                ("codex", "Codex", "com.openai.codex", "codex.png"),
+                ("claude", "Claude", "com.anthropic.claudefordesktop", "claude.png"),
+                ("hermes", "Hermes", "com.nousresearch.hermes", "hermes.png"),
+                ("gemini", "Gemini", "com.google.GeminiMacOS", "gemini.png"),
+            ]
+            for (id, disp, bid, asset) in fallbackEight {
+                let e = ManifestEntry(id: id, displayName: disp, category: "agent", bundleIDs: [bid],
+                                      aliases: [id, disp.lowercased()], modelPrefixes: [],
+                                      asset: asset, provenance: Provenance(source: "Built-in fallback", upstream: asset, license: "MIT"))
+                entriesByID[id] = e
+                orderedEntries.append(e)
+                bundleToID[bid.lowercased()] = id
+                aliasToID[Self.normalizeKey(id)] = id
+                aliasToID[Self.normalizeKey(disp)] = id
+            }
+        }
+    }
+
+    private func loadOverridesLocked() {
+        overrides.removeAll()
+        let url = Self.overridesFileURL
+        guard let data = try? Data(contentsOf: url),
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let map = root["overrides"] as? [String: [String: Any]] else { return }
+        for (k, dict) in map {
+            guard let modeRaw = dict["mode"] as? String,
+                  let mode = OverrideMode(rawValue: modeRaw),
+                  let val = dict["value"] as? String, !val.isEmpty else { continue }
+            let ts = dict["updatedAt"] as? Int ?? 0
+            overrides[k] = UserOverride(mode: mode, value: val, updatedAt: ts)
+        }
+    }
+
+    private func persistOverridesLocked() throws {
+        let fm = FileManager.default
+        try fm.createDirectory(at: Self.userSupportRoot, withIntermediateDirectories: true,
+                               attributes: [.posixPermissions: 0o700])
+        var map: [String: [String: Any]] = [:]
+        for (k, ov) in overrides {
+            map[k] = ["mode": ov.mode.rawValue, "value": ov.value, "updatedAt": ov.updatedAt]
+        }
+        let payload: [String: Any] = ["version": 1, "overrides": map]
+        let jsonData = try JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted, .sortedKeys])
+        let outURL = Self.overridesFileURL
+        try jsonData.write(to: outURL, options: [.atomic])
+        try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: outURL.path)
+    }
+
+    private func candidateOverrideKeysLocked(name: String, bundleID: String?) -> [String] {
+        var keys: [String] = []
+        if let entry = matchManifestEntryLocked(name: name, bundleID: bundleID, role: .client) {
+            keys.append(entry.id)
+            for b in entry.bundleIDs { keys.append(b.lowercased()) }
+        }
+        if let b = bundleID?.lowercased(), !b.isEmpty, !keys.contains(b) {
+            keys.append(b)
+        }
+        let n = Self.normalizeKey(name)
+        if !n.isEmpty, !keys.contains(n) {
+            keys.append(n)
+        }
+        return keys
+    }
+
+    private func extractTargetSegmentLocked(name: String, role: LookupRole) -> String {
+        let segments = Self.splitRouteSegments(name)
+        let seg: String
+        switch role {
+        case .client:
+            seg = segments.first ?? name
+        case .proxy:
+            seg = segments.count >= 2 ? segments[1] : (segments.first ?? name)
+        case .provider:
+            seg = segments.last ?? name
+        }
+        // Handle Config.sourceLabel composite "keyAlias · uaProduct" without substituting LiteLLM for originating client!
+        if seg.contains(" · ") {
+            let fullNorm = Self.normalizeKey(seg)
+            if aliasToID[fullNorm] != nil { return seg }
+            let parts = seg.components(separatedBy: " · ").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+            if parts.count >= 2 {
+                let p0ID = exactAliasLookupLocked(parts[0])
+                let p1ID = exactAliasLookupLocked(parts[1])
+                if role == .client {
+                    // Prefer originating non-proxy client over a proxy key alias!
+                    if let id0 = p0ID, entriesByID[id0]?.category != "proxy" {
+                        return parts[0]
+                    }
+                    if p1ID != nil {
+                        return parts[1]
+                    }
+                }
+                if p0ID != nil { return parts[0] }
+                if p1ID != nil { return parts[1] }
+            }
+        }
+        return seg
+    }
+
+    private func exactAliasLookupLocked(_ raw: String) -> String? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let norm = Self.normalizeKey(trimmed)
+        if let id = aliasToID[norm] { return id }
+        // Handle explicit parenthetical qualifiers like "(local)" or "(direct)" on known clients
+        let lower = trimmed.lowercased()
+        for suffix in [" (local)", " (direct)", " (proxy)", " (cloud)"] {
+            if lower.hasSuffix(suffix) {
+                let base = String(trimmed.dropLast(suffix.count))
+                if let id = aliasToID[Self.normalizeKey(base)] { return id }
+            }
+        }
+        return nil
+    }
+
+    private func matchManifestEntryLocked(name: String, bundleID: String?, role: LookupRole) -> ManifestEntry? {
+        if let bid = bundleID?.lowercased(), !bid.isEmpty,
+           let id = bundleToID[bid], let e = entriesByID[id] {
+            return e
+        }
+        let target = extractTargetSegmentLocked(name: name, role: role)
+        if let bidId = bundleToID[target.lowercased()], let e = entriesByID[bidId] {
+            return e
+        }
+        if let id = exactAliasLookupLocked(target), let e = entriesByID[id] {
+            return e
+        }
+        return nil
+    }
+
+    private func matchModelProviderLocked(_ raw: String) -> ManifestEntry? {
+        let target = extractTargetSegmentLocked(name: raw, role: .provider)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        guard !target.isEmpty else { return nil }
+        // Check explicit "provider/model" namespace prefix first (e.g. "anthropic/claude-opus-5-5")
+        if let slash = target.firstIndex(of: "/") {
+            let prefix = String(target[..<slash])
+            let prefixWithSlash = prefix + "/"
+            for e in orderedEntries where e.modelPrefixes.contains(where: { $0.lowercased() == prefixWithSlash }) {
+                return e
+            }
+            if let id = aliasToID[Self.normalizeKey(prefix)], let e = entriesByID[id] {
+                return e
+            }
+        }
+        let bareModel = target.split(separator: "/").last.map(String.init) ?? target
+        for e in orderedEntries {
+            for mp in e.modelPrefixes {
+                let p = mp.lowercased()
+                if !p.hasSuffix("/") && bareModel.hasPrefix(p) {
+                    return e
+                }
+            }
+        }
+        return nil
+    }
+
+    private func loadBundledAssetLocked(_ filename: String) -> (NSImage, Data)? {
+        // Prevent path traversal in asset names
+        let safeName = (filename as NSString).lastPathComponent
+        guard !safeName.isEmpty, safeName == filename else { return nil }
+        if let hit = assetImageCache[safeName] { return hit }
+        if missingAssets.contains(safeName) { return nil }
+        let path = loadedIconsDir + "/" + safeName
+        guard let data = try? Data(contentsOf: URL(fileURLWithPath: path)),
+              let img = NSImage(data: data), img.isValid else {
+            missingAssets.insert(safeName)
+            return nil
+        }
+        assetImageCache[safeName] = (img, data)
+        return (img, data)
+    }
+
+    private func loadCustomAssetLocked(_ filename: String) -> (NSImage, Data)? {
+        let safeName = (filename as NSString).lastPathComponent
+        guard !safeName.isEmpty, safeName == filename else { return nil }
+        if let hit = customFileCache[safeName] { return hit }
+        let url = Self.userIconsDirectory.appendingPathComponent(safeName, isDirectory: false)
+        guard let data = try? Data(contentsOf: url),
+              let img = NSImage(data: data), img.isValid else {
+            return nil
+        }
+        customFileCache[safeName] = (img, data)
+        return (img, data)
+    }
+
+    private func loadInstalledBundleIconLocked(_ bundleID: String) -> (NSImage, Data)? {
+        if ProcessInfo.processInfo.environment["TOKENBURN_DISABLE_WORKSPACE_ICONS"] == "1" {
+            return nil
+        }
+        let key = bundleID.lowercased()
+        if let hit = installedBundleCache[key] { return hit }
+        if missingInstalledBundles.contains(key) { return nil }
+        guard let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else {
+            missingInstalledBundles.insert(key)
+            return nil
+        }
+        let icon = NSWorkspace.shared.icon(forFile: appURL.path)
+        guard let (png, normImg) = IconImporter.normalizeNSImageToSRGBPNG(icon, paddingInset: 4) else {
+            missingInstalledBundles.insert(key)
+            return nil
+        }
+        installedBundleCache[key] = (normImg, png)
+        return (normImg, png)
+    }
+
+    private func computeResolutionLocked(name: String, bundleID: String?, role: LookupRole, categoryHint: String?) -> ResolvedIcon {
+        let matched = matchManifestEntryLocked(name: name, bundleID: bundleID, role: role)
+        let disp = matched?.displayName ?? (name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Unknown" : name)
+        let mono = Self.deterministicMonogram(for: disp)
+        let cat = matched?.category ?? categoryHint ?? "unknown"
+
+        // TIER 1: User Override
+        for ok in candidateOverrideKeysLocked(name: name, bundleID: bundleID) {
+            if let ov = overrides[ok] {
+                switch ov.mode {
+                case .custom:
+                    if let (img, data) = loadCustomAssetLocked(ov.value) {
+                        return ResolvedIcon(image: img, pngData: data, monogram: mono, source: .userCustomImage,
+                                            canonicalID: matched?.id, displayName: disp, category: cat,
+                                            provenance: "User custom normalized sRGB PNG")
+                    }
+                case .library:
+                    if ov.value.hasPrefix("cat:") {
+                        let ck = String(ov.value.dropFirst(4))
+                        if let cSpec = categoriesByID[ck], let (img, data) = loadBundledAssetLocked(cSpec.asset) {
+                            return ResolvedIcon(image: img, pngData: data, monogram: mono, source: .userLibraryPin,
+                                                canonicalID: matched?.id, displayName: disp, category: ck,
+                                                provenance: "\(cSpec.displayName) (\(cSpec.provenance.license))")
+                        }
+                    } else if let libEntry = entriesByID[ov.value] {
+                        if let asset = libEntry.asset, let (img, data) = loadBundledAssetLocked(asset) {
+                            return ResolvedIcon(image: img, pngData: data, monogram: mono, source: .userLibraryPin,
+                                                canonicalID: libEntry.id, displayName: disp, category: libEntry.category,
+                                                provenance: "\(libEntry.provenance.source) (\(libEntry.provenance.license))")
+                        }
+                        if let cSpec = categoriesByID[libEntry.category], let (img, data) = loadBundledAssetLocked(cSpec.asset) {
+                            return ResolvedIcon(image: img, pngData: data, monogram: mono, source: .userLibraryPin,
+                                                canonicalID: libEntry.id, displayName: disp, category: libEntry.category,
+                                                provenance: "\(cSpec.displayName) (\(cSpec.provenance.license))")
+                        }
+                    }
+                case .installed:
+                    if let (img, data) = loadInstalledBundleIconLocked(ov.value) {
+                        return ResolvedIcon(image: img, pngData: data, monogram: mono, source: .userInstalledApp,
+                                            canonicalID: matched?.id, displayName: disp, category: cat,
+                                            provenance: "Installed macOS application (\(ov.value))")
+                    }
+                }
+            }
+        }
+
+        // TIER 2: Bundled Asset
+        if let entry = matched, let asset = entry.asset, let (img, data) = loadBundledAssetLocked(asset) {
+            return ResolvedIcon(image: img, pngData: data, monogram: mono, source: .bundledAsset,
+                                canonicalID: entry.id, displayName: entry.displayName, category: entry.category,
+                                provenance: "\(entry.provenance.source) · \(entry.provenance.license)")
+        }
+
+        // TIER 3: Installed macOS Icon via NSWorkspace & Bundle ID
+        var candidateBundles: [String] = []
+        if let bid = bundleID, !bid.isEmpty { candidateBundles.append(bid) }
+        if let entry = matched {
+            for b in entry.bundleIDs where !candidateBundles.contains(where: { $0.caseInsensitiveCompare(b) == .orderedSame }) {
+                candidateBundles.append(b)
+            }
+        }
+        for bid in candidateBundles {
+            if let (img, data) = loadInstalledBundleIconLocked(bid) {
+                return ResolvedIcon(image: img, pngData: data, monogram: mono, source: .installedApp,
+                                    canonicalID: matched?.id, displayName: disp, category: cat,
+                                    provenance: "Installed macOS application (\(bid))")
+            }
+        }
+
+        // TIER 4: Unambiguous Provider or Model Family
+        if let familyEntry = matchModelProviderLocked(name) {
+            if let asset = familyEntry.asset, let (img, data) = loadBundledAssetLocked(asset) {
+                return ResolvedIcon(image: img, pngData: data, monogram: mono, source: .providerFamily,
+                                    canonicalID: familyEntry.id, displayName: familyEntry.displayName, category: familyEntry.category,
+                                    provenance: "Model family → \(familyEntry.displayName) (\(familyEntry.provenance.license))")
+            }
+            for bid in familyEntry.bundleIDs {
+                if let (img, data) = loadInstalledBundleIconLocked(bid) {
+                    return ResolvedIcon(image: img, pngData: data, monogram: mono, source: .providerFamily,
+                                        canonicalID: familyEntry.id, displayName: familyEntry.displayName, category: familyEntry.category,
+                                        provenance: "Model family → \(familyEntry.displayName) (\(bid))")
+                }
+            }
+        }
+
+        // TIER 5: Original Category Symbol (when identity/category is known) or Deterministic Monogram
+        let effectiveCat: String? = {
+            if let entry = matched { return entry.category }
+            if let hint = categoryHint, !hint.isEmpty, hint != "unknown" { return hint }
+            return nil
+        }()
+        if let cKey = effectiveCat, let cSpec = categoriesByID[cKey],
+           let (img, data) = loadBundledAssetLocked(cSpec.asset) {
+            return ResolvedIcon(image: img, pngData: data, monogram: mono, source: .categorySymbol,
+                                canonicalID: matched?.id, displayName: disp, category: cKey,
+                                provenance: "\(cSpec.displayName) · original TokenBurn symbol")
+        }
+
+        return ResolvedIcon(image: nil, pngData: nil, monogram: mono, source: .monogram,
+                            canonicalID: nil, displayName: disp, category: "unknown",
+                            provenance: "Deterministic monogram fallback")
+    }
+
+    private func monogramPNG(for mono: String) -> Data? {
+        lock.lock()
+        if let hit = monogramPNGCache[mono] {
+            lock.unlock()
+            return hit
+        }
+        lock.unlock()
+        let N = 128
+        guard let srgb = CGColorSpace(name: CGColorSpace.sRGB),
+              let ctx = CGContext(data: nil, width: N, height: N,
+                                  bitsPerComponent: 8, bytesPerRow: 0, space: srgb,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
+        let attr = NSAttributedString(string: mono, attributes: [
+            .font: NSFont.systemFont(ofSize: mono.count > 1 ? 54 : 62, weight: .bold),
+            .foregroundColor: NSColor(srgbRed: 0x0A/255.0, green: 0x0F/255.0, blue: 0x32/255.0, alpha: 1)
+        ])
+        let sz = attr.size()
+        attr.draw(at: NSPoint(x: (CGFloat(N) - sz.width) / 2, y: (CGFloat(N) - sz.height) / 2))
+        NSGraphicsContext.restoreGraphicsState()
+        guard let cg = ctx.makeImage() else { return nil }
+        let rep = NSBitmapImageRep(cgImage: cg)
+        guard let png = rep.representation(using: .png, properties: [:]) else { return nil }
+        lock.lock()
+        monogramPNGCache[mono] = png
+        lock.unlock()
+        return png
+    }
+
+    private func postDidChange() {
+        let fire = {
+            NotificationCenter.default.post(name: .tokenBurnIconsDidChange, object: self)
+        }
+        if Thread.isMainThread { fire() } else { DispatchQueue.main.async(execute: fire) }
+    }
+}
+
+// MARK: - Preferences → Applications & Logos Native Picker
+
+/// Draws the canonical circular TokenBurn logo badge (28×28 pt default: 24 pt white disc,
+/// ~20 pt optically centered artwork, 1.75 pt semantic ring) at 1× or 2× preview scale.
+final class LogoBadgePreviewView: NSView {
+    enum RingState { case streaming, running, overridden, idle }
+    private let diameter: CGFloat
+    var image: NSImage? { didSet { needsDisplay = true } }
+    var monogram: String = "?" { didSet { needsDisplay = true } }
+    var ringState: RingState = .running { didSet { needsDisplay = true } }
+
+    init(diameter: CGFloat = 28) {
+        self.diameter = diameter
+        super.init(frame: NSRect(x: 0, y: 0, width: diameter, height: diameter))
+        translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            widthAnchor.constraint(equalToConstant: diameter),
+            heightAnchor.constraint(equalToConstant: diameter),
+        ])
+    }
+    required init?(coder: NSCoder) { fatalError("unsupported") }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let scale = diameter / 28.0
+        let box = bounds
+        let discInset = 2.0 * scale
+        let artInset = 4.0 * scale
+        let ringInset = 1.0 * scale
+
+        NSColor.white.withAlphaComponent(ringState == .idle ? 0.85 : 1.0).setFill()
+        NSBezierPath(ovalIn: box.insetBy(dx: discInset, dy: discInset)).fill()
+
+        if let img = image {
+            NSGraphicsContext.saveGraphicsState()
+            NSBezierPath(ovalIn: box.insetBy(dx: 3.0 * scale, dy: 3.0 * scale)).addClip()
+            img.draw(in: box.insetBy(dx: artInset, dy: artInset),
+                     from: .zero, operation: .sourceOver,
+                     fraction: ringState == .idle ? 0.75 : 1.0)
+            NSGraphicsContext.restoreGraphicsState()
+        } else {
+            let fsz = (monogram.count > 1 ? 10.0 : 11.0) * scale
+            let attr = NSAttributedString(string: monogram, attributes: [
+                .font: TB.sans(fsz, .bold),
+                .foregroundColor: TB.hex(0x0A0F32)
+            ])
+            let sz = attr.size()
+            attr.draw(at: NSPoint(x: box.midX - sz.width / 2, y: box.midY - sz.height / 2))
+        }
+
+        let ringColor: NSColor
+        let lineW: CGFloat
+        switch ringState {
+        case .streaming:
+            ringColor = TB.emerald
+            lineW = 1.75 * scale
+        case .overridden:
+            ringColor = TB.accentText
+            lineW = 1.65 * scale
+        case .running:
+            ringColor = TB.accentText.withAlphaComponent(TB.highContrast ? 0.80 : 0.40)
+            lineW = 1.1 * scale
+        case .idle:
+            ringColor = TB.line
+            lineW = 1.0 * scale
+        }
+        ringColor.setStroke()
+        let ring = NSBezierPath(ovalIn: box.insetBy(dx: ringInset, dy: ringInset))
+        ring.lineWidth = lineW
+        ring.stroke()
+    }
+}
+
+/// Drag-and-drop & click-to-import well for custom application logos.
+final class LogoDropZoneView: NSView {
+    var onDropURL: ((URL) -> Void)?
+    var onClickBrowse: (() -> Void)?
+    private var dragActive = false { didSet { needsDisplay = true } }
+    private var hoverActive = false { didSet { needsDisplay = true } }
+    private var tracking: NSTrackingArea?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        translatesAutoresizingMaskIntoConstraints = false
+        registerForDraggedTypes([.fileURL])
+        heightAnchor.constraint(equalToConstant: 66).isActive = true
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+        setAccessibilityLabel("Drop custom logo image or click to choose image")
+    }
+    required init?(coder: NSCoder) { fatalError("unsupported") }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let t = tracking { removeTrackingArea(t) }
+        let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self, userInfo: nil)
+        addTrackingArea(area)
+        tracking = area
+    }
+
+    override func mouseEntered(with event: NSEvent) { hoverActive = true }
+    override func mouseExited(with event: NSEvent) { hoverActive = false }
+    override func mouseDown(with event: NSEvent) { onClickBrowse?() }
+    override func accessibilityPerformPress() -> Bool { onClickBrowse?(); return true }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        guard extractDraggedFileURL(sender) != nil else { return [] }
+        dragActive = true
+        return .copy
+    }
+    override func draggingExited(_ sender: NSDraggingInfo?) { dragActive = false }
+    override func draggingEnded(_ sender: NSDraggingInfo) { dragActive = false }
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        dragActive = false
+        guard let url = extractDraggedFileURL(sender) else { return false }
+        onDropURL?(url)
+        return true
+    }
+
+    private func extractDraggedFileURL(_ info: NSDraggingInfo) -> URL? {
+        let opts: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true]
+        return (info.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: opts) as? [URL])?.first
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let r = bounds.insetBy(dx: 1, dy: 1)
+        let path = NSBezierPath(roundedRect: r, xRadius: 10, yRadius: 10)
+        let fill: NSColor = dragActive
+            ? TB.accent.withAlphaComponent(TB.isLight ? 0.10 : 0.22)
+            : (hoverActive ? TB.hoverFill : (TB.isLight ? TB.hex(0xf8fafc) : TB.hex(0x0b0e16)))
+        fill.setFill()
+        path.fill()
+
+        let strokeColor = dragActive ? TB.accentText : (hoverActive ? TB.accentText.withAlphaComponent(0.55) : TB.line)
+        strokeColor.setStroke()
+        path.lineWidth = dragActive ? 1.6 : 1.15
+        path.setLineDash([5, 3.5], count: 2, phase: 0)
+        path.stroke()
+
+        let title = dragActive ? "Release to normalize to 128×128 sRGB PNG" : "Drag & drop custom logo here, or click to browse"
+        let sub = "PNG · JPEG · ICNS · WebP · Safe Local SVG  (max 8 MB)"
+        let tAttr = NSAttributedString(string: title, attributes: [
+            .font: TB.sans(11.5, .semibold),
+            .foregroundColor: dragActive ? TB.accentText : TB.ink
+        ])
+        let sAttr = NSAttributedString(string: sub, attributes: [
+            .font: TB.sans(10, .regular),
+            .foregroundColor: TB.muted
+        ])
+        let tSz = tAttr.size(), sSz = sAttr.size()
+        tAttr.draw(at: NSPoint(x: bounds.midX - tSz.width / 2, y: bounds.midY + 2))
+        sAttr.draw(at: NSPoint(x: bounds.midX - sSz.width / 2, y: bounds.midY - sSz.height - 2))
+    }
+}
+
+/// Flipped document view so NSScrollView pins the application list to the top edge.
+private final class FlippedStackContainerView: NSView {
+    override var isFlipped: Bool { true }
+}
+
+private final class LogoPickerRowView: NSView {
+    var onSelect: (() -> Void)?
+    let badge = LogoBadgePreviewView(diameter: 28)
+    let titleLabel = NSTextField(labelWithString: "")
+    let subtitleLabel = NSTextField(labelWithString: "")
+    let tagPill = NSTextField(labelWithString: "")
+    private let tagBox = NSView()
+    var isSelected = false { didSet { syncChrome() } }
+    private var isHovered = false { didSet { syncChrome() } }
+    private var tracking: NSTrackingArea?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        translatesAutoresizingMaskIntoConstraints = false
+        wantsLayer = true
+        layer?.cornerRadius = 8
+
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
+        titleLabel.font = TB.sans(12.5, .semibold)
+        titleLabel.lineBreakMode = .byTruncatingTail
+        titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        subtitleLabel.translatesAutoresizingMaskIntoConstraints = false
+        subtitleLabel.font = TB.mono(10, .regular)
+        subtitleLabel.lineBreakMode = .byTruncatingTail
+        subtitleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        let textCol = NSStackView(views: [titleLabel, subtitleLabel])
+        textCol.orientation = .vertical
+        textCol.alignment = .leading
+        textCol.spacing = 1
+        textCol.translatesAutoresizingMaskIntoConstraints = false
+
+        tagBox.translatesAutoresizingMaskIntoConstraints = false
+        tagBox.wantsLayer = true
+        tagBox.layer?.cornerRadius = 5
+        tagBox.layer?.borderWidth = 1
+
+        tagPill.translatesAutoresizingMaskIntoConstraints = false
+        tagPill.font = TB.sans(9.5, .semibold)
+        tagBox.addSubview(tagPill)
+
+        addSubview(badge)
+        addSubview(textCol)
+        addSubview(tagBox)
+
+        NSLayoutConstraint.activate([
+            heightAnchor.constraint(equalToConstant: 40),
+            badge.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
+            badge.centerYAnchor.constraint(equalTo: centerYAnchor),
+            textCol.leadingAnchor.constraint(equalTo: badge.trailingAnchor, constant: 8),
+            textCol.centerYAnchor.constraint(equalTo: centerYAnchor),
+            textCol.trailingAnchor.constraint(lessThanOrEqualTo: tagBox.leadingAnchor, constant: -6),
+            tagBox.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
+            tagBox.centerYAnchor.constraint(equalTo: centerYAnchor),
+            tagPill.leadingAnchor.constraint(equalTo: tagBox.leadingAnchor, constant: 5),
+            tagPill.trailingAnchor.constraint(equalTo: tagBox.trailingAnchor, constant: -5),
+            tagPill.topAnchor.constraint(equalTo: tagBox.topAnchor, constant: 2),
+            tagPill.bottomAnchor.constraint(equalTo: tagBox.bottomAnchor, constant: -2),
+        ])
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+        syncChrome()
+    }
+    required init?(coder: NSCoder) { fatalError("unsupported") }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let t = tracking { removeTrackingArea(t) }
+        let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self, userInfo: nil)
+        addTrackingArea(area)
+        tracking = area
+    }
+    override func mouseEntered(with event: NSEvent) { isHovered = true }
+    override func mouseExited(with event: NSEvent) { isHovered = false }
+    override func mouseDown(with event: NSEvent) { onSelect?() }
+    override func accessibilityPerformPress() -> Bool { onSelect?(); return true }
+
+    func configure(name: String, subtitle: String, resolved: AppIconLibrary.ResolvedIcon, hasOverride: Bool) {
+        titleLabel.stringValue = name
+        subtitleLabel.stringValue = subtitle
+        badge.image = resolved.image
+        badge.monogram = resolved.monogram
+        badge.ringState = hasOverride ? .overridden : (resolved.image != nil ? .running : .idle)
+
+        if hasOverride {
+            tagPill.stringValue = resolved.source == .userCustomImage ? "Custom" : "Pinned"
+            tagPill.textColor = TB.accentText
+            tagBox.layer?.backgroundColor = TB.accent.withAlphaComponent(TB.isLight ? 0.10 : 0.22).cgColor
+            tagBox.layer?.borderColor = TB.accentText.withAlphaComponent(0.38).cgColor
+        } else if resolved.source == .installedApp {
+            tagPill.stringValue = "macOS"
+            tagPill.textColor = TB.emerald
+            tagBox.layer?.backgroundColor = TB.emerald.withAlphaComponent(0.12).cgColor
+            tagBox.layer?.borderColor = TB.emerald.withAlphaComponent(0.32).cgColor
+        } else {
+            tagPill.stringValue = resolved.category
+            tagPill.textColor = TB.muted
+            tagBox.layer?.backgroundColor = (TB.isLight ? NSColor.black.withAlphaComponent(0.03) : NSColor.white.withAlphaComponent(0.05)).cgColor
+            tagBox.layer?.borderColor = TB.line.cgColor
+        }
+        setAccessibilityLabel("\(name), \(resolved.source.rawValue)")
+        syncChrome()
+    }
+
+    private func syncChrome() {
+        titleLabel.textColor = TB.ink
+        subtitleLabel.textColor = TB.muted
+        if isSelected {
+            layer?.backgroundColor = TB.accent.withAlphaComponent(TB.isLight ? 0.11 : 0.24).cgColor
+            layer?.borderWidth = 1
+            layer?.borderColor = TB.accentText.withAlphaComponent(0.45).cgColor
+        } else if isHovered {
+            layer?.backgroundColor = TB.hoverFill.cgColor
+            layer?.borderWidth = 0
+        } else {
+            layer?.backgroundColor = NSColor.clear.cgColor
+            layer?.borderWidth = 0
+        }
+    }
+}
+
+/// Full native Preferences → Applications & Logos management surface.
+final class AppLogoPickerView: NSView, NSSearchFieldDelegate {
+    struct TargetItem {
+        let key: String
+        let displayName: String
+        let bundleID: String?
+        let category: String
+        let searchBlob: String
+    }
+
+    private let searchField = NSSearchField()
+    private let countLabel = NSTextField(labelWithString: "")
+    private let listScroll = NSScrollView()
+    private let listDoc = FlippedStackContainerView()
+    private let listStack = NSStackView()
+    private var rowViews: [LogoPickerRowView] = []
+
+    private let detailCard = CardView(edge: 14, spacing: 11)
+    private let largePreview = LogoBadgePreviewView(diameter: 56)
+    private let actualPreview = LogoBadgePreviewView(diameter: 28)
+    private let detailTitle = NSTextField(labelWithString: "")
+    private let detailMeta = NSTextField(labelWithString: "")
+    private let sourceBadgeBox = NSView()
+    private let sourceBadgeLabel = NSTextField(labelWithString: "")
+    private let provenanceLabel = NSTextField(labelWithString: "")
+
+    private var autoBtn: PillButton!
+    private var resetBtn: PillButton!
+    private let libraryPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    private var libraryOptionIDs: [String] = []
+    private var installedBtn: PillButton!
+    private var chooseImgBtn: PillButton!
+    private let dropZone = LogoDropZoneView()
+    private let feedbackLabel = NSTextField(labelWithString: "")
+
+    private var allTargets: [TargetItem] = []
+    private var filteredTargets: [TargetItem] = []
+    private var selectedKey: String = "factory"
+    private var iconObserver: NSObjectProtocol?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        translatesAutoresizingMaskIntoConstraints = false
+        buildTargets()
+        buildUI()
+        rebuildLibraryPopup()
+        applyFilter()
+        iconObserver = NotificationCenter.default.addObserver(forName: .tokenBurnIconsDidChange, object: nil, queue: .main) { [weak self] _ in
+            self?.refreshRowsAndInspector()
+        }
+    }
+    required init?(coder: NSCoder) { fatalError("unsupported") }
+
+    deinit {
+        if let obs = iconObserver { NotificationCenter.default.removeObserver(obs) }
+    }
+
+    private func buildTargets() {
+        var seen = Set<String>()
+        var items: [TargetItem] = []
+
+        // 1. Configured & watched applications (built-in + user apps.json)
+        for spec in AppDelegate.openAppSpecs {
+            let cid = AppIconLibrary.shared.canonicalIdentityID(name: spec.name, bundleID: spec.bundleID)
+            let k = cid ?? spec.bundleID.lowercased()
+            guard seen.insert(k).inserted else { continue }
+            let blob = [spec.name, spec.bundleID, k, spec.mode, spec.linked.joined(separator: " ")].joined(separator: " ").lowercased()
+            items.append(TargetItem(key: k, displayName: spec.name, bundleID: spec.bundleID, category: "agent", searchBlob: blob))
+        }
+
+        // 2. All canonical manifest entries (54 identities)
+        for entry in AppIconLibrary.shared.allManifestEntries() {
+            guard seen.insert(entry.id).inserted else { continue }
+            let blob = ([entry.id, entry.displayName, entry.category] + entry.bundleIDs + entry.aliases).joined(separator: " ").lowercased()
+            items.append(TargetItem(key: entry.id, displayName: entry.displayName, bundleID: entry.bundleIDs.first, category: entry.category, searchBlob: blob))
+        }
+
+        allTargets = items
+        if let first = items.first(where: { $0.key == "factory" }) ?? items.first {
+            selectedKey = first.key
+        }
+    }
+
+    private func buildUI() {
+        // Search header row
+        searchField.translatesAutoresizingMaskIntoConstraints = false
+        searchField.placeholderString = "Search applications, proxies, harnesses & providers…"
+        searchField.delegate = self
+        searchField.target = self
+        searchField.action = #selector(searchChanged)
+
+        countLabel.translatesAutoresizingMaskIntoConstraints = false
+        countLabel.font = TB.mono(11, .medium)
+        countLabel.textColor = TB.muted
+
+        let topRow = NSStackView(views: [searchField, countLabel])
+        topRow.orientation = .horizontal
+        topRow.alignment = .centerY
+        topRow.spacing = 10
+        topRow.translatesAutoresizingMaskIntoConstraints = false
+
+        // Left scrollable list container
+        let leftFrame = NSView()
+        leftFrame.translatesAutoresizingMaskIntoConstraints = false
+        leftFrame.wantsLayer = true
+        leftFrame.layer?.cornerRadius = 12
+        leftFrame.layer?.borderWidth = 1
+        leftFrame.layer?.borderColor = TB.line.cgColor
+        leftFrame.layer?.backgroundColor = TB.card.cgColor
+
+        listStack.orientation = .vertical
+        listStack.alignment = .width
+        listStack.spacing = 3
+        listStack.translatesAutoresizingMaskIntoConstraints = false
+
+        listDoc.translatesAutoresizingMaskIntoConstraints = false
+        listDoc.addSubview(listStack)
+
+        listScroll.translatesAutoresizingMaskIntoConstraints = false
+        listScroll.drawsBackground = false
+        listScroll.hasVerticalScroller = true
+        listScroll.autohidesScrollers = true
+        listScroll.borderType = .noBorder
+        listScroll.documentView = listDoc
+        leftFrame.addSubview(listScroll)
+
+        NSLayoutConstraint.activate([
+            leftFrame.widthAnchor.constraint(equalToConstant: 252),
+            listScroll.leadingAnchor.constraint(equalTo: leftFrame.leadingAnchor, constant: 5),
+            listScroll.trailingAnchor.constraint(equalTo: leftFrame.trailingAnchor, constant: -5),
+            listScroll.topAnchor.constraint(equalTo: leftFrame.topAnchor, constant: 6),
+            listScroll.bottomAnchor.constraint(equalTo: leftFrame.bottomAnchor, constant: -6),
+            listStack.leadingAnchor.constraint(equalTo: listDoc.leadingAnchor),
+            listStack.trailingAnchor.constraint(equalTo: listDoc.trailingAnchor),
+            listStack.topAnchor.constraint(equalTo: listDoc.topAnchor),
+            listStack.bottomAnchor.constraint(equalTo: listDoc.bottomAnchor),
+            listDoc.widthAnchor.constraint(equalTo: listScroll.contentView.widthAnchor),
+        ])
+
+        // Right inspector card
+        largePreview.ringState = .streaming
+        actualPreview.ringState = .streaming
+        let actualCaption = TB.label("1×", size: 10, color: TB.muted, weight: .semibold, mono: true)
+        let actualCol = NSStackView(views: [actualPreview, actualCaption])
+        actualCol.orientation = .vertical
+        actualCol.alignment = .centerX
+        actualCol.spacing = 2
+
+        let previewPair = NSStackView(views: [largePreview, actualCol])
+        previewPair.orientation = .horizontal
+        previewPair.alignment = .bottom
+        previewPair.spacing = 10
+
+        detailTitle.font = TB.sans(16, .bold)
+        detailTitle.textColor = TB.ink
+        detailTitle.lineBreakMode = .byTruncatingTail
+
+        detailMeta.font = TB.mono(11, .regular)
+        detailMeta.textColor = TB.muted
+        detailMeta.lineBreakMode = .byTruncatingMiddle
+
+        sourceBadgeBox.translatesAutoresizingMaskIntoConstraints = false
+        sourceBadgeBox.wantsLayer = true
+        sourceBadgeBox.layer?.cornerRadius = 6
+        sourceBadgeBox.layer?.borderWidth = 1
+        sourceBadgeLabel.translatesAutoresizingMaskIntoConstraints = false
+        sourceBadgeLabel.font = TB.sans(10.5, .semibold)
+        sourceBadgeBox.addSubview(sourceBadgeLabel)
+        NSLayoutConstraint.activate([
+            sourceBadgeLabel.leadingAnchor.constraint(equalTo: sourceBadgeBox.leadingAnchor, constant: 7),
+            sourceBadgeLabel.trailingAnchor.constraint(equalTo: sourceBadgeBox.trailingAnchor, constant: -7),
+            sourceBadgeLabel.topAnchor.constraint(equalTo: sourceBadgeBox.topAnchor, constant: 2),
+            sourceBadgeLabel.bottomAnchor.constraint(equalTo: sourceBadgeBox.bottomAnchor, constant: -2),
+        ])
+
+        let titleCol = NSStackView(views: [detailTitle, detailMeta, sourceBadgeBox])
+        titleCol.orientation = .vertical
+        titleCol.alignment = .leading
+        titleCol.spacing = 4
+
+        let heroRow = NSStackView(views: [previewPair, titleCol, TB.spacer()])
+        heroRow.orientation = .horizontal
+        heroRow.alignment = .centerY
+        heroRow.spacing = 14
+
+        provenanceLabel.font = TB.sans(11, .regular)
+        provenanceLabel.textColor = TB.muted
+        provenanceLabel.lineBreakMode = .byTruncatingTail
+
+        let rule1 = makeHairline()
+
+        // Resolution mode action pills: Automatic + Reset
+        let modeHeading = TB.label("Identity resolution", size: 11.5, color: TB.ink, weight: .semibold)
+        autoBtn = PillButton(title: "Automatic", fill: TB.card, ink: TB.ink, hoverFill: TB.hoverFill, corner: 7, height: 26, showsCheck: true)
+        autoBtn.onPress = { [weak self] in self?.resetCurrentOverride() }
+
+        resetBtn = PillButton(title: "Reset Override", fill: .clear, ink: TB.muted, hoverFill: TB.hoverFill, corner: 7, height: 26)
+        resetBtn.onPress = { [weak self] in self?.resetCurrentOverride() }
+
+        let modeTopRow = NSStackView(views: [modeHeading, TB.spacer(), autoBtn, resetBtn])
+        modeTopRow.orientation = .horizontal
+        modeTopRow.alignment = .centerY
+        modeTopRow.spacing = 6
+
+        // Library selector row
+        let libLabel = TB.label("Library mark:", size: 11.5, color: TB.muted, weight: .medium)
+        libLabel.widthAnchor.constraint(equalToConstant: 82).isActive = true
+        libraryPopup.target = self
+        libraryPopup.action = #selector(librarySelectionChanged)
+        libraryPopup.setAccessibilityLabel("Library logo assignment")
+        let libRow = NSStackView(views: [libLabel, libraryPopup])
+        libRow.orientation = .horizontal
+        libRow.alignment = .centerY
+        libRow.spacing = 8
+
+        // Installed App & Choose Image buttons
+        let customLabel = TB.label("Custom icon:", size: 11.5, color: TB.muted, weight: .medium)
+        customLabel.widthAnchor.constraint(equalToConstant: 82).isActive = true
+        installedBtn = PillButton(title: "Installed App…", fill: TB.card, ink: TB.ink, hoverFill: TB.hoverFill, corner: 7, height: 27)
+        installedBtn.onPress = { [weak self] in self?.pickInstalledApp() }
+        chooseImgBtn = PillButton(title: "Choose Image…", fill: TB.accent, ink: TB.accentInk, hoverFill: TB.accentHover, pressedFill: TB.accentPress, corner: 7, height: 27)
+        chooseImgBtn.layer?.borderColor = TB.accentBorder.cgColor
+        chooseImgBtn.onPress = { [weak self] in self?.pickCustomImage() }
+
+        let customRow = NSStackView(views: [customLabel, installedBtn, chooseImgBtn, TB.spacer()])
+        customRow.orientation = .horizontal
+        customRow.alignment = .centerY
+        customRow.spacing = 8
+
+        dropZone.onDropURL = { [weak self] url in self?.handleImageImport(url: url) }
+        dropZone.onClickBrowse = { [weak self] in self?.pickCustomImage() }
+
+        feedbackLabel.usesSingleLineMode = false
+        feedbackLabel.maximumNumberOfLines = 2
+        feedbackLabel.lineBreakMode = .byWordWrapping
+        feedbackLabel.font = TB.sans(10.5, .medium)
+        feedbackLabel.textColor = TB.muted
+        feedbackLabel.stringValue = "Changes apply live across Popover, Dynamic Island, and Dashboard."
+
+        for sub in [heroRow, provenanceLabel, rule1, modeTopRow, libRow, customRow, dropZone, feedbackLabel] {
+            detailCard.stack.addArrangedSubview(sub)
+            sub.widthAnchor.constraint(equalTo: detailCard.stack.widthAnchor).isActive = true
+        }
+
+        let splitRow = NSStackView(views: [leftFrame, detailCard])
+        splitRow.orientation = .horizontal
+        splitRow.alignment = .top
+        splitRow.spacing = 12
+        splitRow.translatesAutoresizingMaskIntoConstraints = false
+
+        let outer = NSStackView(views: [topRow, splitRow])
+        outer.orientation = .vertical
+        outer.alignment = .width
+        outer.spacing = 10
+        outer.translatesAutoresizingMaskIntoConstraints = false
+
+        addSubview(outer)
+        NSLayoutConstraint.activate([
+            widthAnchor.constraint(equalToConstant: 628),
+            outer.leadingAnchor.constraint(equalTo: leadingAnchor),
+            outer.trailingAnchor.constraint(equalTo: trailingAnchor),
+            outer.topAnchor.constraint(equalTo: topAnchor),
+            outer.bottomAnchor.constraint(equalTo: bottomAnchor),
+            leftFrame.heightAnchor.constraint(equalToConstant: 368),
+            detailCard.heightAnchor.constraint(greaterThanOrEqualToConstant: 368),
+        ])
+    }
+
+    private func makeHairline() -> NSView {
+        let v = NSView()
+        v.translatesAutoresizingMaskIntoConstraints = false
+        v.wantsLayer = true
+        v.layer?.backgroundColor = TB.line.cgColor
+        v.heightAnchor.constraint(equalToConstant: 1).isActive = true
+        return v
+    }
+
+    private func rebuildLibraryPopup() {
+        libraryPopup.removeAllItems()
+        libraryOptionIDs.removeAll()
+
+        libraryPopup.addItem(withTitle: "Automatic (bundle ID / alias / model)")
+        libraryOptionIDs.append("")
+
+        libraryPopup.menu?.addItem(.separator())
+        libraryOptionIDs.append("-")
+
+        for entry in AppIconLibrary.shared.allManifestEntries() where entry.asset != nil {
+            let item = NSMenuItem(title: "\(entry.displayName)  (\(entry.id))", action: nil, keyEquivalent: "")
+            if let (img, _) = AppIconLibrary.shared.libraryPreview(for: entry.id),
+               let copy = img.copy() as? NSImage {
+                copy.size = NSSize(width: 16, height: 16)
+                item.image = copy
+            }
+            libraryPopup.menu?.addItem(item)
+            libraryOptionIDs.append(entry.id)
+        }
+
+        libraryPopup.menu?.addItem(.separator())
+        libraryOptionIDs.append("-")
+
+        for cat in AppIconLibrary.shared.allCategories() {
+            let cid = "cat:\(cat.id)"
+            let item = NSMenuItem(title: "Symbol · \(cat.displayName)", action: nil, keyEquivalent: "")
+            if let (img, _) = AppIconLibrary.shared.libraryPreview(for: cid),
+               let copy = img.copy() as? NSImage {
+                copy.size = NSSize(width: 16, height: 16)
+                item.image = copy
+            }
+            libraryPopup.menu?.addItem(item)
+            libraryOptionIDs.append(cid)
+        }
+    }
+
+    @objc private func searchChanged() {
+        applyFilter()
+    }
+
+    func controlTextDidChange(_ obj: Notification) {
+        applyFilter()
+    }
+
+    private func applyFilter() {
+        let q = searchField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if q.isEmpty {
+            filteredTargets = allTargets
+        } else {
+            filteredTargets = allTargets.filter { $0.searchBlob.contains(q) }
+        }
+        if !filteredTargets.contains(where: { $0.key == selectedKey }),
+           let first = filteredTargets.first {
+            selectedKey = first.key
+        }
+        while rowViews.count > filteredTargets.count {
+            let last = rowViews.removeLast()
+            listStack.removeArrangedSubview(last)
+            last.removeFromSuperview()
+        }
+        while rowViews.count < filteredTargets.count {
+            let rv = LogoPickerRowView()
+            rowViews.append(rv)
+            listStack.addArrangedSubview(rv)
+            rv.widthAnchor.constraint(equalTo: listStack.widthAnchor).isActive = true
+        }
+        refreshRowsAndInspector()
+    }
+
+    private var currentTarget: TargetItem? {
+        allTargets.first(where: { $0.key == selectedKey }) ?? filteredTargets.first
+    }
+
+    private func refreshRowsAndInspector() {
+        let overridesCount = AppIconLibrary.shared.currentOverrides().count
+        countLabel.stringValue = overridesCount > 0
+            ? "\(filteredTargets.count) apps · \(overridesCount) custom"
+            : "\(filteredTargets.count) identities"
+
+        for (i, item) in filteredTargets.enumerated() where i < rowViews.count {
+            let res = AppIconLibrary.shared.resolve(name: item.displayName, bundleID: item.bundleID, categoryHint: item.category)
+            let ov = AppIconLibrary.shared.overrideForTarget(name: item.displayName, bundleID: item.bundleID)
+            let sub = item.bundleID ?? item.key
+            let rv = rowViews[i]
+            rv.configure(name: item.displayName, subtitle: sub, resolved: res, hasOverride: ov != nil)
+            rv.isSelected = (item.key == selectedKey)
+            rv.onSelect = { [weak self] in
+                self?.selectedKey = item.key
+                self?.refreshRowsAndInspector()
+            }
+        }
+
+        guard let target = currentTarget else { return }
+        let res = AppIconLibrary.shared.resolve(name: target.displayName, bundleID: target.bundleID, categoryHint: target.category)
+        let ov = AppIconLibrary.shared.overrideForTarget(name: target.displayName, bundleID: target.bundleID)
+
+        largePreview.image = res.image
+        largePreview.monogram = res.monogram
+        actualPreview.image = res.image
+        actualPreview.monogram = res.monogram
+
+        detailTitle.stringValue = target.displayName
+        if let bid = target.bundleID, !bid.isEmpty {
+            detailMeta.stringValue = "\(target.key) · \(bid)"
+        } else {
+            detailMeta.stringValue = "id: \(target.key) · category: \(res.category)"
+        }
+
+        sourceBadgeLabel.stringValue = res.source.rawValue
+        let isUserPinned = (ov != nil)
+        sourceBadgeLabel.textColor = isUserPinned ? TB.accentText : TB.emerald
+        sourceBadgeBox.layer?.backgroundColor = (isUserPinned ? TB.accent : TB.emerald).withAlphaComponent(TB.isLight ? 0.10 : 0.20).cgColor
+        sourceBadgeBox.layer?.borderColor = (isUserPinned ? TB.accentText : TB.emerald).withAlphaComponent(0.38).cgColor
+
+        provenanceLabel.stringValue = "Source: \(res.provenance)"
+
+        autoBtn.setChecked(!isUserPinned)
+        if !isUserPinned {
+            autoBtn.setColors(fill: TB.accent.withAlphaComponent(TB.isLight ? 0.10 : 0.22), hoverFill: TB.hoverFill, pressedFill: TB.pressedFill, ink: TB.accentText)
+            autoBtn.layer?.borderColor = TB.accentText.withAlphaComponent(0.42).cgColor
+        } else {
+            autoBtn.setColors(fill: TB.card, hoverFill: TB.hoverFill, pressedFill: TB.pressedFill, ink: TB.ink)
+            autoBtn.layer?.borderColor = TB.line.cgColor
+        }
+        resetBtn.alphaValue = isUserPinned ? 1.0 : 0.45
+
+        if let ov, ov.override.mode == .library, let idx = libraryOptionIDs.firstIndex(of: ov.override.value) {
+            libraryPopup.selectItem(at: idx)
+        } else {
+            libraryPopup.selectItem(at: 0)
+        }
+    }
+
+    @objc private func librarySelectionChanged() {
+        guard let target = currentTarget else { return }
+        let idx = libraryPopup.indexOfSelectedItem
+        guard (0..<libraryOptionIDs.count).contains(idx) else { return }
+        let chosen = libraryOptionIDs[idx]
+        if chosen.isEmpty {
+            resetCurrentOverride()
+            return
+        }
+        guard chosen != "-" else { return }
+        do {
+            try AppIconLibrary.shared.setLibraryOverride(chosen, forName: target.displayName, bundleID: target.bundleID)
+            setFeedback("Assigned library mark '\(chosen)' to \(target.displayName).", isError: false)
+        } catch {
+            setFeedback(error.localizedDescription, isError: true)
+        }
+    }
+
+    private func resetCurrentOverride() {
+        guard let target = currentTarget else { return }
+        do {
+            try AppIconLibrary.shared.resetOverride(forName: target.displayName, bundleID: target.bundleID)
+            setFeedback("Restored automatic icon resolution for \(target.displayName).", isError: false)
+        } catch {
+            setFeedback(error.localizedDescription, isError: true)
+        }
+    }
+
+    private func pickInstalledApp() {
+        guard let target = currentTarget else { return }
+        let panel = NSOpenPanel()
+        panel.title = "Choose Installed macOS Application for \(target.displayName)"
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.allowedContentTypes = [.applicationBundle]
+        panel.directoryURL = URL(fileURLWithPath: "/Applications", isDirectory: true)
+        if panel.runModal() == .OK, let appURL = panel.url {
+            do {
+                try AppIconLibrary.shared.setInstalledAppOverride(appURL: appURL, forName: target.displayName, bundleID: target.bundleID)
+                setFeedback("Pinned installed icon from \(appURL.lastPathComponent) for \(target.displayName).", isError: false)
+            } catch {
+                setFeedback(error.localizedDescription, isError: true)
+            }
+        }
+    }
+
+    private func pickCustomImage() {
+        guard let target = currentTarget else { return }
+        let panel = NSOpenPanel()
+        panel.title = "Choose Custom Logo for \(target.displayName)"
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        var types: [UTType] = [.png, .jpeg, .icns, .svg]
+        if let webp = UTType("org.webmproject.webp") ?? UTType(filenameExtension: "webp") {
+            types.append(webp)
+        }
+        panel.allowedContentTypes = types
+        if panel.runModal() == .OK, let url = panel.url {
+            handleImageImport(url: url)
+        }
+    }
+
+    private func handleImageImport(url: URL) {
+        guard let target = currentTarget else { return }
+        do {
+            _ = try AppIconLibrary.shared.importCustomImage(from: url, forName: target.displayName, bundleID: target.bundleID)
+            setFeedback("Imported & normalized 128×128 sRGB PNG for \(target.displayName).", isError: false)
+        } catch {
+            setFeedback(error.localizedDescription, isError: true)
+        }
+    }
+
+    private func setFeedback(_ msg: String, isError: Bool) {
+        feedbackLabel.stringValue = msg
+        feedbackLabel.textColor = isError ? TB.rose : TB.emerald
+        refreshRowsAndInspector()
+    }
+}
+
+/// Renders an AppKit view at 2× Retina resolution to an atomic PNG file.
+func writeRetinaPNG(_ view: NSView, rect: NSRect? = nil, to path: String) -> Bool {
+    let targetRect = rect ?? view.bounds
+    let pw = max(1, Int(ceil(targetRect.width * 2)))
+    let ph = max(1, Int(ceil(targetRect.height * 2)))
+    guard let rep = NSBitmapImageRep(
+        bitmapDataPlanes: nil, pixelsWide: pw, pixelsHigh: ph,
+        bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+        colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+    ) else { return false }
+    rep.size = targetRect.size
+    view.cacheDisplay(in: targetRect, to: rep)
+    guard let png = rep.representation(using: .png, properties: [:]) else { return false }
+    return (try? png.write(to: URL(fileURLWithPath: path), options: .atomic)) != nil
+}
+
 // MARK: - Preferences editor (staged; nothing applies until Save)
 
 /// Non-modal preferences window behind the popover's "Prefs…" button. Keeps STAGED
@@ -7629,6 +9899,11 @@ final class PrefsEditor: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     private var scopePopup: NSPopUpButton!
     private var saveButton: NSButton!
     private var testButton: NSButton!
+    private var tabSegment: NSSegmentedControl!
+    private var generalContainer: NSView!
+    private var logosPickerView: AppLogoPickerView!
+    private var rootContentView: NSView!
+    private var activeTabIndex = 0
     private var probing = false
     private lazy var probeSession: URLSession = {
         let c = URLSessionConfiguration.ephemeral
@@ -7644,14 +9919,15 @@ final class PrefsEditor: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         window.makeKeyAndOrderFront(nil)
     }
 
-    func run(show: Bool = true) {
-        let baseURLLabel = TB.label("LiteLLM Base URL:", size: 12, color: .labelColor)
+    func run(show: Bool = true, initialTab: Int = 0) {
+        activeTabIndex = initialTab
+        let baseURLLabel = TB.label("LiteLLM Base URL:", size: 12, color: TB.ink)
         baseURLField = NSTextField(string: Config.defaults.string(forKey: "baseURL") ?? "")
         baseURLField.placeholderString = "LiteLLM base URL (default: \(Config.autoDetectedBaseURL))"
         baseURLField.delegate = self
         baseURLField.widthAnchor.constraint(greaterThanOrEqualToConstant: 290).isActive = true
         baseURLField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        let apiKeyLabel = TB.label("API Key:", size: 12, color: .labelColor)
+        let apiKeyLabel = TB.label("API Key:", size: 12, color: TB.ink)
         apiKeyField = NSSecureTextField(string: "")
         apiKeyField.placeholderString = Config.apiKey() != nil
             ? "Loaded ✓ — paste sk-... to update ~/.config/tokenburn/.env"
@@ -7659,7 +9935,7 @@ final class PrefsEditor: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         apiKeyField.delegate = self
         apiKeyField.widthAnchor.constraint(greaterThanOrEqualToConstant: 290).isActive = true
         apiKeyField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        let envLabel = TB.label("Env File (optional):", size: 12, color: .labelColor)
+        let envLabel = TB.label("Env File (optional):", size: 12, color: TB.ink)
         envFileField = NSTextField(string: Config.defaults.string(forKey: "envFile") ?? "")
         envFileField.placeholderString = "Env file with LITELLM_API_KEY (e.g. ~/.env or ~/.litellm/.env)"
         envFileField.delegate = self
@@ -7667,37 +9943,37 @@ final class PrefsEditor: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         envFileField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let choose = NSButton(title: "Choose…", target: self, action: #selector(chooseEnvFile))
         choose.bezelStyle = .rounded
-        let themeLabel = TB.label("Theme:", size: 12, color: .labelColor)
+        let themeLabel = TB.label("Theme:", size: 12, color: TB.ink)
         themePopup = NSPopUpButton(frame: .zero, pullsDown: false)
         themePopup.addItems(withTitles: TBTheme.allCases.map { $0.displayName })
         themePopup.selectItem(at: TBTheme.allCases.firstIndex(of: TBTheme.stored) ?? 0)
         themePopup.setAccessibilityLabel("Popover theme")
-        let scopeLabel = TB.label("Proxy Scope:", size: 12, color: .labelColor)
+        let scopeLabel = TB.label("Proxy Scope:", size: 12, color: TB.ink)
         scopePopup = NSPopUpButton(frame: .zero, pullsDown: false)
         scopePopup.addItems(withTitles: Config.ProxyScope.allCases.map { $0.displayName })
         scopePopup.selectItem(at: Config.ProxyScope.allCases.firstIndex(of: Config.ProxyScope.stored) ?? 0)
         scopePopup.setAccessibilityLabel("Proxy log scope")
-        let alertsLabel = TB.label("Alerts:", size: 12, color: .labelColor)
+        let alertsLabel = TB.label("Alerts:", size: 12, color: TB.ink)
         spikeCheck = NSButton(checkboxWithTitle: "Burn-spike alerts", target: nil, action: nil)
         spikeCheck.state = Self.currentSpikeAlerts ? .on : .off
         let notifButton = NSButton(title: "Notification Settings…", target: self, action: #selector(openNotifs))
         notifButton.bezelStyle = .rounded
-        let startupLabel = TB.label("Startup:", size: 12, color: .labelColor)
+        let startupLabel = TB.label("Startup:", size: 12, color: TB.ink)
         loginCheck = NSButton(checkboxWithTitle: "Launch TokenBurn at login", target: nil, action: nil)
         loginCheck.state = SMAppService.mainApp.status == .enabled ? .on : .off
-        let styleLabel = TB.label("Style:", size: 12, color: .labelColor)
+        let styleLabel = TB.label("Style:", size: 12, color: TB.ink)
         enhancedCheck = NSButton(checkboxWithTitle: "Enhanced card glow", target: nil, action: nil)
         enhancedCheck.state = TB.enhanced ? .on : .off
-        let islandLabel = TB.label("Island:", size: 12, color: .labelColor)
+        let islandLabel = TB.label("Island:", size: 12, color: TB.ink)
         notchCheck = NSButton(checkboxWithTitle: "Dynamic Island (notch pill)", target: nil, action: nil)
         notchCheck.state = Config.defaults.bool(forKey: Config.notchKey) ? .on : .off
-        let dataLabel = TB.label("Data:", size: 12, color: .labelColor)
+        let dataLabel = TB.label("Data:", size: 12, color: TB.ink)
         let historyButton = NSButton(title: "Reveal History File", target: self, action: #selector(revealHistory))
         historyButton.bezelStyle = .rounded
         statusField = NSTextField(labelWithString: "")
         statusField.usesSingleLineMode = false
         statusField.lineBreakMode = .byWordWrapping
-        statusField.textColor = .secondaryLabelColor
+        statusField.textColor = TB.muted
         statusField.font = TB.sans(11)
         statusField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         testButton = NSButton(title: "Test Connection", target: self, action: #selector(testConnection))
@@ -7744,26 +10020,54 @@ final class PrefsEditor: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         stack.spacing = 10
         stack.translatesAutoresizingMaskIntoConstraints = false
 
-        let content = NSView()
-        content.addSubview(stack)
+        tabSegment = NSSegmentedControl(labels: ["General", "Applications & Logos"], trackingMode: .selectOne, target: self, action: #selector(tabSwitched))
+        tabSegment.selectedSegment = initialTab
+        tabSegment.translatesAutoresizingMaskIntoConstraints = false
+        let tabRow = NSStackView(views: [TB.spacer(), tabSegment, TB.spacer()])
+        tabRow.orientation = .horizontal
+        tabRow.alignment = .centerY
+
+        generalContainer = NSView()
+        generalContainer.translatesAutoresizingMaskIntoConstraints = false
+        generalContainer.addSubview(stack)
         NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 16),
-            stack.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -16),
-            stack.topAnchor.constraint(equalTo: content.topAnchor, constant: 14),
-            stack.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -14),
+            stack.leadingAnchor.constraint(equalTo: generalContainer.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: generalContainer.trailingAnchor),
+            stack.topAnchor.constraint(equalTo: generalContainer.topAnchor),
+            stack.bottomAnchor.constraint(equalTo: generalContainer.bottomAnchor),
         ])
 
-        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 540, height: 220),
+        logosPickerView = AppLogoPickerView()
+
+        let masterStack = NSStackView(views: [tabRow, generalContainer, logosPickerView])
+        masterStack.orientation = .vertical
+        masterStack.alignment = .width
+        masterStack.spacing = 12
+        masterStack.translatesAutoresizingMaskIntoConstraints = false
+
+        let content = NSView()
+        content.wantsLayer = true
+        content.layer?.backgroundColor = (TB.isLiteLLM ? (TB.isLight ? TB.hex(0xf6f8fc) : TB.hex(0x080809)) : TB.panel).cgColor
+        content.appearance = NSAppearance(named: TB.isLight ? .aqua : .darkAqua)
+        content.addSubview(masterStack)
+        NSLayoutConstraint.activate([
+            masterStack.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 16),
+            masterStack.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -16),
+            masterStack.topAnchor.constraint(equalTo: content.topAnchor, constant: 14),
+            masterStack.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -14),
+        ])
+        rootContentView = content
+
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 660, height: 470),
                           styleMask: [.titled, .closable],
                           backing: .buffered, defer: false)
         window.title = "TokenBurn Preferences"
+        window.appearance = NSAppearance(named: TB.isLight ? .aqua : .darkAqua)
+        window.backgroundColor = TB.isLiteLLM ? (TB.isLight ? TB.hex(0xf6f8fc) : TB.hex(0x080809)) : TB.panel
         window.contentView = content
         window.delegate = self
-        let fit = content.fittingSize
-        window.setContentSize(NSSize(width: max(540, ceil(fit.width)),
-                                     height: max(150, ceil(fit.height) + 28)))
-        window.center()
-        window.initialFirstResponder = baseURLField
+        applyTabVisibility(resizeWindow: true, centerWindow: true)
+        window.initialFirstResponder = initialTab == 0 ? baseURLField : nil
         if show {
             NSApp.activate(ignoringOtherApps: true)
             window.makeKeyAndOrderFront(nil)
@@ -7771,15 +10075,36 @@ final class PrefsEditor: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         refreshStatus()
     }
 
-    /// Design-QA: renders the (never-shown) Prefs window to a PNG.
-    func snapshot(to path: String) -> Bool {
-        run(show: false)
+    @objc private func tabSwitched() {
+        activeTabIndex = max(0, tabSegment.selectedSegment)
+        applyTabVisibility(resizeWindow: true, centerWindow: false)
+    }
+
+    private func applyTabVisibility(resizeWindow: Bool, centerWindow: Bool) {
+        let onLogos = (activeTabIndex == 1)
+        generalContainer.isHidden = onLogos
+        logosPickerView.isHidden = !onLogos
+        rootContentView.layoutSubtreeIfNeeded()
+        if resizeWindow, let window {
+            let fit = rootContentView.fittingSize
+            let targetW: CGFloat = onLogos ? max(660, ceil(fit.width)) : max(540, ceil(fit.width))
+            let targetH: CGFloat = max(200, ceil(fit.height))
+            let oldFrame = window.frame
+            var newFrame = window.frameRect(forContentRect: NSRect(x: 0, y: 0, width: targetW, height: targetH))
+            newFrame.origin.x = round(oldFrame.midX - newFrame.width / 2)
+            newFrame.origin.y = oldFrame.maxY - newFrame.height
+            window.setFrame(newFrame, display: true)
+            if centerWindow { window.center() }
+        }
+    }
+
+    /// Design-QA: renders the (never-shown) Prefs window to a 2× Retina PNG.
+    func snapshot(to path: String, initialTab: Int = 0) -> Bool {
+        run(show: false, initialTab: initialTab)
         guard let view = window.contentView else { return false }
         view.layoutSubtreeIfNeeded()
-        guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return false }
-        view.cacheDisplay(in: view.bounds, to: rep)
-        guard let png = rep.representation(using: .png, properties: [:]) else { return false }
-        return (try? png.write(to: URL(fileURLWithPath: path), options: .atomic)) != nil
+        view.display()
+        return writeRetinaPNG(view, to: path)
     }
 
     static var currentSpikeAlerts: Bool {
@@ -8211,6 +10536,23 @@ final class DashboardServer {
                                status: "200 OK", cacheControl: "no-store", headOnly: headOnly)
                 }
             }
+        case "/api/icon":
+            guard method == "GET" || method == "HEAD" else {
+                conn.send(Data("Method Not Allowed\n".utf8), contentType: "text/plain; charset=utf-8", status: "405 Method Not Allowed", cacheControl: "no-store")
+                return
+            }
+            let comps = URLComponents(string: "http://127.0.0.1" + raw)
+            let qItems = comps?.queryItems ?? []
+            let idParam = qItems.first(where: { $0.name == "id" })?.value
+            let nameParam = qItems.first(where: { $0.name == "name" })?.value ?? ""
+            let bidParam = qItems.first(where: { $0.name == "bid" })?.value
+            if let png = AppIconLibrary.shared.pngData(name: nameParam, bundleID: bidParam, id: idParam) {
+                conn.send(png, contentType: "image/png", status: "200 OK",
+                          cacheControl: "private, max-age=300", headOnly: headOnly)
+            } else {
+                conn.send(Data("Not Found\n".utf8), contentType: "text/plain; charset=utf-8",
+                          status: "404 Not Found", cacheControl: "no-store", headOnly: headOnly)
+            }
         case "/api/export.csv":
             guard method == "GET" || method == "HEAD" else {
                 conn.send(Data("Method Not Allowed\n".utf8), contentType: "text/plain; charset=utf-8", status: "405 Method Not Allowed", cacheControl: "no-store")
@@ -8520,26 +10862,7 @@ final class DashboardServer {
         .llm { font: 600 11px -apple-system, BlinkMacSystemFont, sans-serif; color:#8594ff;
           background:rgba(1,23,190,0.22); border:1px solid rgba(133,148,255,0.38);
           border-radius:6px; padding:2px 8px; margin-left:8px; }
-            /* v2.4 high-fidelity polish: LiteLLM double-ring halo + Degen tabular-nums + transitions.dev spring */
-        .kpi, .chart-card, .panel {
-          border-radius: 14px;
-          box-shadow: 0 0 0 1px rgba(133, 148, 255, 0.08), 0 8px 24px rgba(0, 0, 0, 0.14);
-          transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.22s ease, border-color 0.22s ease;
-        }
-        .kpi:hover {
-          transform: translateY(-2px);
-          box-shadow: 0 0 0 3px rgba(133, 148, 255, 0.12), 0 12px 28px rgba(0, 0, 0, 0.18);
-        }
-        .kpi-v { font-variant-numeric: tabular-nums; letter-spacing: -0.03em; }
-        .pill, .seg button, .app-chip {
-          transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.18s ease, background 0.18s ease;
-        }
-        .seg button.active { box-shadow: 0 2px 10px rgba(1, 23, 190, 0.28); }
-        .app-chip:hover { transform: translateY(-1px); }
-        .dot.live { box-shadow: 0 0 0 3px rgba(52, 211, 153, 0.24), 0 0 10px rgba(52, 211, 153, 0.65); }
-        tbody tr { transition: background 0.14s ease; }
-        tbody tr:hover { background: rgba(133, 148, 255, 0.05); }
-        .bar-track, .bar-fill { border-radius: 999px; }
+        :root{--bg:#080809;--from:#3144ee;--to:#91baff;--ring:#8594ff38;--select:#0117be;--selected:white;color-scheme:dark}
         </style>
         """
         return dashboardHTML
@@ -8552,8 +10875,8 @@ final class DashboardServer {
     /// with LiteLLM Blue (#0117be) primary controls, matching LiteLLM's default admin UI.
     static let dashboardHTMLLiteLLMLight: String = {
         let override = """
-        :root { --bg:#f8fafc; --panel:#ffffff; --panel2:#f1f5f9; --line:rgba(15,23,42,0.12);
-          --ink:#0f172a; --muted:#475569; --amber:#0117be; --amber-dim:#3b52ff; --emerald:#059669; --rose:#dc2626; }
+        :root { --bg:#f8fafc; --canvas:#f6f8fc; --from:#0117be; --to:#4878ff; --ring:#0117be20; --select:#0117be; --selected:white; --panel:#ffffff; --panel2:#f1f5f9; --line:rgba(15,23,42,0.12);
+          --ink:#080809; --muted:#475569; --amber:#0117be; --amber-dim:#3b52ff; --emerald:#059669; --rose:#dc2626; }
         nav.periods button.on { background:#0117be; border-color:#0117be; color:#ffffff; }
         td { border-bottom: 1px solid rgba(15,23,42,0.06); }
         .badge.live { background: rgba(5,150,105,.12); color: #059669; }
@@ -8594,7 +10917,7 @@ final class DashboardServer {
     * { box-sizing: border-box; }
     html, body { margin: 0; padding: 0; }
     body {
-      background: var(--bg); color: var(--ink);
+      background: var(--canvas,var(--bg)); color: var(--ink);
       font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
       max-width: 1260px; margin: 0 auto; padding: 20px 22px 34px;
     }
@@ -8708,12 +11031,51 @@ final class DashboardServer {
       section.card { padding: 12px; }
       .search { width: 100%; max-width: 160px; }
     }
-          .kpi, .chart-card, .panel { border-radius: 14px; box-shadow: 0 0 0 1px rgba(133, 148, 255, 0.08), 0 8px 24px rgba(0, 0, 0, 0.14); transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.22s ease; }
-      .kpi:hover { transform: translateY(-2px); box-shadow: 0 0 0 3px rgba(133, 148, 255, 0.12), 0 12px 28px rgba(0, 0, 0, 0.18); }
-      .kpi-v { font-variant-numeric: tabular-nums; letter-spacing: -0.03em; }
-      .dot.live { box-shadow: 0 0 0 3px rgba(52, 211, 153, 0.24), 0 0 10px rgba(52, 211, 153, 0.65); }
-      tbody tr:hover { background: rgba(133, 148, 255, 0.05); }
-      .bar-track, .bar-fill { border-radius: 999px; }
+
+    :root{--from:#ff9128;--to:#ffce70;--ring:#ffb34028;--select:#ffb340;--selected:#241703}
+    body{font-family:-apple-system,BlinkMacSystemFont,sans-serif;font-variant-numeric:tabular-nums}
+    header{margin-bottom:16px;gap:9px}
+    .brand h1{font-size:21px;letter-spacing:-.03em}
+    nav.periods,.modes{display:flex;background:var(--panel2);padding:3px;gap:3px;border:1px solid var(--line);border-radius:10px}
+    nav.periods button,.modes button{flex:1;border:0;border-radius:7px;white-space:nowrap}
+    .modes{flex-wrap:wrap}
+    .modes button.on{background:var(--select);color:var(--selected)}
+    section.kpis,section.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;
+      box-shadow:0 0 0 1.5px var(--canvas,var(--bg)),0 0 0 2.5px var(--ring);margin-bottom:18px}
+    section.kpis{gap:0;overflow:hidden;grid-template-columns:repeat(5,minmax(0,1fr))}
+    .kpis .kpi,.kpis .kpi:hover{padding:14px;border:0;border-radius:0;box-shadow:none;transform:none}
+    .kpi+.kpi{border-left:1px solid var(--line)}
+    .kpi .label,.cardhead h2,th{text-transform:none;letter-spacing:0;font-weight:600}
+    .cardhead h2{color:var(--ink);font-size:15px}
+    .kpi .value,.pill,td.num,.kpi .label{font-family:inherit}
+    .kpi .label{font-size:12px}.kpi .value{letter-spacing:-.035em}
+    .kpi:nth-child(2) .value{color:var(--amber)}
+    .kpi .note{white-space:normal;font-size:11px}
+    #quota:not([hidden]){display:flex;flex-wrap:wrap;align-items:center;gap:9px 16px;padding:10px 14px;border-top:1px solid var(--line);
+      grid-column:1/-1;color:var(--muted);font-size:12px}
+    #quota strong{color:var(--ink)}
+    #quota .bar{min-width:80px;height:5px}
+    .bar i{background:linear-gradient(90deg,var(--from),var(--to))}
+    th,td{padding:7px 5px}td.num{font-size:12px}
+    .grid2{gap:18px}.grid2 .card{padding:14px;min-width:0}
+    .grid2 .bar{height:4px}
+    .appbadge{width:28px;height:28px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;flex:none;
+      box-shadow:inset 0 0 0 1px var(--line);padding:2px}
+    .appbadge .disc{width:24px;height:24px;border-radius:50%;background:#ffffff;display:flex;align-items:center;justify-content:center;overflow:hidden}
+    .appbadge img{width:20px;height:20px;object-fit:contain;display:block}
+    .appbadge.streaming{box-shadow:inset 0 0 0 1.75px var(--emerald);animation:ringpulse 1.9s ease-in-out infinite}
+    .appbadge.running{box-shadow:inset 0 0 0 1.25px var(--ring)}
+    .appbadge.idle{opacity:.76}
+    .chipbadge{width:20px;height:20px;border-radius:50%;background:#ffffff;display:inline-flex;align-items:center;justify-content:center;
+      flex:none;box-shadow:0 0 0 1.5px var(--line);overflow:hidden}
+    .chip.streaming .chipbadge{box-shadow:0 0 0 1.75px var(--emerald);animation:ringpulse 1.9s ease-in-out infinite}
+    .chip.local .chipbadge{box-shadow:0 0 0 1.25px var(--ring)}
+    .chipbadge img{width:15px;height:15px;object-fit:contain;display:block}
+    @keyframes ringpulse{0%,100%{opacity:1}50%{opacity:.66}}
+    @media(min-width:1020px){.grid2{grid-template-columns:minmax(0, .9fr) minmax(0, 1.1fr)}}
+    @media(max-width:900px){.kpis .kpi{padding:10px}.kpi .value{font-size:18px}}
+    @media(max-width:740px){section.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.kpi:first-child{grid-column:1/-1}}
+    @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
     </style>
     </head>
     <body>
@@ -8737,7 +11099,7 @@ final class DashboardServer {
     <section class="kpis" id="kpis"></section>
     <section class="card">
       <div class="cardhead">
-        <h2>Daily Burn</h2>
+        <h2>Daily burn</h2>
         <div class="modes" id="modes">
           <button data-m="combined" class="on">Combined</button>
           <button data-m="tokens">Tokens</button>
@@ -8764,7 +11126,7 @@ final class DashboardServer {
       </section>
       <section class="card">
         <div class="cardhead">
-          <h2>Models</h2>
+          <h2>Top models</h2>
           <div class="spacer"></div>
           <input class="search" id="modelsearch" placeholder="Search" type="search" autocomplete="off"/>
         </div>
@@ -8835,6 +11197,26 @@ final class DashboardServer {
         renderPill(live);
         renderOpenApps(openApps);
         renderKpis(rng);
+        const budget = data.keyBudget;
+        if (budget) {
+          const strip = document.createElement('div');
+          strip.id = 'quota';
+          if (budget.maxBudget > 0) {
+            const pct = Math.max(0, Math.min(100, budget.spend / budget.maxBudget * 100));
+            const caption = document.createElement('strong');
+            caption.textContent = 'Budget ' + (budget.duration || '') + '   ' + moneyC(budget.spend) + ' / ' + moneyC(budget.maxBudget);
+            const meter = document.createElement('div');
+            meter.className = 'bar';
+            meter.appendChild(document.createElement('i')).style.width = pct + '%';
+            strip.append(caption, meter);
+          }
+          const parts = [];
+          if (budget.resetAtEpoch) parts.push('Resets ' + new Date(budget.resetAtEpoch * 1000).toLocaleDateString());
+          if (budget.rpmLimit) parts.push(fmtRate(live.rpm) + '/' + fmtRate(budget.rpmLimit) + ' RPM');
+          if (budget.tpmLimit) parts.push(fmtTok(live.tpm) + '/' + fmtTok(budget.tpmLimit) + ' TPM');
+          if (parts.length) strip.append(parts.join('  ·  '));
+          if (strip.hasChildNodes()) $('kpis').appendChild(strip);
+        }
         renderChart(rng.daily || []);
         renderApps(rng);
         renderModels(rng);
@@ -8856,6 +11238,16 @@ final class DashboardServer {
         pill.className = 'pill ' + (rate >= 5 ? 't-hot' : rate >= 1 ? 't-mid' : 't-low');
         pill.textContent = '⚡︎ ' + fmtRate(live.tokPerSec) + ' tok/s' + (rate > 0 ? ' · ' + moneyC(rate) + '/hr' : '');
       }
+      function iconSrc(name, bid) {
+        var rev = (data && data.iconRevision) || 1;
+        return '/api/icon?name=' + encodeURIComponent(name || '') +
+          (bid ? '&bid=' + encodeURIComponent(bid) : '') + '&v=' + encodeURIComponent(rev);
+      }
+      function pulseDelay(s) {
+        var h = 0, str = String(s || '');
+        for (var i = 0; i < str.length; i++) h = ((h * 31) + str.charCodeAt(i)) & 0x7fffffff;
+        return '-' + ((h % 190) / 100).toFixed(2) + 's';
+      }
       var showAllApps = false;
       function renderOpenApps(apps) {
         var box = $('openapps');
@@ -8873,8 +11265,9 @@ final class DashboardServer {
           if (a.streaming) { cls += ' streaming'; state = fmtRate(a.tokPerSec) + ' tok/s'; }
           else if ((a.todayTokens || 0) > 0) { cls += ' local'; state = fmtTok(a.todayTokens) + ' tok today'; }
           var tag = a.trackingMode && a.trackingMode !== 'proxy' ? '<span class="tag">' + esc(a.trackingMode) + '</span>' : '';
+          var dly = a.streaming ? ' style="animation-delay:' + pulseDelay(a.bundleID || a.name) + '"' : '';
           return '<span class="' + cls + '" title="' + esc(a.name + ' · ' + (a.trackingMode || '')) + '">' +
-            '<span class="cdot"></span>' + esc(a.name) +
+            '<span class="chipbadge"' + dly + '><img src="' + esc(iconSrc(a.name, a.bundleID)) + '" alt=""/></span>' + esc(a.name) +
             (state ? '<span class="ctok">' + esc(state) + '</span>' : '') + tag + '</span>';
         }).join('');
         if (visible.length > 5) {
@@ -8887,11 +11280,11 @@ final class DashboardServer {
       }
       function renderKpis(rng) {
         var cards = [
-          { label: 'Tokens Burned', value: fmtTok(rng.tokens),
+          { label: 'Tokens burned', value: fmtTok(rng.tokens),
             note: fmtTok(rng.localTokens) + ' local · ' + fmtTok(rng.completion) + ' out' },
-          { label: 'Actual Burned', value: moneyC(rng.spend), note: 'Proxy billed' },
-          { label: 'Direct API Est.', value: moneyC(rng.directListPrice), note: 'Proxy models · ~85% cache est.' },
-          { label: 'Est. Savings', value: moneyC(rng.savings),
+          { label: 'LiteLLM spend', value: moneyC(rng.spend), note: 'Billed by proxy' },
+          { label: 'Direct API estimate', value: moneyC(rng.directListPrice), note: 'Cache-aware · proxy models' },
+          { label: 'Est. savings', value: moneyC(rng.savings),
             note: (rng.savingsPct || 0).toFixed(1) + '% · ' + Math.round(rng.coveragePct || 0) + '% spend attributed' },
           { label: 'Requests', value: fmtTok(rng.requests),
             note: rng.requests > 0 ? fmtTok(rng.tokens / rng.requests) + ' tok/req' : '—' }
@@ -8927,8 +11320,8 @@ final class DashboardServer {
         if (!daily || !daily.length) { curBuckets = []; box.innerHTML = '<div class="empty">No daily data yet</div>'; return; }
         var b = bucketize(daily);
         curBuckets = b;
-        var W = Math.max(320, box.clientWidth || 320), H = 264;
-        var padL = 52, padR = 58, padT = 14, padB = 28;
+        var W = Math.max(320, box.clientWidth || 320), H = 218;
+        var padL = 52, padR = 58, padT = 24, padB = 28;
         var iw = W - padL - padR, ih = H - padT - padB;
         var n = b.length, slot = iw / n;
         var maxTok = Math.max.apply(null, b.map(function (d) { return d.tokens; }).concat([0.0001]));
@@ -8941,7 +11334,7 @@ final class DashboardServer {
         var s = ['<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Daily burn">'];
         for (g = 0; g <= 3; g++) {
           y = padT + ih * (1 - g / 3);
-          s.push('<line x1="' + padL + '" y1="' + y + '" x2="' + (W - padR) + '" y2="' + y + '" stroke="rgba(255,255,255,0.06)" stroke-width="1"/>');
+          s.push('<line x1="' + padL + '" y1="' + y + '" x2="' + (W - padR) + '" y2="' + y + '" stroke="var(--line)" stroke-width="1"/>');
           if (showBars) {
             s.push('<text x="' + (padL - 7) + '" y="' + (y + 4) + '" fill="#8f8f98" font-size="10.5" text-anchor="end">' + fmtTok(maxTok * g / 3) + '</text>');
           }
@@ -8949,6 +11342,7 @@ final class DashboardServer {
             s.push('<text x="' + (W - padR + 7) + '" y="' + (y + 4) + '" fill="#8f8f98" font-size="10.5" text-anchor="start">' + money(maxSpend * g / 3) + '</text>');
           }
         }
+        s.push('<defs><linearGradient id="burnRamp" x1="0" y1="1" x2="0" y2="0"><stop style="stop-color:var(--from)"/><stop offset="1" style="stop-color:var(--to)"/></linearGradient></defs>');
         if (showBars) {
           for (i = 0; i < n; i++) {
             var d = b[i];
@@ -8957,11 +11351,11 @@ final class DashboardServer {
             var hProxy = Math.max(0, hTot - hLocal);
             var x0 = cx(i) - bw / 2;
             if (hProxy > 0) {
-              s.push('<rect class="proxybar" data-i="' + i + '" x="' + x0.toFixed(1) + '" y="' + (padT + ih - hTot).toFixed(1) +
-                '" width="' + bw.toFixed(1) + '" height="' + hProxy.toFixed(1) + '" rx="1.5" fill="#ffb340" opacity="0.92"/>');
+              s.push('<rect class="proxybar" data-i="' + i + '" x="' + x0.toFixed(1) + '" y="' + (padT + ih - hProxy).toFixed(1) +
+                '" width="' + bw.toFixed(1) + '" height="' + hProxy.toFixed(1) + '" rx="2" fill="url(#burnRamp)"/>');
             }
             if (hLocal > 0) {
-              s.push('<rect class="localbar" data-i="' + i + '" x="' + x0.toFixed(1) + '" y="' + (padT + ih - hLocal).toFixed(1) +
+              s.push('<rect class="localbar" data-i="' + i + '" x="' + x0.toFixed(1) + '" y="' + (padT + ih - hTot).toFixed(1) +
                 '" width="' + bw.toFixed(1) + '" height="' + hLocal.toFixed(1) + '" rx="1.5" fill="#34d399" opacity="0.9"/>');
             }
           }
@@ -9004,8 +11398,8 @@ final class DashboardServer {
           for (i = 1; i < n; i++) if ((b[i].tokens || 0) > (b[pk].tokens || 0)) pk = i;
           if (b[pk].tokens > 0) {
             var pkX = cx(pk).toFixed(1);
-            var pkY = Math.max(padT + 12, padT + ih - (b[pk].tokens / maxTok * ih) - 6).toFixed(1);
-            s.push('<text x="' + pkX + '" y="' + pkY + '" fill="#8594ff" font-size="10" font-weight="600" text-anchor="middle">Peak · ' + fmtTok(b[pk].tokens) + '</text>');
+            var pkY = Math.max(12, padT + ih - (b[pk].tokens / maxTok * ih) - 6).toFixed(1);
+            s.push('<text x="' + pkX + '" y="' + pkY + '" fill="var(--amber)" font-size="10" font-weight="600" text-anchor="middle">Peak · ' + fmtTok(b[pk].tokens) + '</text>');
           }
         }
         var step = Math.max(1, Math.ceil(n / 7));
@@ -9044,10 +11438,16 @@ final class DashboardServer {
           var pct = Math.max(0, Math.min(100, a.sharePct || 0));
           var la = liveBySrc[a.name];
           var st = srcApp[a.name];
+          var isLive = !!(la && (la.tokPerSec || 0) > 0) || !!(st && st.streaming);
+          var isRun = !!(st && st.running);
+          var bid = st && st.bundleID ? st.bundleID : '';
+          var bCls = 'appbadge ' + (isLive ? 'streaming' : (isRun ? 'running' : 'idle'));
+          var dly = isLive ? ' style="animation-delay:' + pulseDelay(bid || a.name) + '"' : '';
           var badge = '';
           if (la && (la.tokPerSec || 0) > 0) badge = ' <span class="badge live">' + fmtRate(la.tokPerSec) + ' tok/s</span>';
           else if (st && st.running) badge = ' <span class="badge open">open</span>';
-          html += '<tr><td class="namecell"><div class="namewrap"><span class="nm" title="' + esc(a.name) + '">' + esc(a.name) + '</span>' + badge + '</div></td><td class="num">' + fmtTok(a.tokens) +
+          var logo = '<span class="' + bCls + '"' + dly + '><span class="disc"><img src="' + esc(iconSrc(a.name, bid)) + '" alt=""/></span></span>';
+          html += '<tr><td class="namecell"><div class="namewrap">' + logo + '<span class="nm" title="' + esc(a.name) + '">' + esc(a.name) + '</span>' + badge + '</div></td><td class="num">' + fmtTok(a.tokens) +
             '</td><td class="num">' + moneyC(a.spend) + '</td><td><div class="sharewrap"><div class="bar"><i style="width:' +
             Math.max(1.5, pct).toFixed(1) + '%"></i></div><span class="pct">' + pct.toFixed(1) + '%</span></div></td></tr>';
         });
@@ -9063,7 +11463,7 @@ final class DashboardServer {
           '<th class="sortable" data-s="name" data-t="models">Model</th>' +
           '<th class="num sortable" data-s="tokens" data-t="models">Tokens</th>' +
           '<th class="num">Share</th>' +
-          '<th class="num sortable" data-s="directEstimate" data-t="models">List Est.</th>' +
+          '<th class="num sortable" data-s="directEstimate" data-t="models">Direct est.</th>' +
           '<th class="num sortable" data-s="spend" data-t="models">Actual</th>' +
           '<th class="num">Savings</th></tr></thead><tbody>';
         rows.forEach(function (m) {
@@ -9122,8 +11522,8 @@ final class DashboardServer {
       var bb = $('browserbtn'); if (bb) bb.onclick = function () { postMode('browser'); };
       $('appsearch').addEventListener('input', function () { if (data) renderApps(range()); });
       $('modelsearch').addEventListener('input', function () { if (data) renderModels(range()); });
-      function poll() {
-        if (document.hidden) return;
+      function poll(initial) {
+        if (!initial && document.hidden) return;
         fetch('/api/stats', { cache: 'no-store' }).then(function (r) {
           if (!r.ok) throw new Error('HTTP ' + r.status);
           return r.json();
@@ -9138,7 +11538,8 @@ final class DashboardServer {
         });
       }
       document.addEventListener('visibilitychange', function () { if (!document.hidden) poll(); });
-      poll();
+      new ResizeObserver(function () { if (data) renderChart(range().daily || []); }).observe($('chart'));
+      poll(true);
       setInterval(poll, 3000);
     })();
     </script>
@@ -9159,6 +11560,8 @@ extension AppDelegate {
         let rates = liveRates(window: window)
         let live: [String: Any] = [
             "tokPerSec": rates.totals.all.completion / window.span,
+            "rpm": rates.totals.all.requests / window.span * 60,
+            "tpm": rates.totals.all.tokens / window.span * 60,
             "fiveMinTokPerSec": rates.five.completion / 300,
             "perHour": window.hasRecentLogs ? rates.perHour : 0,
             "fivePerHour": window.hasRecentLogs ? rates.fivePerHour : 0,
@@ -9180,7 +11583,13 @@ extension AppDelegate {
             ranges[span.rawValue] = dashboardRangeStats(span)
         }
         let openApps = openAppsSnapshot(window: window, rates: rates)
-        var payload: [String: Any] = ["live": live, "liveApps": liveApps, "openApps": openApps, "ranges": ranges]
+        var payload: [String: Any] = [
+            "iconRevision": AppIconLibrary.shared.revision,
+            "live": live,
+            "liveApps": liveApps,
+            "openApps": openApps,
+            "ranges": ranges
+        ]
         if let kb = litellm.keyInfo, kb.hasDisplayableQuota {
             var kdict: [String: Any] = ["spend": kb.spend]
             if let m = kb.maxBudget { kdict["maxBudget"] = m }
@@ -9297,6 +11706,8 @@ struct IslandState: Equatable {
         var name: String
         var streaming: Bool
         var detail: String
+        var running: Bool = true
+        var bundleID: String? = nil
     }
     var speed = "⚡︎ 0 tok/s"
     var cost = ""
@@ -9323,6 +11734,7 @@ final class DashboardWindowController: NSObject, NSWindowDelegate {
         }
         let cfg = WKWebViewConfiguration()
         let wv = WKWebView(frame: NSRect(x: 0, y: 0, width: 1160, height: 780), configuration: cfg)
+        wv.underPageBackgroundColor = TB.isLiteLLM ? TB.hex(TB.isLight ? 0xf6f8fc : 0x080809) : TB.panel
         wv.autoresizingMask = [.width, .height]
         wv.load(URLRequest(url: url))
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1160, height: 780),
@@ -9383,36 +11795,9 @@ final class NotchIslandView: NSView {
     private var isHovered = false
     func setHoveredForRender(_ on: Bool) { isHovered = on; needsDisplay = true }
     var pulsePhase: CGFloat = 0 { didSet { needsDisplay = true } }
-    private static var iconCache: [String: NSImage] = [:]
 
-    static func resolvedIcon(for name: String) -> NSImage? { appIcon(for: name) }
-
-    private static func appIcon(for name: String) -> NSImage? {
-        let lower = name.lowercased()
-        let key: String
-        if lower.contains("antigravity") { key = "antigravity" }
-        else if lower.contains("factory") || lower.contains("droid") { key = "factory" }
-        else if lower.contains("hermes") { key = "hermes" }
-        else if lower.contains("codex") { key = "codex" }
-        else if lower.contains("cursor") { key = "cursor" }
-        else if lower.contains("claude") { key = "claude" }
-        else if lower.contains("grok") { key = "grokbot" }
-        else if lower.contains("gemini") { key = "gemini" }
-        else { return nil }
-        if let cached = iconCache[key] { return cached }
-        let execDir = (CommandLine.arguments.first as NSString?)?.deletingLastPathComponent
-        let paths = [
-            Bundle.main.resourcePath.map { "\($0)/icons/\(key).png" },
-            execDir.map { "\($0)/../Resources/icons/\(key).png" },
-            FileManager.default.currentDirectoryPath + "/icons/\(key).png"
-        ].compactMap { $0 }
-        for path in paths {
-            if let img = NSImage(contentsOfFile: path) {
-                iconCache[key] = img
-                return img
-            }
-        }
-        return nil
+    static func resolvedIcon(for name: String) -> NSImage? {
+        AppIconLibrary.shared.resolve(name: name).image
     }
 
     override var isFlipped: Bool { true }
@@ -9498,7 +11883,7 @@ final class NotchIslandView: NSView {
 
     static let glowPad: CGFloat = 14
     static func size(expanded: Bool, notchWidth: CGFloat, topInset: CGFloat, appCount: Int = 4) -> NSSize {
-        let h = expanded ? CGFloat(44 + min(max(appCount, 1), 6) * 24 + 54) : 38
+        let h = expanded ? CGFloat(44 + min(max(appCount, 1), 6) * 34 + 54) : 38
         return NSSize(width: 460 + glowPad * 2, height: h + glowPad * 2)
     }
 
@@ -9513,61 +11898,53 @@ final class NotchIslandView: NSView {
         let corner: CGFloat = expanded ? 18 : r.height / 2
         let path = NSBezierPath(roundedRect: r, xRadius: corner, yRadius: corner)
         let isLight = TB.isLight
-        let glowColors: [NSColor] = {
-            switch TB.theme {
-            case .ember:
-                return [NSColor(srgbRed: 1.0, green: 0.70, blue: 0.28, alpha: 1.0),
-                        NSColor(srgbRed: 1.0, green: 0.86, blue: 0.28, alpha: 1.0),
-                        NSColor(srgbRed: 1.0, green: 0.48, blue: 0.28, alpha: 1.0)]
-            case .litellmLight:
-                // Blue-and-white gradient glow for LiteLLM Light
-                return [NSColor(srgbRed: 0.01, green: 0.09, blue: 0.75, alpha: 1.0),
-                        NSColor(srgbRed: 0.92, green: 0.96, blue: 1.00, alpha: 1.0),
-                        NSColor(srgbRed: 0.22, green: 0.74, blue: 0.97, alpha: 1.0),
-                        NSColor(srgbRed: 0.01, green: 0.09, blue: 0.75, alpha: 1.0)]
-            case .litellm:
-                return [NSColor(srgbRed: 0.39, green: 0.40, blue: 0.95, alpha: 1.0),
-                        NSColor(srgbRed: 0.13, green: 0.83, blue: 0.93, alpha: 1.0),
-                        NSColor(srgbRed: 0.66, green: 0.33, blue: 0.97, alpha: 1.0)]
-            }
-        }()
-        // Prominent outer halo around the capsule when hovered or expanded
+        let active = expanded || isHovered
+        let edge = TB.accentText.withAlphaComponent(active ? 0.65 : 0.28)
+        let base = TB.isLiteLLM ? TB.hex(isLight ? 0xf6f8fc : 0x080809) : TB.panel
         NSGraphicsContext.saveGraphicsState()
         let shadow = NSShadow()
-        if expanded || isHovered {
-            shadow.shadowColor = glowColors[0].withAlphaComponent(isLight ? 0.55 : 0.70)
-            shadow.shadowBlurRadius = 14
-        } else {
-            shadow.shadowColor = NSColor.black.withAlphaComponent(isLight ? 0.18 : 0.45)
-            shadow.shadowBlurRadius = 8
+        shadow.shadowColor = TB.hex(0x0a0f32, isLight ? 0.22 : 0.45)
+        if active && !TB.reduceTransparency && !TB.highContrast {
+            shadow.shadowColor = TB.accent.withAlphaComponent(expanded ? 0.38 : 0.22)
         }
+        shadow.shadowBlurRadius = 8
         shadow.shadowOffset = NSSize(width: 0, height: -2)
         shadow.set()
-        let fillAlpha: CGFloat = ProcessInfo.processInfo.environment["TOKENBURN_RENDER_CROP"] == "1" ? 1.0 : 0.99
-        (isLight ? NSColor(srgbRed: 0.97, green: 0.98, blue: 0.99, alpha: fillAlpha)
-                 : NSColor(srgbRed: 0.06, green: 0.07, blue: 0.10, alpha: fillAlpha)).setFill()
+        base.withAlphaComponent(TB.reduceTransparency || TB.highContrast ? 1 : 0.97).setFill()
         path.fill()
         NSGraphicsContext.restoreGraphicsState()
-
-        if expanded || isHovered {
+        if !TB.reduceTransparency && !TB.highContrast {
             NSGraphicsContext.saveGraphicsState()
-            if let cg = NSGraphicsContext.current?.cgContext {
-                let basePath = CGPath(roundedRect: r.insetBy(dx: 0.5, dy: 0.5), cornerWidth: corner, cornerHeight: corner, transform: nil)
-                let stroked = basePath.copy(strokingWithWidth: 2.6, lineCap: .round, lineJoin: .round, miterLimit: 4)
-                cg.addPath(stroked)
-                cg.clip()
-                NSGradient(colors: glowColors)?.draw(in: r.insetBy(dx: -2, dy: -2), angle: 0)
-            }
+            path.addClip()
+            NSGradient(starting: NSColor.white.withAlphaComponent(isLight ? 0.68 : 0.085),
+                       ending: NSColor.white.withAlphaComponent(0))?.draw(in: NSRect(x: r.minX, y: r.minY, width: r.width, height: 38), angle: 90)
             NSGraphicsContext.restoreGraphicsState()
-        } else {
-            (isLight ? NSColor.black.withAlphaComponent(0.14) : NSColor.white.withAlphaComponent(0.18)).setStroke()
-            path.lineWidth = 1; path.stroke()
         }
-        let cy: CGFloat = r.minY + 19
-        let ink = isLight ? NSColor(srgbRed: 0.06, green: 0.09, blue: 0.16, alpha: 1) : NSColor(srgbRed: 0.96, green: 0.96, blue: 0.95, alpha: 1)
-        let muted = isLight ? NSColor(srgbRed: 0.39, green: 0.45, blue: 0.55, alpha: 1) : NSColor(srgbRed: 0.61, green: 0.61, blue: 0.65, alpha: 1)
-
-        // Glowing status orb
+        (TB.highContrast ? TB.ink : edge).setStroke()
+        path.lineWidth = 1
+        path.stroke()
+        // Retain the keyline underneath the specular edge. No moving glare.
+        if active && !TB.highContrast, let cg = NSGraphicsContext.current?.cgContext {
+            let colors = TB.isLiteLLM
+                ? [TB.hex(isLight ? 0x0117be : 0x3144ee), TB.hex(0x4878ff), NSColor.white,
+                   TB.hex(0x91dfff), TB.hex(0x4878ff), TB.hex(isLight ? 0x0117be : 0x3144ee)]
+                : [TB.hex(0xff822c), TB.hex(0xffb340), TB.hex(0xfff6d6), TB.hex(0xff9128)]
+            let outline = CGPath(roundedRect: r, cornerWidth: corner, cornerHeight: corner, transform: nil)
+            NSGraphicsContext.saveGraphicsState()
+            cg.addPath(outline.copy(strokingWithWidth: expanded ? 2.6 : 1.8,
+                                    lineCap: .round, lineJoin: .round, miterLimit: 4))
+            cg.clip()
+            cg.setAlpha(expanded || TB.reduceTransparency ? 1 : 0.8)
+            NSGradient(colors: colors)?.draw(in: r.insetBy(dx: -2, dy: -2), angle: 0)
+            NSGraphicsContext.restoreGraphicsState()
+        }
+        let halo = NSBezierPath(roundedRect: r.insetBy(dx: -2.5, dy: -2.5), xRadius: corner + 2.5, yRadius: corner + 2.5)
+        TB.accentText.withAlphaComponent(active ? 0.24 : 0.14).setStroke()
+        halo.lineWidth = 1
+        halo.stroke()
+        let cy = r.minY + 19
+        let ink = TB.ink
+        let muted = TB.muted
         let orbColor = state.streaming ? TB.emerald : TB.accentText
         let orbRect = NSRect(x: r.minX + 14, y: cy - 4, width: 8, height: 8)
         orbColor.withAlphaComponent(0.35).setFill()
@@ -9576,11 +11953,30 @@ final class NotchIslandView: NSView {
         NSBezierPath(ovalIn: orbRect).fill()
 
         // Left: live metric + mini-sparkline + todaySpend + subtle peek
-        let metricStr = state.speed + (state.cost.isEmpty ? "" : " · " + state.cost) + (state.todaySpend.isEmpty ? "" : " (" + state.todaySpend + ")")
-        let metric = attr(metricStr, 12, ink, .semibold, mono: true)
-        metric.draw(at: NSPoint(x: r.minX + 28, y: cy - metric.size().height / 2))
-
-        var curX = r.minX + 28 + metric.size().width + 8
+        // Reserve action targets, sparkline and at least one full badge first.
+        let rects = actionRects()
+        let divX = rects[0].minX - 10
+        let badges = state.apps.sorted { a, b in
+            let rank: (IslandState.AppRow) -> Int = {
+                AppIconLibrary.isGrok(name: $0.name, bundleID: $0.bundleID) ? 2 : ($0.streaming ? 1 : 0)
+            }
+            return rank(a) > rank(b)
+        }
+        let rate = state.speed + (state.cost.isEmpty ? "" : " · " + state.cost)
+        let origin = r.minX + 28
+        let limit = divX - origin - 55 - (badges.isEmpty ? 0 : 56)
+        let withDaily = rate + " (" + state.todaySpend + ")"
+        let dailyFits = !state.todaySpend.isEmpty && attr(withDaily, 12, ink, .semibold, mono: true).size().width <= limit
+        let metric = attr(dailyFits ? withDaily : rate, 12, ink, .semibold, mono: true)
+        let scale = min(1, limit / max(metric.size().width, 1))
+        NSGraphicsContext.saveGraphicsState()
+        let tr = NSAffineTransform()
+        tr.translateX(by: origin, yBy: cy - metric.size().height / 2)
+        tr.scaleX(by: scale, yBy: 1)
+        tr.concat()
+        metric.draw(at: .zero)
+        NSGraphicsContext.restoreGraphicsState()
+        var curX = origin + metric.size().width * scale + 8
         let bars = state.sparkline
         if !bars.isEmpty {
             let maxV = max(bars.max() ?? 1, 1)
@@ -9596,51 +11992,51 @@ final class NotchIslandView: NSView {
             curX += CGFloat(min(bars.count, 12)) * (bw + gap) + 6
         }
 
-        let rects = actionRects()
-        let divX = rects[0].minX - 10
-        let liveApps = state.apps.filter { $0.streaming }
-        badgeHitRects = []
-        if !liveApps.isEmpty {
-            var bx = curX + 2
-            let dia: CGFloat = 20
-            let pulse = 0.5 + 0.5 * sin(pulsePhase)
-            let maxBadges = min(liveApps.count, 4)
-            for row in liveApps.prefix(maxBadges) {
-                if bx + dia + 4 > divX { break }
-                let br = NSRect(x: bx, y: cy - dia / 2, width: dia, height: dia)
-                // Pulsating outer glow ring while burning tokens
-                let glowAlpha = 0.25 + 0.45 * pulse
-                let glowRect = br.insetBy(dx: -(1.5 + 1.5 * pulse), dy: -(1.5 + 1.5 * pulse))
-                TB.emerald.withAlphaComponent(glowAlpha).setFill()
-                NSBezierPath(ovalIn: glowRect).fill()
-                (isLight ? NSColor.white : NSColor(srgbRed: 0.10, green: 0.12, blue: 0.18, alpha: 1)).setFill()
-                NSBezierPath(ovalIn: br).fill()
-                if let img = Self.appIcon(for: row.name) {
-                    NSGraphicsContext.saveGraphicsState()
-                    NSBezierPath(ovalIn: br.insetBy(dx: 1.5, dy: 1.5)).addClip()
-                    img.draw(in: br.insetBy(dx: 1.5, dy: 1.5), from: .zero, operation: .sourceOver, fraction: 1.0, respectFlipped: true, hints: nil)
-                    NSGraphicsContext.restoreGraphicsState()
-                } else {
-                    let ch = attr(String(row.name.prefix(1)).uppercased(), 10, ink, .bold)
-                    ch.draw(at: NSPoint(x: br.midX - ch.size().width / 2, y: br.midY - ch.size().height / 2))
-                }
-                TB.emerald.withAlphaComponent(0.75 + 0.25 * pulse).setStroke()
-                let ring = NSBezierPath(ovalIn: br)
-                ring.lineWidth = 1.25
-                ring.stroke()
-                badgeHitRects.append((br.insetBy(dx: -2, dy: -2), "\(row.name) · \(row.detail)"))
-                bx += dia + 5
+        badgeHitRects.removeAll(keepingCapacity: true)
+        func badge(_ row: IslandState.AppRow, x: CGFloat, y: CGFloat) {
+            let box = NSRect(x: x, y: y - 14, width: 28, height: 28)
+            let isLiveOrOpen = row.streaming || row.running
+            let resolved = AppIconLibrary.shared.resolve(name: row.name, bundleID: row.bundleID)
+            NSColor.white.withAlphaComponent((isLiveOrOpen || TB.highContrast) ? 1.0 : 0.78).setFill()
+            NSBezierPath(ovalIn: box.insetBy(dx: 2, dy: 2)).fill()
+            if let icon = resolved.image {
+                NSGraphicsContext.saveGraphicsState()
+                NSBezierPath(ovalIn: box.insetBy(dx: 3, dy: 3)).addClip()
+                icon.draw(in: box.insetBy(dx: 4, dy: 4), from: .zero, operation: .sourceOver,
+                          fraction: (isLiveOrOpen || TB.highContrast) ? 1.0 : 0.68, respectFlipped: true, hints: nil)
+                NSGraphicsContext.restoreGraphicsState()
+            } else {
+                let monoText = resolved.monogram
+                let initial = attr(monoText, monoText.count > 1 ? 9.5 : 11, TB.hex(0x080809), .bold)
+                initial.draw(at: NSPoint(x: box.midX - initial.size().width / 2, y: y - initial.size().height / 2))
             }
-            if liveApps.count > maxBadges && bx + 22 < divX {
-                let extra = attr("+\(liveApps.count - maxBadges)", 10, muted, .semibold)
-                extra.draw(at: NSPoint(x: bx, y: cy - extra.size().height / 2))
+            let phase = pulsePhase + AppIconLibrary.pulsePhaseOffset(for: row.bundleID ?? row.name)
+            let pulseOpacity: CGFloat = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+                ? 1.0 : (0.72 + 0.28 * (0.5 + 0.5 * sin(phase)))
+            if row.streaming {
+                TB.emerald.withAlphaComponent(pulseOpacity).setStroke()
+            } else if row.running {
+                TB.accentText.withAlphaComponent(TB.highContrast ? 0.80 : 0.38).setStroke()
+            } else {
+                TB.line.withAlphaComponent(TB.highContrast ? 0.72 : 0.55).setStroke()
             }
-        } else if curX + 36 < divX {
-            let idle = attr("idle", 10.5, muted, .regular)
-            idle.draw(at: NSPoint(x: curX + 2, y: cy - idle.size().height / 2))
+            let ring = NSBezierPath(ovalIn: box.insetBy(dx: 1, dy: 1))
+            ring.lineWidth = row.streaming ? (TB.highContrast ? 2.1 : 1.75) : (TB.highContrast && row.running ? 1.35 : 1.0)
+            ring.stroke()
+            badgeHitRects.append((box, row.name + " · " + row.detail))
         }
-
-        // Vilya vertical divider
+        let space = divX - curX
+        let slots = max(0, Int(space / 32))
+        let total = badges.isEmpty ? 0 : max(badges.count, state.otherAppsCount + 1)
+        let shown = total <= slots ? badges.count : min(badges.count, max(0, Int((space - 21) / 32)))
+        for row in badges.prefix(shown) {
+            badge(row, x: curX, y: cy)
+            curX += 32
+        }
+        if total > shown {
+            let more = attr("+" + String(total - shown), 10, muted, .semibold)
+            more.draw(at: NSPoint(x: curX, y: cy - more.size().height / 2))
+        }
         let div = NSBezierPath()
         div.move(to: NSPoint(x: divX, y: cy - 8))
         div.line(to: NSPoint(x: divX, y: cy + 8))
@@ -9671,26 +12067,15 @@ final class NotchIslandView: NSView {
         // Active apps list
         var ry: CGFloat = r.minY + 46
         for row in state.apps.prefix(6) {
-            let iconRect = NSRect(x: r.minX + 14, y: ry + 2, width: 16, height: 16)
-            if let img = Self.appIcon(for: row.name) {
-                NSGraphicsContext.saveGraphicsState()
-                NSBezierPath(ovalIn: iconRect).addClip()
-                img.draw(in: iconRect, from: .zero, operation: .sourceOver, fraction: row.streaming ? 1.0 : 0.72, respectFlipped: true, hints: nil)
-                NSGraphicsContext.restoreGraphicsState()
-                (row.streaming ? TB.emerald : TB.line).setStroke()
-                let ir = NSBezierPath(ovalIn: iconRect); ir.lineWidth = row.streaming ? 1.2 : 0.7; ir.stroke()
-            } else {
-                let dotC = row.streaming ? TB.emerald : TB.accentText
-                dotC.setFill(); NSBezierPath(ovalIn: NSRect(x: r.minX + 18, y: ry + 7, width: 6, height: 6)).fill()
-            }
+            badge(row, x: r.minX + 14, y: ry + 14)
+            let dt = attr(row.detail, 11, row.streaming ? TB.accentText : muted, .medium, mono: true)
+            let dw = min(210, ceil(dt.size().width))
             let nm = attr(row.name, 12, ink, .semibold)
-            nm.draw(at: NSPoint(x: r.minX + 36, y: ry + 2))
-            let dt = attr(row.detail, 11, muted, .medium, mono: true)
-            dt.draw(at: NSPoint(x: r.maxX - 16 - dt.size().width, y: ry + 2))
-            ry += 24
+            let opts: NSString.DrawingOptions = [.usesLineFragmentOrigin, .truncatesLastVisibleLine]
+            nm.draw(with: NSRect(x: r.minX + 52, y: ry + 6, width: r.width - 80 - dw, height: 17), options: opts)
+            dt.draw(with: NSRect(x: r.maxX - 16 - dw, y: ry + 7, width: dw, height: 16), options: opts)
+            ry += 34
         }
-
-        // Clean 2-button footer (no redundant Pill/Desktop/Glow/Light clutter)
         let alertsOn = Config.defaults.object(forKey: Config.spikeAlertsKey) == nil || Config.defaults.bool(forKey: Config.spikeAlertsKey)
         let labels = [("alerts", alertsOn ? "Spike Alerts ✓" : "Spike Alerts"),
                       ("prefs", "Prefs…")]
@@ -9749,6 +12134,12 @@ final class NotchIslandController: NSObject, NSWindowDelegate {
     func handleScreenChange() {
         guard panel != nil else { return }
         layout(animated: false)
+    }
+
+    func refreshDisplay() {
+        guard panel != nil else { return }
+        tick()
+        view.needsDisplay = true
     }
 
     private func targetScreen() -> NSScreen? {
@@ -9892,7 +12283,7 @@ final class NotchIslandController: NSObject, NSWindowDelegate {
         let target = NSRect(x: targetX, y: targetTopY - f.height, width: f.width, height: f.height)
         isProgrammaticMove = true
         NSAnimationContext.runAnimationGroup({ ctx in
-            ctx.duration = 0.18
+            ctx.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.18
             ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 1, 0.36, 1)
             p.animator().setFrame(target, display: true)
         }, completionHandler: { [weak self] in
@@ -9915,7 +12306,7 @@ final class NotchIslandController: NSObject, NSWindowDelegate {
         let clampedTopY = max(vf.minY + size.height + 10 - pad, min(vf.maxY - 10 + pad, savedTopY))
         let frame = NSRect(x: clampedX, y: clampedTopY - size.height, width: size.width, height: size.height)
         isProgrammaticMove = true
-        if animated {
+        if animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             NSAnimationContext.runAnimationGroup({ ctx in
                 ctx.duration = 0.22
                 ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 1, 0.36, 1)
@@ -9938,7 +12329,12 @@ final class NotchIslandController: NSObject, NSWindowDelegate {
         var st = Self.state(from: d)
         st.sparkline = historySamples
         view.state = st
-        if st.streaming {
+        if expanded && NSEvent.pressedMouseButtons == 0 && !isProgrammaticMove &&
+            view.bounds.height != NotchIslandView.size(expanded: true, notchWidth: view.notchWidth,
+                topInset: view.topInset, appCount: st.apps.count).height {
+            layout(animated: false)
+        }
+        if (st.streaming || st.apps.contains(where: { $0.streaming })) && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             if pulseTimer == nil {
                 let pt = Timer.scheduledTimer(withTimeInterval: 0.10, repeats: true) { [weak self] _ in
                     self?.view.pulsePhase += 0.45
@@ -9955,10 +12351,17 @@ final class NotchIslandController: NSObject, NSWindowDelegate {
         let parts = d.rateText.components(separatedBy: " · ")
         let active = d.openApps.filter { ($0["streaming"] as? Bool) == true || ($0["running"] as? Bool) == true }
         let live = active.first(where: { ($0["streaming"] as? Bool) == true }) ?? active.first
-        let rows: [IslandState.AppRow] = active.prefix(6).map { a in
+        var visible = Array(active.prefix(6))
+        func grok(_ a: [String: Any]) -> Bool {
+            AppIconLibrary.isGrok(name: (a["name"] as? String) ?? "", bundleID: a["bundleID"] as? String)
+        }
+        if visible.count == 6, !visible.contains(where: grok), let app = active.first(where: grok) { visible[5] = app }
+        let rows: [IslandState.AppRow] = visible.map { a in
             let raw = (a["name"] as? String) ?? "App"
+            let bid = a["bundleID"] as? String
             let nm = raw.components(separatedBy: " · ").first ?? raw
             let st = (a["streaming"] as? Bool) == true
+            let run = (a["running"] as? Bool) ?? true
             let tps = (a["tokPerSec"] as? Double) ?? 0
             let ph = (a["perHour"] as? Double) ?? 0
             let det: String
@@ -9969,7 +12372,7 @@ final class NotchIslandController: NSObject, NSWindowDelegate {
             } else {
                 det = "idle"
             }
-            return IslandState.AppRow(name: nm, streaming: st, detail: det)
+            return IslandState.AppRow(name: nm, streaming: st, detail: det, running: run, bundleID: bid)
         }
         return IslandState(speed: parts.first ?? d.rateText,
                            cost: parts.count > 1 ? parts[1] : "",
@@ -10010,21 +12413,6 @@ if let csvIdx = CommandLine.arguments.firstIndex(of: "--export-csv") {
 /// Design-QA hook: renders the popover with a fixed fixture (no network, no history,
 /// no status item) to a PNG and exits. TOKENBURN_THEME=ember|litellm picks the theme.
 /// Used by the design self-improvement loop to compare themes pixel-for-pixel.
-private func writeRetinaPNG(_ view: NSView, rect: NSRect? = nil, to path: String) -> Bool {
-    let targetRect = rect ?? view.bounds
-    let pw = max(1, Int(ceil(targetRect.width * 2)))
-    let ph = max(1, Int(ceil(targetRect.height * 2)))
-    guard let rep = NSBitmapImageRep(
-        bitmapDataPlanes: nil, pixelsWide: pw, pixelsHigh: ph,
-        bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
-        colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
-    ) else { return false }
-    rep.size = targetRect.size
-    view.cacheDisplay(in: targetRect, to: rep)
-    guard let png = rep.representation(using: .png, properties: [:]) else { return false }
-    return (try? png.write(to: URL(fileURLWithPath: path), options: .atomic)) != nil
-}
-
 private func renderPopoverFixture(to path: String) -> Bool {
     var chart = HistoryStore.Chart()
     chart.proxyBuckets = [0.35e9, 1.10e9, 0.62e9, 3.90e9, 1.70e9, 1.25e9, 1.10e9]
@@ -10039,10 +12427,11 @@ private func renderPopoverFixture(to path: String) -> Bool {
         .init(name: "gpt-5.6", tokens: 620.0e6, spend: 0),
     ]
     let apps: [[String: Any]] = [
-        ["name": "Factory", "streaming": true, "running": true, "tokPerSec": 184.0, "todayTokens": 1.42e9, "trackingMode": "proxy"],
+        ["name": "Factory", "streaming": true, "running": true, "tokPerSec": 168.0, "todayTokens": 1.42e9, "trackingMode": "proxy"],
         ["name": "Antigravity", "streaming": true, "running": true, "tokPerSec": 108.0, "todayTokens": 595.3e6, "trackingMode": "local"],
         ["name": "Codex", "running": true, "todayTokens": 312.0e6, "trackingMode": "local"],
         ["name": "Claude", "running": true, "todayTokens": 240.0e6, "trackingMode": "proxy"],
+        ["name": "Grok Bot", "running": true, "streaming": true, "tokPerSec": 16.0, "trackingMode": "cloud-only"],
         ["name": "Cursor", "running": true, "trackingMode": "proxy"],
     ]
     let sampleBudget: KeyBudgetInfo? = ProcessInfo.processInfo.environment["TOKENBURN_RENDER_BUDGET"] == "1"
@@ -10056,7 +12445,7 @@ private func renderPopoverFixture(to path: String) -> Bool {
         period: .week,
         microText: "TOKENS BURNED · 1 WEEK",
         heroText: "11.64B tok",
-        metrics: [("$12.49 burned", nil), ("142.8k reqs", nil), ("1.52B local", TB.localSeries)],
+        metrics: [("$12.49 burned", TB.isLiteLLM ? TB.accentText : nil), ("142.8k reqs", nil), ("1.52B local", TB.localSeries)],
         chart: chart,
         rangeText: "Dec 8 → Dec 14",
         detailText: "Peak: Dec 11 · 4.12B tok · top: Factory Droid",
@@ -10112,7 +12501,8 @@ if let renderPath = ProcessInfo.processInfo.environment["TOKENBURN_RENDER"] {
         v.pulsePhase = 1.15
         let rows: [IslandState.AppRow] = [
             .init(name: "Antigravity", streaming: true, detail: "214 tok/s"),
-            .init(name: "Factory", streaming: true, detail: "145 tok/s"),
+            .init(name: "Factory", streaming: true, detail: "129 tok/s"),
+            .init(name: "Grok Bot", streaming: true, detail: "16 tok/s"),
             .init(name: "Codex", streaming: true, detail: "53 tok/s"),
             .init(name: "Claude", streaming: false, detail: "idle"),
             .init(name: "Cursor", streaming: false, detail: "idle"),
@@ -10121,14 +12511,14 @@ if let renderPath = ProcessInfo.processInfo.environment["TOKENBURN_RENDER"] {
             speed: "\u{26A1}\u{FE0E} 412 tok/s",
             cost: "$0.11/hr",
             app: "Antigravity",
-            otherAppsCount: 2,
+            otherAppsCount: rows.count - 1,
             apps: rows,
             streaming: true,
             sparkline: [14, 19, 17, 25, 31, 28, 34, 38, 36, 42, 40, 44]
         )
         let sz = NotchIslandView.size(expanded: big, notchWidth: v.notchWidth, topInset: v.topInset, appCount: rows.count)
         if tightCrop {
-            let inset = max(0, NotchIslandView.glowPad - 1.5)
+            let inset = max(0, NotchIslandView.glowPad - 3.5)
             v.frame = NSRect(origin: .zero, size: sz)
             let cropRect = v.bounds.insetBy(dx: inset, dy: inset)
             let win = NSWindow(contentRect: NSRect(origin: .zero, size: sz), styleMask: .borderless, backing: .buffered, defer: false)
@@ -10153,6 +12543,11 @@ if let renderPath = ProcessInfo.processInfo.environment["TOKENBURN_RENDER"] {
         win.contentView = bd; bd.layoutSubtreeIfNeeded(); bd.display()
         let ok = writeRetinaPNG(bd, to: renderPath)
         print(ok ? "rendered island -> \(renderPath)" : "render failed")
+        exit(ok ? 0 : 1)
+    }
+    if renderPath.contains("picker") && renderPath.hasSuffix(".png") {
+        let ok = PrefsEditor().snapshot(to: renderPath, initialTab: 1)
+        print(ok ? "rendered logo picker -> \(renderPath)" : "render failed")
         exit(ok ? 0 : 1)
     }
     if renderPath.hasSuffix("prefs.png") {   // Preferences window (never shown on screen)
