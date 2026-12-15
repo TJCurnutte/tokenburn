@@ -46,6 +46,8 @@ jobs:
           python3 tests/replay_check.py --check
           python3 tests/headline_check.py
           python3 tests/logo_library_check.py
+          python3 tests/subscription_budget_check.py
+          python3 tests/insights_check.py
           TOKENBURN_BIN=/tmp/TokenBurn python3 tests/virtual_env_matrix.py
 
       - name: Verify release stamps & zip integrity

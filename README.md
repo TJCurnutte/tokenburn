@@ -10,7 +10,7 @@
 
 [![macOS](https://img.shields.io/badge/macOS-13%2B%20Universal-black?logo=apple&logoColor=white)](https://tokenburn.neural-forge.io)
 [![Swift](https://img.shields.io/badge/Swift-5-orange?logo=swift&logoColor=white)](/main.swift)
-[![Version](https://img.shields.io/badge/version-2.6.4-blue)](https://tokenburn.neural-forge.io)
+[![Version](https://img.shields.io/badge/version-3.0.0-blue)](https://tokenburn.neural-forge.io)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](/LICENSE)
 [![Download](https://img.shields.io/badge/download-zip-success)](https://github.com/TJCurnutte/tokenburn/releases/latest/download/TokenBurn.zip)
 [![Stars](https://img.shields.io/github/stars/TJCurnutte/tokenburn?style=social)](https://github.com/TJCurnutte/tokenburn/stargazers)
@@ -21,9 +21,9 @@
 <img src="docs/island-showcase.png" width="520" alt="TokenBurn Floating Dynamic Island expanded drawer: live 412 tok/s and $0.11/hr header, 12-bar sparkline, pulsing active harness logos, per-harness token rates, Spike Alerts toggle, and Prefs button">
 
 <p>
-  <img src="docs/app-menu.png" width="410" alt="TokenBurn popover in Ember theme: 1W stacked CoreGraphics bar chart, /key/info virtual-key budget bar, Open & live apps, Top models, and 5-icon footer (Expand Dashboard, Copy, Dynamic Island, Prefs, and ⋯ menu)">
+  <img src="docs/app-menu.png" width="410" alt="TokenBurn popover in Ember theme: 1W interactive CoreGraphics trace, /key/info virtual-key budget bar, Open & live apps, Top models, and 5-icon footer (Expand Dashboard, Copy, Dynamic Island, Prefs, and ⋯ menu)">
   &nbsp;&nbsp;
-  <img src="docs/app-menu-litellm.png" width="410" alt="TokenBurn popover in LiteLLM Dark theme: #0117BE period switcher, periwinkle + sky-blue stacked chart, /key/info budget burn-down, and table-style Top models card">
+  <img src="docs/app-menu-litellm.png" width="410" alt="TokenBurn popover in LiteLLM Dark theme: #0117BE period switcher, interactive usage traces, /key/info budget burn-down, and table-style Top models card">
 </p>
 
 </div>
@@ -32,10 +32,16 @@
 
 No dashboard tab to babysit. No `kubectl get wallet`. Just the menu bar you're already staring at, now telling you the truth about your burn rate.
 
-## ✨ Three Native Surfaces (v2.5)
+## New in 3.0
+
+Open **Insights & subscriptions** in the dashboard to review month-end projections, plan costs, possible runaway activity and model comparisons. Choose annual billing in Preferences. Project mapping, individual plan estimates, additional key budgets and multi-Mac reports are optional.
+
+**Every feature is free.** [Set up advanced features](docs/insights.md) · [Support development](https://donate.stripe.com/4gM4gAf3J6SR1kjdB08k800)
+
+## ✨ Three Native Surfaces
 
 - **Floating Dynamic Island:** Draggable, magnetic snap-to-grid capsule with theme-matched glow (`Ember`, `LiteLLM Dark`, `LiteLLM Light`), pulsing circular active-harness logos, 12-bar sparkline, and an expandable live drawer. Automatically re-anchors when external monitors disconnect.
-- **Menu Bar Pill & Popover:** Live output `tok/s` and tier-colored `$/hr` in your status bar, opening a self-sizing popover with `1D / 1W / 1M / 1Y` CoreGraphics stacked Proxy + Local bars, `/key/info` virtual-key budget burn-down, open AI apps, and Top 5 models.
+- **Menu Bar Pill & Popover:** Live output `tok/s` and tier-colored `$/hr` in your status bar, opening a self-sizing popover with `1D / 1W / 1M / 1Y` CoreGraphics usage traces, `/key/info` virtual-key budget burn-down, open AI apps, and Top 5 models.
 - **Native Expanded App (`⌘D`):** One-click expansion into a native `WKWebView` macOS app window (backed by loopback-only `127.0.0.1:48321`) comparing actual LiteLLM spend against cache-aware Direct API retail estimates, with daily curves, sortable app/model breakdowns, and CSV export.
 
 ## 🎨 LiteLLM-Inspired Themes & Virtual-Key Budgets
@@ -67,7 +73,7 @@ One glance and you know: is this session a drip, a stream, or a firehose?
 |---|---|
 | **Status pill** | Live tok/s and $/hr, updated every second (blue bolt in LiteLLM themes, amber bolt in Ember) |
 | **1D / 1W / 1M / 1Y pills** | Segmented selector inside the popover; updates everything in place (`1–4` or `←`/`→` keys) |
-| **CoreGraphics burn chart** | Stacked Proxy + Local bars (amber + emerald in Ember; periwinkle + sky blue in LiteLLM themes) |
+| **CoreGraphics burn chart** | Hover over a usage trace to inspect a time bucket. The upper trace includes local usage. |
 | **Virtual-key budget bar** | Automatic `/key/info` budget burn-down, reset countdown, and `RPM` / `TPM` headroom when configured |
 | **Open & Live apps** | Running AI apps (`Antigravity`, `Factory`, `Grok Bot`, `Vilya`, `Cursor`, `Codex`, `Claude`, `Ollama`, plus custom `apps.json` rules) and active proxy streams |
 | **Top models** | Top 5 most-used models for the selected period (proportional fill bars in Ember; `Model` / `Tokens` / `Spend` table in LiteLLM themes) |
@@ -142,7 +148,9 @@ All four run offline and deterministically. `tests/ab_check.py` adds a live A/B 
 
 ## 🔒 Privacy
 
-TokenBurn sends **zero analytics or usage telemetry**. Network requests go strictly to the LiteLLM proxy URL you configure (plus binding its local-only dashboard to `127.0.0.1:48321` with loopback `Host`-header + CSRF token verification), alongside a lightweight launch/12h update check against GitHub Releases (`https://github.com/TJCurnutte/tokenburn/releases/latest/download/version.json`, falling back to `https://tokenburn.neural-forge.io/downloads/version.json`) that verifies SHA-256 and bundle code signatures before updating (opt out anytime with `TOKENBURN_NO_AUTOUPDATE=1`). To merge non-proxy usage without double-counting, TokenBurn reads local telemetry files on your Mac if present (`Antigravity` conversation SQLite DBs, `Factory` session JSONs, `Codex` SQLite state, and `Claude Code` JSONL transcripts) and stores aggregated daily totals locally in `~/Library/Application Support/TokenBurn/history.json` (`0600`).
+Optional shared-folder reporting writes device-level aggregate amounts, token counts and timestamps to the location you select. See [the reporting guide](docs/insights.md) before enabling it.
+
+TokenBurn sends **zero analytics or usage telemetry**. Network requests go to configured LiteLLM proxies (plus binding its local-only dashboard to `127.0.0.1:48321` with loopback `Host`-header + CSRF token verification), alongside a lightweight launch/12h update check against GitHub Releases (`https://github.com/TJCurnutte/tokenburn/releases/latest/download/version.json`, falling back to `https://tokenburn.neural-forge.io/downloads/version.json`) that verifies SHA-256 and bundle code signatures before updating (opt out anytime with `TOKENBURN_NO_AUTOUPDATE=1`). To merge non-proxy usage without double-counting, TokenBurn reads local telemetry files on your Mac if present (`Antigravity` conversation SQLite DBs, `Factory` session JSONs, `Codex` SQLite state, and `Claude Code` JSONL transcripts) and stores aggregated daily totals locally in `~/Library/Application Support/TokenBurn/history.json` (`0600`).
 
 ## 📄 License & Disclaimer
 

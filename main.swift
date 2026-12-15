@@ -5136,9 +5136,7 @@ class CardView: NSView {
     }
 }
 
-/// CoreGraphics bar chart for the summary card: up to 30 crisp rounded vertical bars,
-/// proxy (amber) and local (emerald) stacked proportionally, the peak bucket accented
-/// brighter, empty buckets drawn as a faint tick so gaps read clearly.
+/// The upper trace includes local tokens. The lower trace represents the proxy.
 final class SparkChartView: NSView {
     struct Model: Equatable {
         var proxy: [Double] = []
@@ -5146,6 +5144,21 @@ final class SparkChartView: NSView {
         var peakIdx = -1
     }
     private(set) var chartModel = Model()
+    private var pointerX: CGFloat?
+    private var region: NSTrackingArea?
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let region { removeTrackingArea(region) }
+        let area = NSTrackingArea(rect:.zero,options:[.inVisibleRect,.mouseMoved,.mouseEnteredAndExited,.activeAlways],owner:self,userInfo:nil)
+        region = area
+        addTrackingArea(area)
+    }
+    override func mouseMoved(with event: NSEvent) {
+        pointerX = convert(event.locationInWindow,from:nil).x
+        needsDisplay = true
+    }
+    override func mouseExited(with event: NSEvent) { pointerX = nil; needsDisplay = true }
+
 
     init() {
         super.init(frame: .zero)
@@ -5179,57 +5192,48 @@ final class SparkChartView: NSView {
             TB.line.setStroke()
             g.stroke()
         }
-        let slot = bounds.width / CGFloat(count)
-        let barW = count <= 10 ? max(2.0, min(26.0, slot * 0.5)) : max(2.0, min(14.0, slot * 0.62))
-        // One proxy ramp across buckets. The local cap preserves source attribution.
-        let ramp = NSGradient(starting: TB.isLight ? TB.accent : TB.hex(0x3144ee),
-                              ending: TB.isLight ? TB.hex(0x4878ff) : TB.hex(0x91baff))
-        var maxTotal = 0.0
-        for i in 0..<count {
-            let p = i < proxy.count ? proxy[i] : 0
-            let l = i < local.count ? local[i] : 0
-            maxTotal = max(maxTotal, p + l)
+        let totals = (0..<count).map { i in
+            (i < proxy.count ? proxy[i] : 0) + (i < local.count ? local[i] : 0)
         }
-        for i in 0..<count {
-            let p = i < proxy.count ? proxy[i] : 0
-            let l = i < local.count ? local[i] : 0
-            let total = p + l
-            let x = CGFloat(i) * slot + (slot - barW) / 2
-            guard total > 0, maxTotal > 0 else {
-                let tick = NSRect(x: x, y: 0, width: max(2, barW), height: 2)
-                (TB.isLight ? NSColor.black.withAlphaComponent(0.12) : NSColor.white.withAlphaComponent(0.10)).setFill()
-                NSBezierPath(roundedRect: tick, xRadius: 1, yRadius: 1).fill()
-                continue
-            }
-            let hTotal = max(3, CGFloat(total / maxTotal) * drawH)
-            let hLocal = l > 0 ? CGFloat(l / total) * hTotal : 0
-            let hProxy = hTotal - hLocal
-            let isPeak = i == chartModel.peakIdx
-            if isPeak {
-                TB.accentText.withAlphaComponent(0.05).setFill()
-                NSBezierPath(roundedRect: NSRect(x: x - 3, y: 1, width: barW + 6, height: drawH), xRadius: 4, yRadius: 4).fill()
-            }
-            let fullRect = NSRect(x: x, y: 1, width: barW, height: hTotal)
-            NSGraphicsContext.saveGraphicsState()
-            NSBezierPath(roundedRect: fullRect, xRadius: 2.5, yRadius: 2.5).addClip()
-            if hProxy > 0 {
-                if TB.isLiteLLM, let grad = ramp {
-                    grad.draw(in: NSRect(x: x, y: 1, width: barW, height: hProxy), angle: 90)
-                } else {
-                    TB.accentText.withAlphaComponent(isPeak ? 1.0 : 0.76).setFill()
-                    NSRect(x: x, y: 1, width: barW, height: hProxy).fill()
+        guard let maximum = totals.max(), maximum > 0 else { return }
+        func trace(_ series:[Double], _ color:NSColor) {
+            guard !series.isEmpty else { return }
+            let path = NSBezierPath()
+            var prev = NSPoint.zero
+            for (i,value) in series.enumerated() {
+                let x = 2 + (bounds.width - 4) * CGFloat(i) / CGFloat(max(1,count - 1))
+                let point = NSPoint(x:x,y:2+CGFloat(value/maximum)*drawH)
+                if i == 0 { path.move(to:point) }
+                else {
+                    let mid = (prev.x+x)/2
+                    path.curve(to:point,controlPoint1:NSPoint(x:mid,y:prev.y),controlPoint2:NSPoint(x:mid,y:point.y))
                 }
+                prev = point
             }
-            if hLocal > 0 {
-                let sep: CGFloat = hProxy > 0 ? min(0.5, hLocal / 3) : 0
-                if sep > 0 {
-                    TB.card.setFill()
-                    NSRect(x: x, y: 1 + hProxy, width: barW, height: sep).fill()
-                }
-                TB.localSeries.withAlphaComponent(isPeak ? 1.0 : 0.90).setFill()
-                NSRect(x: x, y: 1 + hProxy + sep, width: barW, height: max(0, hLocal - sep)).fill()
-            }
-            NSGraphicsContext.restoreGraphicsState()
+            path.lineWidth = 1.8
+            color.setStroke()
+            path.stroke()
+            color.setFill()
+            NSBezierPath(ovalIn:NSRect(x:prev.x-2,y:prev.y-2,width:4,height:4)).fill()
+            path.line(to:NSPoint(x:prev.x,y:1))
+            path.line(to:NSPoint(x:2,y:1))
+            path.close()
+            color.withAlphaComponent(0.11).setFill()
+            path.fill()
+        }
+        if local.contains(where:{$0 > 0}) { trace(totals,TB.localSeries) }
+        trace(proxy,TB.accentText)
+        if let x = pointerX {
+            let i = min(count-1,max(0,Int((x / max(bounds.width,1) * CGFloat(count-1)).rounded())))
+            let label = String(format:"%.0f tokens",totals[i]) as NSString
+            let attributes: [NSAttributedString.Key:Any] = [.font:TB.mono(10,.medium),.foregroundColor:TB.ink]
+            let w = label.size(withAttributes:attributes).width+12
+            let r = NSRect(x:max(0,min(x-w/2,bounds.width-w)),y:bounds.height-18,width:w,height:18)
+            TB.accentText.setFill()
+            NSRect(x:x,y:0,width:1,height:bounds.height).fill()
+            TB.card.setFill()
+            NSBezierPath(roundedRect:r,xRadius:5,yRadius:5).fill()
+            label.draw(at:NSPoint(x:r.minX+6,y:r.minY+3),withAttributes:attributes)
         }
     }
 }
@@ -6664,7 +6668,157 @@ final class PopoverController: NSObject, NSPopoverDelegate {
 }
 // MARK: - App
 
+// MARK: - Local insights and opt-in workspace snapshots
+struct InsightOptions: Decodable {
+    struct Gateway: Decodable { let name, url, keyVariable: String }
+    struct Plan: Decodable {
+        let source: String
+        let equivalentPerMillion: Double
+        let alternativeMonthlyUSD: Double?
+        let category: String?
+    }
+    let projects: [String:String]?
+    let plans: [String:Plan]?
+    let gateways: [Gateway]?
+    let reports: Bool?
+    let sharedFolder: String?
+    let device: String?
+}
+
+struct UsageSnapshot: Codable {
+    let device, month: String
+    let updated: Date
+    let apiUSD, subscriptionsUSD, tokens: Double
+}
+
+struct TeamPolicy: Codable {
+    let devices: [String]
+    let budgetUSD: Double
+}
+
+final class WorkspaceInsights {
+    private(set) var options: InsightOptions?
+    static var root: URL { SubscriptionLedger.supportDirURL }
+    var gateways: [String:String] = [:]
+    var team: [String:String] = [:]
+    var status = ""
+    private var lastRun = Date.distantPast
+    private let worker = DispatchQueue(label:"TokenBurn.reports", qos:.utility)
+    private var busy = false
+    private var samples: [String:[(Date,Double)]] = [:]
+    private(set) var warnings: [String] = []
+    private var sampled = Date.distantPast
+
+    // Rolling per-source baseline excludes the last thirty seconds.
+    func observe(_ rates: [String:Double], now: Date) {
+        guard now.timeIntervalSince(sampled) >= 5 else { return }
+        sampled = now
+        warnings = []
+        for name in Set(samples.keys).union(rates.keys) {
+            var series = (samples[name] ?? []).filter { now.timeIntervalSince($0.0) < 300 }
+            let baseline = series.filter { now.timeIntervalSince($0.0) >= 30 }
+            series.append((now,rates[name] ?? 0))
+            if baseline.count >= 12, let first = series.suffix(5).first,
+               now.timeIntervalSince(first.0) <= 35 {
+                let avg = baseline.reduce(0.0) { $0 + $1.1 } / Double(baseline.count)
+                if avg > 0, series.suffix(5).allSatisfy({$0.1 > max(50,avg * 4)}) {
+                    warnings.append(name + " · sustained over 4× baseline")
+                }
+            }
+            samples[name] = series.contains(where:{$0.1 > 0}) ? series : nil
+        }
+    }
+
+    func load() {
+        let url = Self.root.appendingPathComponent("insights.json")
+        guard FileManager.default.fileExists(atPath:url.path) else { return }
+        do { options = try JSONDecoder().decode(InsightOptions.self,from:Data(contentsOf:url)) }
+        catch { status = "Could not read insights.json. Check the configuration." }
+    }
+
+    func refresh(history: HistoryStore, online: Bool, now: Date) {
+        guard let opt = options, !busy, now.timeIntervalSince(lastRun) >= 300, !history.loadPending, history.lastReadError == nil else { return }
+        busy = true
+        lastRun = now
+        gateways = [:]
+        if online {
+            for gate in (opt.gateways ?? []).prefix(12) {
+                gateways[gate.name] = "Unavailable · check URL and key variable"
+                guard let address = URL(string:gate.url), address.host != nil, address.user == nil,
+                      address.password == nil, address.query == nil, address.fragment == nil,
+                      address.scheme == "https" || (address.scheme == "http" && address.host == "127.0.0.1"),
+                      let key = ProcessInfo.processInfo.environment[gate.keyVariable], !key.isEmpty,
+                      gate.keyVariable.hasPrefix("TOKENBURN_GATEWAY_") else { continue }
+                var req = URLRequest(url:address.appendingPathComponent("key/info"))
+                req.timeoutInterval = 8
+                req.setValue("Bearer " + key, forHTTPHeaderField:"Authorization")
+                let session = URLSession(configuration:.ephemeral,delegate:NoGatewayRedirect(),delegateQueue:nil)
+                session.dataTask(with:req) { data,response,_ in
+                    guard (response as? HTTPURLResponse)?.statusCode == 200, let data,
+                          let json = try? JSONSerialization.jsonObject(with:data) as? [String:Any] else { return }
+                    let info = json["info"] as? [String:Any] ?? json
+                    guard let amount = info["spend"] as? Double else { return }
+                    let label = String(format:"$%.2f", amount) + ((info["max_budget"] as? Double).map { String(format:" of $%.2f", $0) } ?? "")
+                    DispatchQueue.main.async { self.gateways[gate.name] = label }
+                }.resume()
+                session.finishTasksAndInvalidate()
+            }
+        }
+        let month = String(HistoryStore.dayKey.string(from:now).prefix(7))
+        let totals = history.currentCalendarMonthSpend(now:now)
+        let dailyReport = HistoryStore.dayKey.string(from:now)
+        let snapshot = UsageSnapshot(device:opt.device ?? "local", month:month,updated:now,
+            apiUSD:totals.apiSpend,
+            subscriptionsUSD:SubscriptionLedger.shared.activeMonthlySubscriptionsUSD,
+            tokens:totals.totalTokens)
+        worker.async {
+            var summary: [String:String] = [:]
+            var note = ""
+            do {
+                let encoded = try JSONEncoder().encode(snapshot)
+                if opt.reports == true {
+                    let dir = Self.root.appendingPathComponent("Reports")
+                    try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:true)
+                    try encoded.write(to:dir.appendingPathComponent(month+".json"),options:.atomic)
+                    let daily = dir.appendingPathComponent(dailyReport+".json")
+                    try encoded.write(to:daily,options:.atomic)
+                    note = "Daily and monthly snapshots saved in TokenBurn/Reports"
+                }
+                if let path = opt.sharedFolder {
+                    guard path.hasPrefix("/"), let device = opt.device, Self.valid(device) else { throw CocoaError(.fileReadInvalidFileName) }
+                    let folder = URL(fileURLWithPath:path,isDirectory:true)
+                    let policy = try JSONDecoder().decode(TeamPolicy.self,from:Data(contentsOf:folder.appendingPathComponent("team.json")))
+                    guard policy.devices.contains(device), policy.devices.count <= 64, policy.budgetUSD >= 0 else { throw CocoaError(.fileReadCorruptFile) }
+                    try encoded.write(to:folder.appendingPathComponent("usage-"+device+".json"),options:.atomic)
+                    var total = 0.0
+                    for id in Set(policy.devices) where Self.valid(id) {
+                        let url = folder.appendingPathComponent("usage-"+id+".json")
+                        guard let bytes = try? Data(contentsOf:url), let peer = try? JSONDecoder().decode(UsageSnapshot.self,from:bytes),
+                              peer.month == month, peer.device == id,peer.apiUSD >= 0,peer.subscriptionsUSD >= 0 else {
+                            summary[id] = "No current report"; continue
+                        }
+                        let cost = peer.apiUSD + peer.subscriptionsUSD
+                        total += cost
+                        summary[id] = String(format:"$%.2f",cost) + (now.timeIntervalSince(peer.updated)>900 ? " · stale" : "")
+                    }
+                    summary["Reported total"] = String(format:"$%.2f of $%.2f",total,policy.budgetUSD)
+                }
+            } catch { note = "Report unavailable · check folder permissions and team.json" }
+            let result = summary, message = note
+            DispatchQueue.main.async { self.team = result; self.status = message; self.busy = false }
+        }
+    }
+    static func valid(_ name:String) -> Bool {
+        name.range(of:"^[A-Za-z0-9_-]{1,40}$",options:.regularExpression) != nil
+    }
+}
+private final class NoGatewayRedirect: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) { completionHandler(nil) }
+}
+
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    private let insights = WorkspaceInsights()
     struct RateWindow {
         let now: Date
         let end: Date
@@ -6917,6 +7071,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.surfaceUIOnReopen()
             }
         }
+        if !Config.isCLIMode { insights.load() }
         litellm.onKeyInfoResolved = { [weak self] in
             self?.history.fetchIfNeeded()
         }
@@ -7428,6 +7583,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let now = window.now
         let span = window.span
         let rates = liveRates(window: window)
+        if !Config.isCLIMode {
+            insights.observe(rates.totals.groups.mapValues { $0.completion / max(span,1) },now:now)
+            insights.refresh(history:history,online:!isLocalOnlyMode,now:now)
+        }
         // First-run authorization: ask only once the proxy has answered at least once,
         // so the one-shot prompt is never spent on a dead setup. No-op under --once.
         if litellm.lastSuccess != nil { notifications.requestIfNeeded() }
@@ -10327,6 +10486,7 @@ private final class SubscriptionRowView: NSView, NSTextFieldDelegate {
     private let tagBox = NSView()
     let tierPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     let customAmountField = NSTextField(string: "")
+    private let unit = TB.label("/mo",size:10.5,color:TB.muted,mono:true)
     var removeButton: PillButton?
 
     private let catalogApp: SubscriptionLedger.CatalogApp?
@@ -10343,6 +10503,7 @@ private final class SubscriptionRowView: NSView, NSTextFieldDelegate {
             tierPopup.addItem(withTitle: p.label)
         }
         tierPopup.addItem(withTitle: "Custom $/mo…")
+        tierPopup.addItem(withTitle: "Annual $/yr…")
         tierPopup.target = self
         tierPopup.action = #selector(tierChanged)
 
@@ -10354,8 +10515,10 @@ private final class SubscriptionRowView: NSView, NSTextFieldDelegate {
                 customAmountField.isSelectable = false
                 customAmountField.textColor = TB.muted
             } else {
-                tierPopup.selectItem(at: catalog.presets.count)
-                customAmountField.stringValue = String(format: "%.0f", cur.monthlyUSD)
+                let yearly = cur.tierLabel == "Annual"
+                unit.stringValue = yearly ? "/yr" : "/mo"
+                tierPopup.selectItem(at: catalog.presets.count + (yearly ? 1 : 0))
+                customAmountField.stringValue = String(format:"%.2f",cur.monthlyUSD * (yearly ? 12 : 1))
                 customAmountField.isEditable = true
                 customAmountField.isSelectable = true
                 customAmountField.textColor = TB.ink
@@ -10376,7 +10539,7 @@ private final class SubscriptionRowView: NSView, NSTextFieldDelegate {
         setupCommon(name: customEntry.name, iconName: customEntry.name, bundleID: nil,
                     tagText: "Custom", tagIsEmerald: false)
         tierPopup.isHidden = true
-        customAmountField.stringValue = String(format: "%.0f", customEntry.monthlyUSD)
+        customAmountField.stringValue = String(format: "%.2f", customEntry.monthlyUSD)
         customAmountField.isEditable = true
         customAmountField.isSelectable = true
         customAmountField.textColor = TB.ink
@@ -10449,7 +10612,7 @@ private final class SubscriptionRowView: NSView, NSTextFieldDelegate {
         customAmountField.delegate = self
         customAmountField.widthAnchor.constraint(equalToConstant: 56).isActive = true
 
-        let perMo = TB.label("/mo", size: 10.5, color: TB.muted, mono: true)
+        let perMo = unit
         let row = NSStackView(views: [badge, titleLabel, tagBox, TB.spacer(), tierPopup, dollar, customAmountField, perMo])
         row.orientation = .horizontal
         row.alignment = .centerY
@@ -10467,6 +10630,7 @@ private final class SubscriptionRowView: NSView, NSTextFieldDelegate {
     @objc private func tierChanged() {
         guard let cat = catalogApp else { return }
         let idx = tierPopup.indexOfSelectedItem
+        unit.stringValue = idx > cat.presets.count ? "/yr" : "/mo"
         if idx >= 0 && idx < cat.presets.count {
             let p = cat.presets[idx]
             customAmountField.stringValue = String(format: "%.0f", p.monthlyUSD)
@@ -10478,18 +10642,17 @@ private final class SubscriptionRowView: NSView, NSTextFieldDelegate {
             customAmountField.isEditable = true
             customAmountField.isSelectable = true
             customAmountField.textColor = TB.ink
+            let monthly = SubscriptionLedger.shared.entry(forCatalogID:cat.id)?.monthlyUSD ?? 0
+            customAmountField.stringValue = String(format:"%.2f",monthly * (idx > cat.presets.count ? 12 : 1))
             window?.makeFirstResponder(customAmountField)
-            let v = Double(customAmountField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
-            if v > 0 {
-                SubscriptionLedger.shared.setCatalogSubscription(id: cat.id, tierLabel: "Custom", monthlyUSD: v)
-            }
         }
     }
 
     func controlTextDidEndEditing(_ obj: Notification) {
-        let val = Double(customAmountField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
+        guard let val = Double(customAmountField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)), val.isFinite, val >= 0 else { return }
         if let cat = catalogApp {
-            SubscriptionLedger.shared.setCatalogSubscription(id: cat.id, tierLabel: "Custom", monthlyUSD: max(0, val))
+            let yearly = tierPopup.indexOfSelectedItem > cat.presets.count
+            SubscriptionLedger.shared.setCatalogSubscription(id:cat.id,tierLabel:yearly ? "Annual" : "Custom",monthlyUSD:yearly ? val/12 : val)
         } else if let ce = customEntry {
             if val <= 0 {
                 SubscriptionLedger.shared.removeCustomSubscription(id: ce.id)
@@ -10503,6 +10666,7 @@ private final class SubscriptionRowView: NSView, NSTextFieldDelegate {
 
 /// Optional Subscriptions & Monthly Budget configuration view in Preferences.
 final class SubscriptionBudgetPrefsView: NSView, NSTextFieldDelegate {
+    private let filter = NSSegmentedControl(labels:["My plans","All services"],trackingMode:.selectOne,target:nil,action:nil)
     private let enableCheck = NSButton(checkboxWithTitle: "Track monthly AI subscriptions & personal budget", target: nil, action: nil)
     private let capField = NSTextField(string: "")
     private let summaryPill = NSTextField(labelWithString: "")
@@ -10535,7 +10699,7 @@ final class SubscriptionBudgetPrefsView: NSView, NSTextFieldDelegate {
         enableCheck.action = #selector(toggleEnabled)
         enableCheck.font = TB.sans(12.5, .semibold)
 
-        let note = TB.label("Optional & local-only — macOS apps don’t expose billing tiers without Keychain scraping.",
+        let note = TB.label("Choose a tier or enter your own monthly or annual fee. Detection identifies apps only.",
                             size: 10.5, color: TB.muted)
         note.usesSingleLineMode = false
         note.lineBreakMode = .byWordWrapping
@@ -10560,7 +10724,10 @@ final class SubscriptionBudgetPrefsView: NSView, NSTextFieldDelegate {
         capRow.spacing = 5
 
         topCard.stack.alignment = .leading
-        let checkRow = NSStackView(views: [enableCheck, TB.spacer()])
+        filter.selectedSegment = SubscriptionLedger.shared.state.entries.isEmpty ? 1 : 0
+        filter.target = self
+        filter.action = #selector(filterChanged)
+        let checkRow = NSStackView(views: [enableCheck, TB.spacer(), filter])
         checkRow.orientation = .horizontal
         checkRow.alignment = .centerY
         note.alignment = .left
@@ -10657,11 +10824,12 @@ final class SubscriptionBudgetPrefsView: NSView, NSTextFieldDelegate {
         ])
     }
 
+    @objc private func filterChanged() { reloadFromLedger() }
     private func reloadFromLedger() {
         let st = SubscriptionLedger.shared.state
         enableCheck.state = st.enabled ? .on : .off
         if let cap = st.monthlyCapUSD, cap > 0 {
-            capField.stringValue = String(format: "%.0f", cap)
+            capField.stringValue = String(format: "%.2f", cap)
         } else {
             capField.stringValue = ""
         }
@@ -10684,12 +10852,16 @@ final class SubscriptionBudgetPrefsView: NSView, NSTextFieldDelegate {
         }
 
         let sortedCatalog = SubscriptionLedger.catalogApps.sorted { a, b in
+            let active = Set(st.entries.map { $0.id })
+            if active.contains(a.id) != active.contains(b.id) { return active.contains(a.id) }
             let da = SubscriptionLedger.shared.isDetectedOnMac(a)
             let db = SubscriptionLedger.shared.isDetectedOnMac(b)
             if da != db { return da && !db }
             return false
         }
+        if st.entries.isEmpty { filter.selectedSegment = 1 }
         for cat in sortedCatalog {
+            if filter.selectedSegment == 0 && !st.entries.contains(where:{$0.id == cat.id}) { continue }
             let detected = SubscriptionLedger.shared.isDetectedOnMac(cat)
             let cur = SubscriptionLedger.shared.entry(forCatalogID: cat.id)
             let row = SubscriptionRowView(catalog: cat, detected: detected, current: cur)
@@ -11960,6 +12132,8 @@ final class DashboardServer {
       <button data-p="1 Year">1 Year</button>
       <button data-p="All Time">All Time</button>
     </nav>
+    <style>.insrow{display:flex;flex-wrap:wrap;gap:8px;justify-content:space-between;border-bottom:1px solid var(--line);padding:10px 0;font-size:13px;overflow-wrap:anywhere}#insTitle{font-weight:650;cursor:pointer}#ledger{padding:16px 0}</style>
+    <details class="card" style="margin:12px 0"><summary id="insTitle">Insights &amp; subscriptions</summary><div id="ledger"></div><div id="observations"></div></details>
     <section id="openapps"></section>
     <section class="kpis" id="kpis"></section>
     <section class="card">
@@ -11973,7 +12147,7 @@ final class DashboardServer {
         </div>
         <div class="spacer"></div>
         <div class="legend">
-          <span><span class="sw" style="background:#ffb340"></span>Proxy</span>
+          <span><span class="sw" style="background:var(--from)"></span>Proxy</span>
           <span><span class="sw" style="background:#34d399"></span>Local</span>
           <span><span class="sw" style="background:#fb7185;border-radius:50%"></span>Spend $</span>
         </div>
@@ -12126,9 +12300,43 @@ final class DashboardServer {
           }
           $('kpis').appendChild(sstrip);
         }
+        insights(rng);
         renderChart(rng.daily || []);
         renderApps(rng);
         renderModels(rng);
+      }
+      function insights(rng) {
+        const info = data.insights || {};
+        const rows = [];
+        const add = (key, value) => rows.push('<div class="insrow"><b>'+esc(key)+'</b><span>'+esc(value)+'</span></div>');
+        if (Number.isFinite(info.forecast)) add('Month-end estimate', moneyC(info.forecast)+' · '+info.elapsed+' UTC days at current monthly average + fixed plans');
+        for(const alert of info.warnings||[]) add('Possible runaway',alert);
+        for(const note of info.reviews||[]) add('Plan review',note);
+        const subs = data.subscriptions;
+        if(subs){
+          const pct = subs.monthlyCapUSD ? Math.min(100,100*subs.mtdTotalUSD/subs.monthlyCapUSD) : 0;
+          $('ledger').innerHTML='<div style="display:flex;gap:18px;align-items:center;flex-wrap:wrap"><div style="border-radius:50%;padding:7px;background:conic-gradient(var(--from) '+pct+'%, var(--line) 0)"><div style="background:var(--panel);border-radius:50%;width:110px;height:110px;display:grid;align-content:center;text-align:center"><b>'+moneyC(subs.mtdTotalUSD)+'</b>Month to date</div></div><div style="flex:1">'+(subs.items||[]).map(p=>'<div class="insrow"><b>'+esc(p.name)+'</b><span>'+esc(p.tier)+' · '+moneyC(p.monthlyUSD)+'/mo</span></div>').join('')+'<div class="insrow">API spend <b>'+moneyC(subs.mtdAPISpendUSD)+'</b></div></div></div>';
+        } else $('ledger').textContent='Add plans in Preferences → Subscriptions & Budget to compare fixed and metered costs.';
+        const projects=new Map();
+        for(const app of rng.apps||[]){
+          const project=Object.hasOwn(info.projects||{},app.name)?info.projects[app.name]:'Unassigned';
+          const p=projects.get(project)||{tokens:0,spend:0};
+          p.tokens+=app.tokens;p.spend+=app.spend;projects.set(project,p);
+        }
+        for(const [name,p] of projects) add('Project · '+name,fmtTok(p.tokens)+' tokens · '+moneyC(p.spend)+' · '+period);
+        const choices=(rng.models||[]).filter(m=>m.spend>0&&m.tokens>=10000).map(m=>({name:m.name,rate:m.spend*1e6/m.tokens})).sort((x,y)=>x.rate-y.rate);
+        if(choices.length>1 && choices[choices.length-1].rate>choices[0].rate)
+          add('Routing experiment','Benchmark '+choices[0].name+' on comparable tasks · lowest observed '+moneyC(choices[0].rate)+'/1M among models ≥10k tokens. Check quality and cache mix.');
+        const daily=rng.daily||[],mid=Math.floor(daily.length/2);
+        if(mid){
+          const spend=a=>a.reduce((s,d)=>s+d.spend,0);
+          add('Last '+mid+' days vs prior '+mid,moneyC(spend(daily.slice(-mid)))+' vs '+moneyC(spend(daily.slice(-2*mid,-mid)))+' · includes partial days');
+        }
+        for(const [k,v] of Object.entries(info.gateways||{}))add('Gateway · '+k,v);
+        for(const [k,v] of Object.entries(info.team||{}))add('Workspace · '+k,v);
+        if(info.status)add('Reports',info.status);
+        $('observations').innerHTML=rows.join('');
+        $('insTitle').textContent=(info.warnings||[]).length?'Possible runaway activity · Review insights':'Insights & subscriptions';
       }
       function renderPill(live) {
         var pill = $('pill');
@@ -12240,6 +12448,11 @@ final class DashboardServer {
         var i, g, y;
         var showBars = mode !== 'spend';
         var showLine = mode === 'combined' || mode === 'spend';
+        const keys=document.querySelectorAll('.legend > span');
+        keys[0].hidden=!showBars;
+        keys[0].lastChild.textContent=mode==='localproxy'?'Proxy':'Tokens';
+        keys[1].hidden=mode!=='localproxy';
+        keys[2].hidden=!showLine;
         var s = ['<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Daily burn">'];
         for (g = 0; g <= 3; g++) {
           y = padT + ih * (1 - g / 3);
@@ -12253,20 +12466,21 @@ final class DashboardServer {
         }
         s.push('<defs><linearGradient id="burnRamp" x1="0" y1="1" x2="0" y2="0"><stop style="stop-color:var(--from)"/><stop offset="1" style="stop-color:var(--to)"/></linearGradient></defs>');
         if (showBars) {
-          for (i = 0; i < n; i++) {
-            var d = b[i];
-            var hTot = d.tokens > 0 ? d.tokens / maxTok * ih : 0;
-            var hLocal = d.local > 0 ? Math.min(hTot, d.local / maxTok * ih) : 0;
-            var hProxy = Math.max(0, hTot - hLocal);
-            var x0 = cx(i) - bw / 2;
-            if (hProxy > 0) {
-              s.push('<rect class="proxybar" data-i="' + i + '" x="' + x0.toFixed(1) + '" y="' + (padT + ih - hProxy).toFixed(1) +
-                '" width="' + bw.toFixed(1) + '" height="' + hProxy.toFixed(1) + '" rx="2" fill="url(#burnRamp)"/>');
+          function trace(value, color) {
+            const pts = b.map((d,j)=>[cx(j),padT+ih-value(d)*ih/maxTok]);
+            let path='M'+pts[0].join(' ');
+            for(let j=1;j<pts.length;j++){
+              const m=(pts[j-1][0]+pts[j][0])/2;
+              path+=' C'+m+' '+pts[j-1][1]+' '+m+' '+pts[j][1]+' '+pts[j].join(' ');
             }
-            if (hLocal > 0) {
-              s.push('<rect class="localbar" data-i="' + i + '" x="' + x0.toFixed(1) + '" y="' + (padT + ih - hTot).toFixed(1) +
-                '" width="' + bw.toFixed(1) + '" height="' + hLocal.toFixed(1) + '" rx="1.5" fill="#34d399" opacity="0.9"/>');
-            }
+            s.push('<path d="'+path+' V'+(padT+ih)+' H'+cx(0)+'Z" fill="'+color+'" opacity=".13"/>');
+            s.push('<path d="'+path+'" fill="none" stroke="'+color+'" stroke-width="2.5"/>');
+            if(n===1)s.push('<circle cx="'+cx(0)+'" cy="'+pts[0][1]+'" r="4" fill="'+color+'"/>');
+          }
+          if(mode==='localproxy') {
+            trace(d=>d.local,'#34d399'); trace(d=>d.proxy,'var(--from)');
+          } else {
+            trace(d=>d.tokens,'var(--from)');
           }
         }
         if (showLine && maxSpend > 0) {
@@ -12527,6 +12741,47 @@ extension AppDelegate {
             }
             payload["subscriptions"] = sdict
         }
+        let monthly = history.currentCalendarMonthSpend(now:window.now)
+        let plans = SubscriptionLedger.shared.activeEntries()
+        let config = insights.options
+        var analysis: [String:Any] = [
+            "forecast": monthly.apiSpend * Double(monthly.daysInMonth) / Double(monthly.daysElapsed) + SubscriptionLedger.shared.activeMonthlySubscriptionsUSD,
+            "elapsed":monthly.daysElapsed, "warnings":insights.warnings,
+            "projects":config?.projects ?? [:], "gateways":insights.gateways,
+            "team":insights.team, "status":insights.status
+        ]
+        let todayKey = HistoryStore.dayKey.string(from:window.now)
+        let monthPrefix = todayKey.prefix(7)
+        var sources: [String:SourceTotals] = [:]
+        for (key,day) in history.days where key.hasPrefix(monthPrefix) && key <= todayKey {
+            for (name,source) in day.bySource ?? [:] {
+                sources[name, default:SourceTotals()].t += source.t
+                sources[name, default:SourceTotals()].s += source.s
+            }
+        }
+        var seen = Set<String>()
+        var categories = Set<String>()
+        var reviews: [String] = []
+        for entry in plans {
+            guard let plan = config?.plans?[entry.name], plan.equivalentPerMillion > 0 else { continue }
+            if let category = plan.category, !categories.insert(category).inserted {
+                reviews.append("Review overlap in " + category + " · " + entry.name)
+            }
+            guard seen.insert(plan.source).inserted, let source = sources[plan.source], source.s == 0, source.t > 0,
+                  plans.filter({ config?.plans?[$0.name]?.source == plan.source }).count == 1 else {
+                reviews.append(entry.name + " · insufficient exclusive unmetered usage"); continue
+            }
+            let equivalent = source.t / 1_000_000 * plan.equivalentPerMillion
+            let fee = entry.monthlyUSD * Double(monthly.daysElapsed) / Double(monthly.daysInMonth)
+            var note = String(format:"%@ · $%.2f API estimate vs $%.2f prorated fee", entry.name, equivalent,fee)
+            if fee > 0 { note += String(format:" · %.0f%% estimated ROI",100*(equivalent-fee)/fee) }
+            if monthly.daysElapsed >= 7, equivalent < fee, let alt = plan.alternativeMonthlyUSD, alt >= 0, alt < entry.monthlyUSD {
+                note += String(format:" · check a cheaper tier’s limits ($%.2f/mo difference)",entry.monthlyUSD-alt)
+            }
+            reviews.append(note)
+        }
+        analysis["reviews"] = reviews
+        payload["insights"] = analysis
         guard JSONSerialization.isValidJSONObject(payload),
               let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]),
               let text = String(data: data, encoding: .utf8) else { return "{}" }
@@ -12639,6 +12894,8 @@ struct IslandState: Equatable {
         var name: String
         var streaming: Bool
         var detail: String
+        var rate: Double = 0
+        var samples: [Double] = []
         var running: Bool = true
         var bundleID: String? = nil
     }
@@ -13005,7 +13262,20 @@ final class NotchIslandView: NSView {
             let dw = min(210, ceil(dt.size().width))
             let nm = attr(row.name, 12, ink, .semibold)
             let opts: NSString.DrawingOptions = [.usesLineFragmentOrigin, .truncatesLastVisibleLine]
-            nm.draw(with: NSRect(x: r.minX + 52, y: ry + 6, width: r.width - 80 - dw, height: 17), options: opts)
+            let trend = row.streaming && row.samples.count > 1 && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            if trend {
+                let path = NSBezierPath()
+                let peak = max(1,row.samples.max() ?? 1)
+                for (i,rate) in row.samples.enumerated() {
+                    let x = r.maxX - dw - 82 + CGFloat(i)*52/CGFloat(row.samples.count-1)
+                    let point = NSPoint(x:x,y:ry+21-CGFloat(rate/peak)*13)
+                    if i == 0 { path.move(to:point) } else { path.line(to:point) }
+                }
+                TB.emerald.setStroke()
+                path.lineWidth = 1.4
+                path.stroke()
+            }
+            nm.draw(with: NSRect(x: r.minX + 52, y: ry + 6, width: r.width - 80 - dw - (trend ? 64 : 0), height: 17), options: opts)
             dt.draw(with: NSRect(x: r.maxX - 16 - dw, y: ry + 7, width: dw, height: 16), options: opts)
             ry += 34
         }
@@ -13036,6 +13306,7 @@ final class NotchIslandController: NSObject, NSWindowDelegate {
     private var snapTimer: Timer?
     private var isProgrammaticMove = false
     private var historySamples: [Double] = []
+    private var appSamples: [String:[Double]] = [:]
     private static let posXKey = "islandPosX"
     private static let posTopYKey = "islandPosTopY"
 
@@ -13260,6 +13531,15 @@ final class NotchIslandController: NSObject, NSWindowDelegate {
         if historySamples.count > 12 { historySamples.removeFirst(historySamples.count - 12) }
         let d = app.popoverDisplay(rates)
         var st = Self.state(from: d)
+        var nextSamples: [String:[Double]] = [:]
+        for i in st.apps.indices {
+            let row = st.apps[i]
+            let key = row.bundleID ?? row.name
+            let samples = Array(((appSamples[key] ?? []) + [row.rate]).suffix(20))
+            st.apps[i].samples = samples
+            nextSamples[key] = samples
+        }
+        appSamples = nextSamples
         st.sparkline = historySamples
         view.state = st
         if expanded && NSEvent.pressedMouseButtons == 0 && !isProgrammaticMove &&
@@ -13305,7 +13585,7 @@ final class NotchIslandController: NSObject, NSWindowDelegate {
             } else {
                 det = "idle"
             }
-            return IslandState.AppRow(name: nm, streaming: st, detail: det, running: run, bundleID: bid)
+            return IslandState.AppRow(name: nm, streaming: st, detail: det, rate: tps, running: run, bundleID: bid)
         }
         return IslandState(speed: parts.first ?? d.rateText,
                            cost: parts.count > 1 ? parts[1] : "",
@@ -13449,6 +13729,10 @@ if let renderPath = ProcessInfo.processInfo.environment["TOKENBURN_RENDER"] {
             streaming: true,
             sparkline: [14, 19, 17, 25, 31, 28, 34, 38, 36, 42, 40, 44]
         )
+        for i in v.state.apps.indices where v.state.apps[i].streaming {
+            let demo: [Double] = [2,6,9,5,9,15,10,9,13,12,8,14,16,12,10,13]
+            v.state.apps[i].samples = Array(demo.dropFirst(i))
+        }
         let sz = NotchIslandView.size(expanded: big, notchWidth: v.notchWidth, topInset: v.topInset, appCount: rows.count)
         if tightCrop {
             let inset = max(0, NotchIslandView.glowPad - 3.5)

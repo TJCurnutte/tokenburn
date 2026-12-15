@@ -24,7 +24,7 @@ TokenBurn shows your LiteLLM and local AI harness token usage live on macOS acro
 - Free and open source (MIT License): <https://github.com/TJCurnutte/tokenburn>
 - Requires macOS 13 or later (Universal binary: Apple silicon & Intel)
 - The whole app is one Swift file (`main.swift`); build with `./build.sh`
-- Current version: 2.6.4 (ad-hoc signed, not notarized)
+- Current version: 3.0.0 (ad-hoc signed, not notarized)
 
 ## Frequently asked questions
 
@@ -35,10 +35,10 @@ A free, open-source (MIT) macOS app (Floating Dynamic Island, Menu Bar Pill, and
 Install TokenBurn, open **Prefs… (`⌘,`)**, enter your LiteLLM proxy URL, paste your `sk-...` API key (or pick your `.env` file), click **Test Connection**, and click **Save**.
 
 **Does TokenBurn collect my data?**
-No. TokenBurn sends zero telemetry or usage analytics. Network requests go only to the LiteLLM proxy you configure, plus a lightweight launch/12h version check against GitHub Releases (`https://github.com/TJCurnutte/tokenburn/releases/latest/download/version.json`, mirrored at `https://tokenburn.neural-forge.io/downloads/version.json`) for SHA-256-verified updates (disable anytime with `TOKENBURN_NO_AUTOUPDATE=1`). Usage history never leaves your Mac.
+No. TokenBurn sends zero telemetry or usage analytics. Network requests go to configured LiteLLM proxies, plus a lightweight launch/12h version check against GitHub Releases (`https://github.com/TJCurnutte/tokenburn/releases/latest/download/version.json`, mirrored at `https://tokenburn.neural-forge.io/downloads/version.json`) for SHA-256-verified updates (disable anytime with `TOKENBURN_NO_AUTOUPDATE=1`). Detailed history stays local. You can opt into sharing aggregate snapshots via a synced folder.
 
 **What does the summary in the menu show?**
-Tokens burned over the last day, week, month, or year using the 1D, 1W, 1M, and 1Y pills, alongside a CoreGraphics stacked bar chart (Proxy + Local), `/key/info` budget & rate-limit headroom, open AI apps, and Top 5 models.
+Tokens burned over the last day, week, month, or year using the 1D, 1W, 1M, and 1Y pills, alongside a CoreGraphics usage chart, `/key/info` budget & rate-limit headroom, open AI apps, and Top 5 models.
 
 **How do I see what my AI agents are costing per hour?**
 TokenBurn displays your live $/hr right next to tok/s in the macOS menu bar and color-codes it by burn tier: default ink under $1/hr, amber from $1 to $5/hr, and red at $5/hr or above.
@@ -52,3 +52,5 @@ Yes. TokenBurn automatically runs a loopback-only dashboard on `127.0.0.1:48321`
 - Build: clone the repo, then `./build.sh`
 - Tests: `python3 tests/headline_check.py`, `ab_fixture_check.py`, `replay_check.py --check`, `./scripts/release-verify.sh`
 - Disclaimer: TokenBurn is an independent open-source project and is not affiliated with or endorsed by BerriAI, Inc. LiteLLM is a trademark of BerriAI, Inc.
+
+[Free 3.0 insights and optional workspace sharing](https://github.com/TJCurnutte/tokenburn/blob/main/docs/insights.md) · Team summaries use an explicitly configured synced folder.

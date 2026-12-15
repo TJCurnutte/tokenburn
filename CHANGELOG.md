@@ -2,6 +2,17 @@
 
 All notable changes to TokenBurn are documented in this file.
 
+## [3.0.0] — 2026-12-15
+
+### Added
+- **Free insights and subscriptions** — open Insights & subscriptions in the expanded dashboard for monthly projections, recurring costs, historical comparisons, sustained per-source spike warnings and model benchmarking suggestions.
+- **Optional workspace tools** — configure source-to-project mappings, plan value estimates, additional LiteLLM key budget monitors, monthly JSON reports and shared-folder team snapshots. See [setup and limitations](https://github.com/TJCurnutte/tokenburn/blob/main/docs/insights.md). Team budgets are advisory.
+- **Annual billing** — choose Annual for catalog plans in Preferences and enter the yearly amount. My plans focuses on configured services.
+
+### Changed
+- **Interactive usage traces** replace dense columns in the popover and dashboard. Hover for values and switch between total usage, spend and local versus proxy.
+- No paid edition. All features remain MIT licensed. Donations are optional.
+
 ## [2.6.4] — 2026-12-15
 
 ### Added
