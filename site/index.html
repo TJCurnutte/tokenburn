@@ -100,9 +100,11 @@ h2{font-size:clamp(46px,7vw,100px);font-weight:630;letter-spacing:-.065em}
 .setup{display:grid;grid-template-columns:2fr 3fr;gap:5%;border-block:1px solid #ddd;padding:70px 0}
 .setup h2{font-size:clamp(45px,5vw,76px);margin-bottom:14px}
 .setup p,footer{font-size:14px;color:#595960}
-ol{margin:0 0 20px;padding-left:23px}li{padding-left:8px;margin-bottom:10px}
-details{margin-top:16px}summary{cursor:pointer;font-weight:550;font-size:14px}
-details code{display:block;overflow-wrap:anywhere;margin-top:10px}
+.setup .cli{margin:0 0 22px;max-width:100%}
+ol{margin:0;padding-left:21px}li{padding-left:6px;margin-bottom:10px;line-height:1.45}
+details{margin-top:14px}summary{cursor:pointer;font-weight:550;font-size:13.5px;color:#474750}
+details p{margin-top:8px;font-size:13px;line-height:1.5}
+details code{display:block;overflow-wrap:anywhere;margin-top:8px}
 .star{display:flex;align-items:center;justify-content:space-between;gap:24px;border-bottom:1px solid #ddd;padding:48px 0}
 .star h2{font-size:clamp(28px,3.4vw,44px);letter-spacing:-.042em;margin-bottom:8px}
 .star p{font-size:15px;color:#595960}
@@ -134,7 +136,10 @@ header{height:68px}.hero{padding-top:54px}.hero p{max-width:325px;text-wrap:bala
 .screen{aspect-ratio:1.36;border-radius:16px 16px 0 0}.bar{font-size:2.45cqw;height:5.6cqw;gap:1em}.optional{display:none}
 .island{width:94%;top:15%}.window{width:96%;top:10%;height:88%}
 .pill{width:11em}.pill #popover{width:44cqw;left:23%}.bar:has(.pill:not([hidden])){gap:.65em}
-.setup{display:block;padding:44px 0}.setup ol{margin-top:32px}
+.setup{display:block;padding:44px 0}.setup-steps{margin-top:24px}
+.setup .cli{display:flex;flex-wrap:wrap;width:100%;border-radius:16px;padding:10px 12px;gap:8px}
+.setup .cli .cli-copy{margin-left:auto}
+.setup .cli code{flex-basis:100%;order:3;padding:4px 2px 2px;font-size:12px}
 .star{flex-direction:column;align-items:flex-start;padding:36px 0}
 .cost{padding:80px 0}.cost p{margin-bottom:34px}.showcase img{margin-top:30px}
 }
@@ -162,10 +167,10 @@ if(new URLSearchParams(location.search).get('skipIntro')!=='1')replay();
 <p>Live tok/s and $/hr for LiteLLM and AI harnesses.</p>
 <div class="cli" role="region" aria-label="Terminal install">
 <div class="cli-tabs" role="tablist" aria-label="Install method">
-<button type="button" role="tab" aria-selected="true" data-cmd="curl -fsSL https://tokenburn.neural-forge.io/install.sh | sh">curl</button>
-<button type="button" role="tab" aria-selected="false" data-cmd="brew install --cask TJCurnutte/tap/tokenburn">Homebrew</button>
+<button type="button" role="tab" aria-selected="true" data-cmd="brew install --cask TJCurnutte/tap/tokenburn">Homebrew</button>
+<button type="button" role="tab" aria-selected="false" data-cmd="curl -fsSL https://tokenburn.neural-forge.io/install.sh | sh">curl</button>
 </div>
-<code id="cli-cmd">curl -fsSL https://tokenburn.neural-forge.io/install.sh | sh</code>
+<code id="cli-cmd">brew install --cask TJCurnutte/tap/tokenburn</code>
 <button type="button" class="cli-copy" id="cli-copy">Copy</button>
 </div>
 <div class="actions">
@@ -221,14 +226,24 @@ if(new URLSearchParams(location.search).get('skipIntro')!=='1')replay();
 <a href="dashboard.png" aria-label="Open the full-resolution dashboard"><img src="dashboard.png" width="2560" height="2066" style="height:auto" alt="One week of TokenBurn usage: $13.66 billed by the proxy vs $775.71 Direct API estimate ($762.05 estimated savings)."></a>
 </section>
 <section class="wrap setup" id="setup">
-<div><h2>Get started</h2><p>Free &amp; open source · MIT · macOS 13+ · Universal (Apple silicon &amp; Intel)</p></div>
-<div><ol>
-<li>Install from GitHub Releases via Terminal — <code>curl -fsSL https://tokenburn.neural-forge.io/install.sh | sh</code> or <code>brew install --cask TJCurnutte/tap/tokenburn</code> (verifies SHA-256 and opens without Gatekeeper warnings).</li>
-<li>Open Preferences (⌘,). Enter your LiteLLM proxy URL and paste your <code>sk-...</code> API key (or pick an existing <code>.env</code> file).</li>
-<li>Click <strong>Test Connection</strong>, then <strong>Save</strong>.</li>
+<div><h2>Get started</h2><p>Free &amp; open source · MIT · macOS 13+ · Universal</p></div>
+<div class="setup-steps">
+<div class="cli" role="region" aria-label="Install command">
+<div class="cli-tabs" role="tablist" aria-label="Install method">
+<button type="button" role="tab" aria-selected="true" data-cmd="brew install --cask TJCurnutte/tap/tokenburn">Homebrew</button>
+<button type="button" role="tab" aria-selected="false" data-cmd="curl -fsSL https://tokenburn.neural-forge.io/install.sh | sh">curl</button>
+</div>
+<code>brew install --cask TJCurnutte/tap/tokenburn</code>
+<button type="button" class="cli-copy">Copy</button>
+</div>
+<ol>
+<li>Run the command above in Terminal — installs and opens cleanly.</li>
+<li>Press <code>⌘,</code> and paste your LiteLLM URL + <code>sk-...</code> key (or auto-detect from <code>.env</code>).</li>
+<li>Click <strong>Save</strong>.</li>
 </ol>
-<p>Version 2.5.2 is not notarized. Installing via <code>curl</code> or Homebrew clears quarantine automatically; if you download the raw <code>.zip</code> in a browser, click <strong>Done</strong> on the macOS prompt and allow TokenBurn in <strong>System Settings → Privacy &amp; Security → Open Anyway</strong> (or run <code>xattr -dr com.apple.quarantine /Applications/TokenBurn.app</code>).</p>
-<details><summary>SHA-256 checksum</summary>
+<details><summary>Manual .zip &amp; SHA-256</summary>
+<p>Version 2.5.2 is not notarized. Terminal install clears quarantine automatically; for a browser <code>.zip</code> download, allow TokenBurn in <strong>System Settings → Privacy &amp; Security → Open Anyway</strong> or run:</p>
+<code>xattr -dr com.apple.quarantine /Applications/TokenBurn.app</code>
 <code id="sha-line">7d1d9cff9f7dd565f3f102b0e94bf8b49096ffa18c724b6e13bb9b4ff5947405</code>
 </details></div>
 </section>
@@ -249,13 +264,15 @@ if(new URLSearchParams(location.search).get('skipIntro')!=='1')replay();
 </footer>
 <script>
 document.getElementById('replay').onclick=replay;
-const cliTabs=document.querySelectorAll('.cli-tabs button'),cliCmd=document.getElementById('cli-cmd'),cliCopy=document.getElementById('cli-copy');
-cliTabs.forEach(tab=>tab.onclick=()=>{
- cliTabs.forEach(t=>t.setAttribute('aria-selected',String(t===tab)));
- cliCmd.textContent=tab.dataset.cmd;
- cliCopy.textContent='Copy';
+document.querySelectorAll('.cli').forEach(box=>{
+ const tabs=box.querySelectorAll('.cli-tabs button'),cmd=box.querySelector('code'),copy=box.querySelector('.cli-copy');
+ tabs.forEach(tab=>tab.onclick=()=>{
+  tabs.forEach(t=>t.setAttribute('aria-selected',String(t===tab)));
+  cmd.textContent=tab.dataset.cmd;
+  copy.textContent='Copy';
+ });
+ copy.onclick=()=>navigator.clipboard.writeText(cmd.textContent).then(()=>{copy.textContent='Copied ✓';setTimeout(()=>copy.textContent='Copy',1600)});
 });
-cliCopy.onclick=()=>navigator.clipboard.writeText(cliCmd.textContent).then(()=>{cliCopy.textContent='Copied ✓';setTimeout(()=>cliCopy.textContent='Copy',1600)});
 const zipDl=document.getElementById('zip-dl'),gkTip=document.getElementById('gk-tip'),gkCopy=document.getElementById('gk-copy');
 if(zipDl)zipDl.onclick=()=>{gkTip.hidden=false};
 if(gkCopy)gkCopy.onclick=()=>{

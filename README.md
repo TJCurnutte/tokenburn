@@ -81,23 +81,18 @@ One glance and you know: is this session a drip, a stream, or a firehose?
 
 ## 🚀 Quick Start
 
-**Option 1 — 1-Line Install from GitHub Releases (recommended, verifies SHA-256 & opens with zero Gatekeeper prompt):**
-```bash
-curl -fsSL https://tokenburn.neural-forge.io/install.sh | sh
-```
-
-**Option 2 — Homebrew Cask:**
 ```bash
 brew install --cask TJCurnutte/tap/tokenburn
 ```
+*(No Homebrew? `curl -fsSL https://tokenburn.neural-forge.io/install.sh | sh`)*
 
-**Option 3 — Manual `.zip` Download:**
-1. [Download `TokenBurn.zip` from GitHub Releases](https://github.com/TJCurnutte/tokenburn/releases/latest/download/TokenBurn.zip) → unzip → drag **TokenBurn** to **Applications** (Universal binary: Apple Silicon & Intel, macOS 13.0+).
-   - **First launch (browser `.zip` downloads only):** Click **Done** on the macOS Gatekeeper prompt, then open **System Settings → Privacy & Security → Open Anyway** — or run `xattr -dr com.apple.quarantine /Applications/TokenBurn.app`.
+Press **`⌘,`** (Prefs) → enter your LiteLLM proxy URL and `sk-...` API key (or leave blank to auto-detect from `.env`) → **Save**.
 
-**Connect LiteLLM:**
-1. Open **Prefs… (`⌘,`)** → enter your LiteLLM proxy URL (or leave blank to auto-discover from `LITELLM_BASE_URL` / `OPENAI_BASE_URL` / `ANTHROPIC_BASE_URL` / `~/.claude/settings.json`) and paste your `sk-...` API key directly (saves `0600` to `~/.config/tokenburn/.env`, or auto-discovers existing `.env` files).
-2. Click **Test Connection**, then **Save**. Done — the pill or Dynamic Island goes live immediately.
+<details>
+<summary><b>Manual <code>.zip</code> download</b></summary>
+
+[Download `TokenBurn.zip` from GitHub Releases](https://github.com/TJCurnutte/tokenburn/releases/latest/download/TokenBurn.zip) → move **TokenBurn** to **Applications**. On first launch of a browser download, allow TokenBurn in **System Settings → Privacy & Security → Open Anyway** or run `xattr -dr com.apple.quarantine /Applications/TokenBurn.app`.
+</details>
 
 > **Using a non-admin LiteLLM virtual key?** If TokenBurn reports `HTTP 403 — virtual key needs get_spend_routes permission`, grant spend-log read access when generating or updating the key:
 > ```bash
