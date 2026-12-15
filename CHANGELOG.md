@@ -2,6 +2,11 @@
 
 All notable changes to TokenBurn are documented in this file.
 
+## [2.5.5] — 2026-12-15
+
+### Added
+- **Per-Harness `$/hr` Split:** Added live `perHour` burn rate per harness in `openApps(rates:)` and the expanded Dynamic Island drawer (`tok/s · $X.XX/hr`).
+
 ## [2.5.4] — 2026-12-15
 
 ### Fixed

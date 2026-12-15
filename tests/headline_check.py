@@ -1370,6 +1370,18 @@ do {
     check(islandState.cost == "$0.11/hr", "IslandState parses cost segment")
     check(islandState.streaming == true && islandState.apps.count == 3, "IslandState maps active/running apps")
     check(islandState.apps[0].detail == "214 tok/s" && islandState.apps[2].detail == "idle", "IslandState formats streaming vs idle detail")
+    // Per-harness $/hr split in NotchIslandController.state(from:)
+    var splitDisplay = islandDisplay
+    splitDisplay.openApps = [
+        ["name": "Factory Droid", "running": true, "streaming": true, "tokPerSec": 145.0, "perHour": 0.42],
+        ["name": "Antigravity", "running": true, "streaming": true, "tokPerSec": 53.0, "perHour": 0.0],
+        ["name": "Codex", "running": true, "streaming": false, "tokPerSec": 0.0, "perHour": 0.0],
+    ]
+    let splitState = NotchIslandController.state(from: splitDisplay)
+    check(splitState.apps.count == 3, "split state keeps all 3 active apps")
+    check(splitState.apps[0].detail == "145 tok/s · $0.42/hr", "per-harness $/hr shown when live spend >= $0.005/hr")
+    check(splitState.apps[1].detail == "53 tok/s", "zero-spend harness omits $/hr")
+    check(splitState.apps[2].detail == "idle", "non-streaming harness stays idle")
 
     for appName in ["Antigravity", "Factory", "Codex", "Claude", "Cursor", "Hermes", "Grok Bot", "Gemini"] {
         check(NotchIslandView.resolvedIcon(for: appName) != nil, "Bundled Dynamic Island icon resolves for \(appName)")

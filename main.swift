@@ -6556,15 +6556,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let running = NSWorkspace.shared.runningApplications
         for spec in Self.openAppSpecs {
             let isRunning = running.contains { $0.bundleIdentifier == spec.bundleID }
-            var liveTokens = 0.0, liveOut = 0.0, todayTokens = 0.0, todaySpend = 0.0
+            var liveTokens = 0.0, liveOut = 0.0, liveSpend = 0.0, todayTokens = 0.0, todaySpend = 0.0
             for name in spec.linked {
-                if let t = rates.totals.groups[name] { liveTokens += t.tokens; liveOut += t.completion }
+                if let t = rates.totals.groups[name] { liveTokens += t.tokens; liveOut += t.completion; liveSpend += t.spend }
                 if let st = rec?.bySource?[name] { todayTokens += st.t; todaySpend += st.s }
             }
             out.append(["name": spec.name,
                         "running": isRunning,
                         "streaming": liveTokens / window.span > 0,
                         "tokPerSec": liveOut / window.span,
+                        "perHour": liveSpend / window.span * 3600,
                         "todayTokens": todayTokens,
                         "todaySpend": todaySpend,
                         "trackingMode": spec.mode,
@@ -6580,6 +6581,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         "running": false,
                         "streaming": true,
                         "tokPerSec": totals.completion / window.span,
+                        "perHour": totals.spend / window.span * 3600,
                         "todayTokens": st?.t ?? 0,
                         "todaySpend": st?.s ?? 0,
                         "trackingMode": "proxy",
@@ -9444,7 +9446,15 @@ final class NotchIslandController: NSObject, NSWindowDelegate {
             let nm = raw.components(separatedBy: " · ").first ?? raw
             let st = (a["streaming"] as? Bool) == true
             let tps = (a["tokPerSec"] as? Double) ?? 0
-            let det = st && tps > 0 ? "\(fmt(tps)) tok/s" : "idle"
+            let ph = (a["perHour"] as? Double) ?? 0
+            let det: String
+            if st && tps > 0 {
+                det = ph >= 0.005 ? "\(fmt(tps)) tok/s · \(money(ph))/hr" : "\(fmt(tps)) tok/s"
+            } else if st && ph >= 0.005 {
+                det = "\(money(ph))/hr"
+            } else {
+                det = "idle"
+            }
             return IslandState.AppRow(name: nm, streaming: st, detail: det)
         }
         return IslandState(speed: parts.first ?? d.rateText,
