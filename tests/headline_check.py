@@ -291,7 +291,7 @@ withApp { app in
     app.litellm.replay([], at: stale)
     app.popoverOpen = true
     let waiting = tick(app, at: stale, uptime: 11)
-    check(app.item.button?.title == "waiting" && app.headlineEMA == 0, "stale window clears headline")
+    check(app.item.button?.title.hasSuffix("idle") == true && app.headlineEMA == 0, "stale window clears headline to idle once connected")
     check(!waiting.window.hasRecentLogs && waiting.summary.contains("waiting"), "no stale summary rate")
     check(statusStrip(app).label.stringValue.hasSuffix("polled 0s ago"), "HTTP works with an expired log window")
 }
@@ -370,7 +370,7 @@ withApp { app in
     let reconnected = clock.addingTimeInterval(31)
     app.litellm.replay([], at: reconnected)
     tick(app, at: reconnected, uptime: 41)
-    check(app.item.button?.title == "waiting", "end of grace must not revive pre-wake rates")
+    check(app.item.button?.title.hasSuffix("idle") == true, "end of grace transitions to idle once reconnected without reviving pre-wake rates")
     check(statusStrip(app).label.stringValue.hasSuffix("polled 0s ago"), "open status transitions from waking")
     let end = reconnected.addingTimeInterval(2)
     app.litellm.replay([row("new", end: end, duration: 2, output: 6_000)], at: end)

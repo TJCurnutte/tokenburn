@@ -970,28 +970,22 @@ enum AutoUpdater {
                 NSApp.activate(ignoringOtherApps: true)
                 let a = NSAlert()
                 a.messageText = "TokenBurn \(displayVer) is available"
-                if canWriteBundleInPlace {
-                    a.informativeText = "You're currently running v\(curVer). Download and relaunch into \(displayVer) now?"
-                    a.addButton(withTitle: "Update & Relaunch")
-                    a.addButton(withTitle: "Later")
-                    if a.runModal() == .alertFirstButtonReturn {
-                        DispatchQueue.global(qos: .userInitiated).async {
-                            self.downloadAndInstall(zipURL: zipURL, expectedSHA: remoteSHA.lowercased(), bundlePath: bundlePath, interactive: true)
-                        }
+                a.informativeText = "You're currently running v\(curVer). Download and relaunch into \(displayVer) now?"
+                a.addButton(withTitle: "Update & Relaunch")
+                a.addButton(withTitle: "Later")
+                if a.runModal() == .alertFirstButtonReturn {
+                    let targetBundle: String
+                    if canWriteBundleInPlace {
+                        targetBundle = bundlePath
                     } else {
-                        self.lock.lock()
-                        if remoteBuild > 0 { self.dismissedBuild = remoteBuild }
-                        self.isUpdating = false
-                        self.lock.unlock()
+                        let userApps = Config.homeDir + "/Applications"
+                        try? FileManager.default.createDirectory(atPath: userApps, withIntermediateDirectories: true)
+                        targetBundle = userApps + "/TokenBurn.app"
+                    }
+                    DispatchQueue.global(qos: .userInitiated).async {
+                        self.downloadAndInstall(zipURL: zipURL, expectedSHA: remoteSHA.lowercased(), bundlePath: targetBundle, interactive: true)
                     }
                 } else {
-                    a.informativeText = "You're running v\(curVer), and TokenBurn.app is in a read-only location. Run `brew upgrade --cask tokenburn` in Terminal or open GitHub Releases to update."
-                    a.addButton(withTitle: "Open GitHub Release")
-                    a.addButton(withTitle: "Later")
-                    if a.runModal() == .alertFirstButtonReturn,
-                       let rel = URL(string: "https://github.com/TJCurnutte/tokenburn/releases/latest") {
-                        NSWorkspace.shared.open(rel)
-                    }
                     self.lock.lock()
                     if remoteBuild > 0 { self.dismissedBuild = remoteBuild }
                     self.isUpdating = false
@@ -1012,7 +1006,10 @@ enum AutoUpdater {
             }
             guard let http = resp as? HTTPURLResponse, http.statusCode == 200,
                   let finalURL = http.url, isAllowedDownloadURL(finalURL),
-                  let tmpFile else { return }
+                  let tmpFile else {
+                if interactive { showAlert(title: "Update download failed", body: "Could not download the latest TokenBurn release from GitHub. Try again or run the 1-line installer in Terminal.") }
+                return
+            }
             let fm = FileManager.default
             let workDir = fm.temporaryDirectory.appendingPathComponent("tokenburn-update-\(UUID().uuidString)", isDirectory: true)
             defer { try? fm.removeItem(at: workDir) }
@@ -1053,12 +1050,16 @@ enum AutoUpdater {
                 if fm.fileExists(atPath: bakPath) {
                     try fm.removeItem(atPath: bakPath)
                 }
-                try fm.moveItem(atPath: bundlePath, toPath: bakPath)
+                let hadExisting = fm.fileExists(atPath: bundlePath)
+                if hadExisting {
+                    try fm.moveItem(atPath: bundlePath, toPath: bakPath)
+                }
                 do {
                     try fm.moveItem(atPath: newApp.path, toPath: bundlePath)
-                    try? fm.removeItem(atPath: bakPath)
+                    if hadExisting { try? fm.removeItem(atPath: bakPath) }
                 } catch {
-                    try? fm.moveItem(atPath: bakPath, toPath: bundlePath)
+                    if hadExisting { try? fm.moveItem(atPath: bakPath, toPath: bundlePath) }
+                    if interactive { showAlert(title: "Update install failed", body: "Could not replace TokenBurn.app: \(error.localizedDescription)") }
                     return
                 }
                 try? fm.removeItem(at: workDir)
@@ -2093,8 +2094,10 @@ final class AntigravitySource {
 
     /// Queue-confined: dbFileName -> max step idx credited (or decided-skipped).
     private var watermark: [String: Int64] = [:]
-    /// Queue-confined: DBs whose (mtime, size) have not changed since their last clean scan.
+    /// Queue-confined: DBs whose (max(dbMtime, walMtime), dbSize + walSize) have not changed since their last clean scan.
     private var clean: [String: (mtime: Date, size: Int)] = [:]
+    /// Queue-confined: true once the initial startup live-window seed pass has run.
+    private var didSeedLiveWindow = false
     /// Queue-confined: model enum -> resolved model id. Seeded with the enums verified
     /// against live Antigravity telemetry; gen_metadata rows carrying both the enum
     /// (f1.f3) and a name (f1.f19 / normalized f1.f21) extend it at scan time. The
@@ -2172,19 +2175,32 @@ final class AntigravitySource {
 
     private func scan() {   // queue-confined
         guard let names = try? FileManager.default.contentsOfDirectory(atPath: Self.dir)
-            .filter({ $0.hasSuffix(".db") }) else { return }
+            .filter({ $0.hasSuffix(".db") }) else {
+            DispatchQueue.main.async { [weak self] in self?.lastScan = Date() }
+            return
+        }
+        let seedLive = !didSeedLiveWindow
+        didSeedLiveWindow = true
+        let now = Date()
         var freshReqs: [Req] = []
+        var seededReqs: [Req] = []
         var newClean: [String: (mtime: Date, size: Int)] = [:]
         var failed = 0
         for name in names.sorted() {
             let path = Self.dir + "/" + name
             guard let attrs = try? FileManager.default.attributesOfItem(atPath: path),
-                  let mtime = attrs[.modificationDate] as? Date,
-                  let size = (attrs[.size] as? NSNumber)?.intValue else { continue }
+                  let dbMtime = attrs[.modificationDate] as? Date,
+                  let dbSize = (attrs[.size] as? NSNumber)?.intValue else { continue }
+            let walAttrs = try? FileManager.default.attributesOfItem(atPath: path + "-wal")
+            let walMtime = (walAttrs?[.modificationDate] as? Date) ?? .distantPast
+            let walSize = (walAttrs?[.size] as? NSNumber)?.intValue ?? 0
+            let mtime = max(dbMtime, walMtime)
+            let size = dbSize + walSize
             if let c = clean[name], c.mtime == mtime, c.size == size { continue }
-            switch scanOne(name, path) {
-            case .ok(let steps, let maxIdx):
+            switch scanOne(name, path, seedRecent: seedLive && now.timeIntervalSince(mtime) < Config.maxLogAge) {
+            case .ok(let steps, let seeded, let maxIdx):
                 freshReqs.append(contentsOf: steps)
+                seededReqs.append(contentsOf: seeded)
                 if let maxIdx { watermark[name] = max(maxIdx, watermark[name] ?? 0) }
                 newClean[name] = (mtime: mtime, size: size)
                 clean[name] = (mtime: mtime, size: size)   // queue-confined like the reader below
@@ -2192,9 +2208,16 @@ final class AntigravitySource {
                 failed += 1   // leave out of `clean`: retry next scan regardless of mtime
             }
         }
-        guard !freshReqs.isEmpty || !newClean.isEmpty || failed > 0 else { return }
+        if !freshReqs.isEmpty || !newClean.isEmpty {
+            persistWatermark()
+        }
+        guard !freshReqs.isEmpty || !seededReqs.isEmpty || !newClean.isEmpty || failed > 0 || seedLive else { return }
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
+            for r in seededReqs {
+                self.reqs.append(r)
+                if r.end > (self.newestEnd ?? .distantPast) { self.newestEnd = r.end }
+            }
             for r in freshReqs {
                 self.reqs.append(r)
                 self.stepCount += 1
@@ -2204,17 +2227,17 @@ final class AntigravitySource {
             self.lastScan = Date()
             self.lastIssue = failed > 0 ? "\(failed) conversation DB(s) unreadable this scan" : nil
             self.prune()
-            self.persistWatermark()
         }
     }
 
     private enum ScanOutcome {
-        case ok(reqs: [Req], maxIdx: Int64?)
+        case ok(reqs: [Req], seeded: [Req], maxIdx: Int64?)
         case dirty
     }
 
-    private func scanOne(_ name: String, _ path: String) -> ScanOutcome {
+    private func scanOne(_ name: String, _ path: String, seedRecent: Bool = false) -> ScanOutcome {
         let from = watermark[name] ?? 0
+        let queryFrom: Int64 = (seedRecent && from > 0) ? max(0, from - 64) : from
         var db: OpaquePointer?
         guard sqlite3_open_v2(path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK, let db else {
             let rc = sqlite3_errcode(db)
@@ -2224,8 +2247,8 @@ final class AntigravitySource {
         }
         sqlite3_busy_timeout(db, 500)
         defer { sqlite3_close(db) }
-        // steps (new rows only), parsed in one pass; `idx` is assigned monotonically
-        // with insert time, so a max-idx watermark only skips rows already decided.
+        // steps (new rows only, plus a small already-watermarked tail on startup to seed
+        // the 10-min live window without re-crediting HistoryStore).
         var stmt: OpaquePointer?
         guard sqlite3_prepare_v2(db, "SELECT idx, metadata FROM steps WHERE idx > ? AND metadata IS NOT NULL", -1, &stmt, nil) == SQLITE_OK else {
             sqlite3_finalize(stmt)
@@ -2234,8 +2257,9 @@ final class AntigravitySource {
             return .dirty
         }
         defer { sqlite3_finalize(stmt) }
-        sqlite3_bind_int64(stmt, 1, from)
+        sqlite3_bind_int64(stmt, 1, queryFrom)
         let cutoff = Date().addingTimeInterval(-Self.scanWindow).timeIntervalSince1970
+        let liveSeedCutoff = Date().addingTimeInterval(-Config.maxLogAge).timeIntervalSince1970
         // Tolerate small clock skew in the step's own start stamp: a step claimed to
         // start slightly ahead of this wall clock is still credited (its watermark has
         // already advanced), only absurd future stamps are dropped.
@@ -2243,6 +2267,7 @@ final class AntigravitySource {
         var maxIdx: Int64?
         var genIdxNeeded = Set<Int64>()
         struct ParsedStep {
+            var idx: Int64
             var start: TimeInterval
             var end: TimeInterval      // resolved: start + max(0.5, field6 - field1)
             var prompt: Double         // fresh input + cache-read
@@ -2260,10 +2285,11 @@ final class AntigravitySource {
                 guard let blob = sqlite3_column_blob(stmt, 1) else { continue }
                 let data = Data(bytes: blob, count: Int(sqlite3_column_bytes(stmt, 1)))
                 guard let step = Self.step(data) else { continue }
-                guard step.start >= cutoff, step.start <= nowEpoch else { continue }
+                let minCutoff = idx <= from ? liveSeedCutoff : cutoff
+                guard step.start >= minCutoff, step.start <= nowEpoch else { continue }
                 if let gi = step.genIdx, gi > 0 { genIdxNeeded.insert(Int64(gi)) }
                 let end = step.start + (step.end.map { max(0.5, $0 - step.start) } ?? 0.5)
-                parsed.append(ParsedStep(start: step.start, end: end,
+                parsed.append(ParsedStep(idx: idx, start: step.start, end: end,
                                          prompt: Double(step.freshIn &+ step.cacheRead),
                                          cached: Double(step.cacheRead),
                                          completion: Double(step.output),
@@ -2310,16 +2336,19 @@ final class AntigravitySource {
                 sqlite3_finalize(gstmt)
             }
         }
-        let reqs = parsed.map { s -> Req in
+        var freshReqs: [Req] = []
+        var seededReqs: [Req] = []
+        for s in parsed {
             let model = s.genIdx.flatMap { names[Int64($0)] }
                 ?? enumModels[s.modelEnum]
                 ?? Self.fallbackModel(s.modelEnum)
             let start = Date(timeIntervalSince1970: s.start)
-            return Req(start: start, end: start.addingTimeInterval(s.end - s.start), genStart: start,
-                       prompt: s.prompt, completion: s.completion, cached: s.cached, spend: 0,
-                       source: Self.sourceName, model: model)
+            let req = Req(start: start, end: start.addingTimeInterval(s.end - s.start), genStart: start,
+                          prompt: s.prompt, completion: s.completion, cached: s.cached, spend: 0,
+                          source: Self.sourceName, model: model)
+            if s.idx <= from { seededReqs.append(req) } else { freshReqs.append(req) }
         }
-        return .ok(reqs: reqs, maxIdx: maxIdx)
+        return .ok(reqs: freshReqs, seeded: seededReqs, maxIdx: maxIdx)
     }
 
     /// One cheap READWRITE pass lets SQLite (re)build the shared-memory WAL index —
@@ -6660,10 +6689,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         RunLoop.main.add(t3, forMode: .common)
         historyScanTimer = t3
-        // 10s local-scan cadence: (mtime, size) caching keeps idle ticks near-free, so
-        // active local tools (Factory sessions, Codex threads, Claude Code transcripts)
-        // surface in the live pill within ~10s of their usage.
-        let t4 = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
+        // 3s local-scan cadence: WAL-aware (mtime, size) caching keeps idle ticks near-free,
+        // so active local tools (Antigravity, Factory sessions, Codex threads, Claude Code)
+        // surface in the live pill within ~3s of their usage.
+        let t4 = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
+            self?.antigravity.scanIfNeeded()
             self?.localAgents.scanIfNeeded()
         }
         RunLoop.main.add(t4, forMode: .common)
@@ -7101,17 +7131,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         let offline = isOffline(at: now)
+        let hasPolled = isLocalOnlyMode
+            ? (antigravity.lastScan != nil || localAgents.lastScan != nil)
+            : (litellm.lastSuccess != nil)
         let candidate: BarState
         if window.warmingUp { candidate = .waiting }
         else if offline && headlineEMA < Config.streamBarFloor { candidate = .offline }
-        else if !window.hasRecentLogs { candidate = .waiting }
+        else if !window.hasRecentLogs { candidate = hasPolled ? .idle : .waiting }
         else if headlineEMA >= Config.streamBarFloor { candidate = .streaming }
         else if avg5 >= Config.streamBarFloor { candidate = .average }
         else { candidate = .idle }
         if candidate == barState {
             pendingState = nil
         } else if candidate == .streaming || candidate == .offline || candidate == .waiting
-                    || barState == .offline || barState == .waiting {
+                    || barState == .offline || barState == .waiting || !window.hasRecentLogs {
             barState = candidate; pendingState = nil
         } else if candidate == pendingState {
             if uptime - pendingSince >= 0.9 { barState = candidate; pendingState = nil }

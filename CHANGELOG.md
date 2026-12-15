@@ -2,6 +2,13 @@
 
 All notable changes to TokenBurn are documented in this file.
 
+## [2.6.2] — 2026-12-15
+
+### Fixed
+- **Live Local Tracking & WAL-Aware Antigravity Scanning:** `AntigravitySource` now tracks SQLite `-wal` mtime/size changes alongside `.db` files, scans every 3 seconds alongside local harnesses, and seeds the 10-minute live window across relaunches without double-crediting daily history.
+- **No More Stuck `"waiting"` State:** Once LiteLLM has polled or local scanners have completed their first pass, TokenBurn transitions cleanly to `idle` instead of staying stuck on `waiting` when 0 tokens are burning.
+- **Universal `Update & Relaunch` Pop-Up:** Always offers **Update & Relaunch** / **Later** when a newer version is available — automatically falling back to `~/Applications/TokenBurn.app` if `/Applications` isn't writable in place (e.g. managed work Macs) and surfacing a clear alert if a download fails.
+
 ## [2.6.1] — 2026-12-15
 
 ### Changed
