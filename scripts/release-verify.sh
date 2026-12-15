@@ -35,6 +35,7 @@ grep -q "<span>v$EXPECTED_VER</span>" site/index.html || die "site/index.html fi
 grep -q "Current version: $EXPECTED_VER" site/index.md || die "site/index.md != $EXPECTED_VER"
 grep -q "v$EXPECTED_VER," site/llms.txt || die "site/llms.txt != v$EXPECTED_VER"
 grep -q "badge/version-$EXPECTED_VER-blue" README.md || die "README.md badge != $EXPECTED_VER"
+python3 scripts/release-notes.py "$EXPECTED_VER" >/dev/null || die "CHANGELOG.md missing structured release notes for $EXPECTED_VER"
 pass "Version stamps aligned at v$EXPECTED_VER"
 
 if [ -f "$ZIP" ] && [ -f "$SHA" ]; then

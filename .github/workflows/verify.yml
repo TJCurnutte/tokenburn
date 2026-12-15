@@ -57,16 +57,28 @@ jobs:
           HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
         run: |
           TAG="${GITHUB_REF_NAME}"
+          VER="${TAG#v}"
+          REL_TITLE="$(python3 scripts/release-notes.py "$VER" --title)"
           if gh release view "$TAG" --json assets -q '.assets[].name' 2>/dev/null | grep -qx 'TokenBurn.zip'; then
             echo "Release $TAG already contains pre-verified TokenBurn.zip; preserving SHA-256 parity with Homebrew tap and site."
+            SHA="$(gh release download "$TAG" -p 'TokenBurn.zip.sha256' -O - 2>/dev/null | awk '{print $1}' || true)"
+            if [ -n "$SHA" ]; then
+              python3 scripts/release-notes.py "$VER" --sha "$SHA" > /tmp/release-notes.md
+            else
+              python3 scripts/release-notes.py "$VER" > /tmp/release-notes.md
+            fi
+            gh release edit "$TAG" --title "$REL_TITLE" --notes-file /tmp/release-notes.md
           else
             mkdir -p /tmp/tb-ci-out
             TOKENBURN_APP_OUT=/tmp/tb-ci-out/TokenBurn.app ./build.sh --package-only
+            SHA="$(awk '{print $1}' site/downloads/TokenBurn.zip.sha256)"
+            python3 scripts/release-notes.py "$VER" --sha "$SHA" > /tmp/release-notes.md
             if gh release view "$TAG" >/dev/null 2>&1; then
               gh release upload "$TAG" site/downloads/TokenBurn.zip site/downloads/TokenBurn.zip.sha256 site/downloads/version.json --clobber
+              gh release edit "$TAG" --title "$REL_TITLE" --notes-file /tmp/release-notes.md
             else
               gh release create "$TAG" site/downloads/TokenBurn.zip site/downloads/TokenBurn.zip.sha256 site/downloads/version.json \
-                --title "TokenBurn $TAG" --generate-notes
+                --title "$REL_TITLE" --notes-file /tmp/release-notes.md
             fi
           fi
           if [ -n "$HOMEBREW_TAP_TOKEN" ]; then
