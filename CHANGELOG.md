@@ -2,6 +2,16 @@
 
 All notable changes to TokenBurn are documented in this file.
 
+## [2.5.1] — 2026-12-14
+
+### Added
+- **Direct API Key Paste & Full `⌘V` Menu Support in `Prefs…`:** Added an `NSSecureTextField` to paste `sk-...` keys directly inside Preferences (atomically saved `0600` to `~/.config/tokenburn/.env`), installed standard `Edit`/`Window`/`App` key equivalents (`⌘V`, `⌘C`, `⌘X`, `⌘A`, `⌘Z`, `⌘W`, `⌘,`, `⌘D`, `⌘Q`) under `LSUIElement`, added first-launch unconfigured UI auto-open, clickable error status strip, and graceful second-launch UI surfacing via `flock`.
+- **Hardened Launch & Periodic `AutoUpdater`:** HTTPS + host-allowlisted `version.json` & `zip` verification, in-process `CryptoKit.SHA256` checksum check, `CFBundleIdentifier` + `codesign --verify --deep --strict` validation, quarantine `xattr` stripping, App Translocation & symlink guards, synchronous history flush, and PID-wait relaunch.
+
+### Fixed
+- **Zero-Leak `ProxyScope.mine` & Proxy Deduplication:** Resolved `/key/info` before initial `/spend/logs/ui` and `/user/daily/activity` polls when `Mine only` scope is active, scoped `fetchDay()` backfills by `user_id`, normalized `localhost`/`127.0.0.1` + port proxy deduplication across Claude Code, Factory Droid, and Codex (`config.toml`), and supported `metadata.user_agent` attribution + Windows CRLF `.env` files.
+- **Loopback CSRF, Multi-Monitor Island & Hermetic Isolation:** Upgraded `/api/mode` on `127.0.0.1:48321` to `POST` with per-launch `X-TokenBurn-Token` CSRF + `Sec-Fetch-Site` validation and idle socket timeouts, clamped Dynamic Island across external monitor disconnects, tore down closed `WKWebView` background pollers, isolated `HistoryStore` & `Config.defaults` under `TOKENBURN_HOME`, and moved GitHub CI to Universal builds on `macos-latest`.
+
 ## [2.5] — 2026-12-14
 
 ### Added

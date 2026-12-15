@@ -8,13 +8,15 @@ on:
 
 jobs:
   verify-macos:
-    runs-on: macos-14
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Compile TokenBurn (Swift 5, macOS 13+)
+      - name: Compile Universal TokenBurn (arm64 + x86_64, Swift 5, macOS 13+)
         run: |
-          swiftc -O -swift-version 5 -target arm64-apple-macos13.0 -o /tmp/TokenBurn main.swift
+          swiftc -O -swift-version 5 -target arm64-apple-macos13.0 -o /tmp/TokenBurn.arm64 main.swift
+          swiftc -O -swift-version 5 -target x86_64-apple-macos13.0 -o /tmp/TokenBurn.x86_64 main.swift
+          lipo -create -output /tmp/TokenBurn /tmp/TokenBurn.arm64 /tmp/TokenBurn.x86_64
 
       - name: Smoke-test offscreen popover & dashboard renders
         run: |
@@ -25,11 +27,12 @@ jobs:
             test -s "/tmp/dash-$theme.html"
           done
 
-      - name: Run offline verification suites
+      - name: Run offline & virtual-environment verification suites
         run: |
           python3 tests/ab_fixture_check.py
           python3 tests/replay_check.py --check
           python3 tests/headline_check.py
+          TOKENBURN_BIN=/tmp/TokenBurn python3 tests/virtual_env_matrix.py
 
       - name: Verify release stamps & zip integrity
         run: |

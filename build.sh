@@ -6,12 +6,14 @@
 #   build.sh --no-launch    build and codesign only, do not relaunch
 #   build.sh --launch-only  relaunch the existing build without rebuilding
 #   build.sh --release      build, zip, checksum, stamp site versions, then relaunch
+#   build.sh --package-only build, zip, checksum, stamp site versions without relaunching
 #   build.sh --status       show build/run state and exit
 set -eu
 cd "$(dirname "$0")"
 
 SRC=main.swift
-APP="$HOME/Applications/TokenBurn.app"
+DEFAULT_APP="$HOME/Applications/TokenBurn.app"
+APP="${TOKENBURN_APP_OUT:-$DEFAULT_APP}"
 BAK="$APP.bak"
 BIN="$APP/Contents/MacOS/TokenBurn"
 TMPOUT="$APP/Contents/MacOS/.TokenBurn.tmp.$$"
@@ -109,8 +111,8 @@ do_build() {
   <key>CFBundleIdentifier</key><string>local.tokenburn</string>
   <key>CFBundleExecutable</key><string>TokenBurn</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>2.5</string>
-  <key>CFBundleVersion</key><string>20</string>
+  <key>CFBundleShortVersionString</key><string>2.5.1</string>
+  <key>CFBundleVersion</key><string>21</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>LSUIElement</key><true/>
@@ -126,7 +128,9 @@ EOF
   fi
   SIGN_ID="${TOKENBURN_SIGN_IDENTITY:--}"
   codesign --force --sign "$SIGN_ID" "$APP"
-  stop_running
+  if [ "$APP" = "$DEFAULT_APP" ]; then
+    stop_running
+  fi
   echo "Built $APP"
 }
 
@@ -137,6 +141,7 @@ do_release() {
   echo "Running offline verification suites..."
   python3 tests/ab_fixture_check.py >/dev/null || die "tests/ab_fixture_check.py failed"
   python3 tests/replay_check.py --check >/dev/null || die "tests/replay_check.py --check failed"
+  python3 tests/headline_check.py >/dev/null || die "tests/headline_check.py failed"
   do_build
   echo "Zipping and stamping..."
   mkdir -p site/downloads
@@ -174,10 +179,13 @@ do_release() {
   grep -q "v$VERSION," site/llms.txt || die "release stamp missed: llms.txt version"
   grep -q "badge/version-$VERSION-blue" README.md || die "release stamp missed: README.md version badge"
   echo "Release artifacts:"
-  echo "  $ZIP (+ .sha256)"
+  echo "  $ZIP (+ .sha256 + version.json)"
   echo "  site/index.html, site/sitemap.xml, site/index.md, site/llms.txt, README.md stamped v$VERSION ($TODAY)"
+  ./scripts/release-verify.sh || die "scripts/release-verify.sh failed"
+  TOKENBURN_BIN="$BIN" python3 tests/virtual_env_matrix.py >/dev/null || die "tests/virtual_env_matrix.py failed"
+  echo "Verified release-verify.sh + virtual_env_matrix.py"
   # do_build already stopped the running instance; bring the fresh build back up unless --package-only.
-  if [ "${1:-}" != "--package-only" ]; then
+  if [ "${1:-}" != "--package-only" ] && [ "$APP" = "$DEFAULT_APP" ]; then
     open "$APP"
     wait_for_launch
   fi
@@ -241,6 +249,6 @@ case "${1:-}" in
     wait_for_launch
     ;;
   *)
-    die "unknown flag: $1 (usage: build.sh [--no-launch | --launch-only | --release | --status])"
+    die "unknown flag: $1 (usage: build.sh [--no-launch | --launch-only | --release | --package-only | --status])"
     ;;
 esac

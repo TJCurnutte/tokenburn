@@ -1,39 +1,33 @@
 # TokenBurn
 
-> 1 macOS menu bar app that shows LiteLLM token usage, virtual-key budgets, and burn rate live. Free, open source (MIT License), one Swift file. Every entry below links to the real thing.
+> Native macOS menu bar & Floating Dynamic Island app that shows live LiteLLM and local AI harness token usage (`tok/s`), virtual-key budgets, and burn rate (`$/hr`). Universal (`arm64` + `x86_64`, macOS 13+), free, open source (MIT License), one Swift file.
 
 ## Overview
 
-- [TokenBurn](https://tokenburn.neural-forge.io/): live tok/s and $/hr in the status bar; switch 1D, 1W, 1M, or 1Y in place with a stacked bar chart, virtual-key budget bar, open apps, and top models.
-- [Markdown twin](https://tokenburn.neural-forge.io/index.md): this page as clean markdown for agents.
-- [Source code](https://github.com/TJCurnutte/tokenburn): `main.swift` (the whole app), `build.sh`, `LICENSE` (MIT), `CHANGELOG.md`, offline test suite.
+- [TokenBurn](https://tokenburn.neural-forge.io/): live output `tok/s` and `$/hr` across a Floating Dynamic Island, Menu Bar Pill & Popover (`1D / 1W / 1M / 1Y`), and Native Expanded App (`⌘D`).
+- [Markdown twin](https://tokenburn.neural-forge.io/index.md): full page and FAQ in clean markdown for agents.
+- [Source code](https://github.com/TJCurnutte/tokenburn): `main.swift` (the whole app), `build.sh`, `LICENSE` (MIT), `CHANGELOG.md`, offline & virtual-env test suites.
 
 ## Get it
 
-- [Download TokenBurn](https://tokenburn.neural-forge.io/downloads/TokenBurn.zip): v2.5, zipped app bundle.
+- [Download TokenBurn](https://tokenburn.neural-forge.io/downloads/TokenBurn.zip): v2.5.1, Universal macOS 13+ zipped app bundle (`arm64` + `x86_64`).
 - [SHA-256](https://tokenburn.neural-forge.io/downloads/TokenBurn.zip.sha256): verify the download before opening.
+- [Version manifest](https://tokenburn.neural-forge.io/downloads/version.json): machine-readable release version, build number, and SHA-256 checksum.
 - [Build from source](https://github.com/TJCurnutte/tokenburn#build-from-source): clone, then `./build.sh`.
 
 ## Features
 
-- [Live tok/s and $/hr](https://tokenburn.neural-forge.io/#features): generated tok/s and live cost-per-hour in the status bar, updated every second.
-- [Color-coded burn tiers](https://tokenburn.neural-forge.io/#features): the $/hr pill shifts from default ink under $1/hr to amber from $1 to $5/hr to red at $5/hr or above.
-- [Tokens burned & key budgets](https://tokenburn.neural-forge.io/#features): switch 1D, 1W, 1M, or 1Y in place with a CoreGraphics stacked bar chart (Proxy + Local) and automatic `/key/info` budget & RPM/TPM headroom.
-- [Open & Live apps](https://tokenburn.neural-forge.io/#features): live status chips for running AI apps (Antigravity, Factory, Grok Bot, Vilya, Cursor, Codex, Claude, Ollama, plus custom `apps.json` rules) and active proxy streams.
-- [Top 5 models](https://tokenburn.neural-forge.io/#features): the most used models for the selected period (proportional fill bars in Ember; `Model` / `Tokens` / `Spend` table in LiteLLM themes).
-- [LiteLLM-inspired themes & scope](https://tokenburn.neural-forge.io/#features): Prefs… (⌘,) → Theme (`Ember`, `LiteLLM Dark`, `LiteLLM Light`) and Proxy Scope (`All` or `Mine only`) → Save, with a matching dashboard.
-- [Local dashboard](https://tokenburn.neural-forge.io/#features): Open Dashboard… (⌘D) opens a loopback-only dashboard on 127.0.0.1:48321 comparing Direct API list price vs. actual burned, with all retained apps/models and CSV export.
-- [Local agent tracking](https://tokenburn.neural-forge.io/#features): reads on-device telemetry from AI tools that bypass the proxy (Antigravity, Factory Direct, Codex, Claude Code) and merges it without double-counting LiteLLM traffic.
-- [History](https://tokenburn.neural-forge.io/#features): daily totals stay on your Mac; exports to CSV.
+- [Floating Dynamic Island](https://tokenburn.neural-forge.io/#features): draggable, magnetic snap-to-grid desktop capsule with pulsing active-harness badges, 12-bar sparkline, and expandable drawer.
+- [Menu Bar Pill & Popover](https://tokenburn.neural-forge.io/#features): generated `tok/s` and tier-colored `$/hr` (`<$1` ink, `$1–$5` amber, `$5+` red) with `1D / 1W / 1M / 1Y` stacked Proxy + Local CoreGraphics charts and `/key/info` budget headroom.
+- [True proxy & Direct API cost](https://tokenburn.neural-forge.io/#cost): native `WKWebView` Expanded App (`⌘D`, loopback `127.0.0.1:48321`) comparing actual LiteLLM spend with cache-aware Direct API retail estimates and CSV export.
+- [Zero-config auto-discovery](https://tokenburn.neural-forge.io/#setup): auto-discovers `LITELLM_API_KEY` / `LITELLM_MASTER_KEY` across standard `.env` locations (or paste `sk-...` directly in `Prefs…`), plus local `Antigravity`, `Factory`, `Codex`, and `Claude Code` telemetry without double-counting proxy traffic.
+- [Themes & Proxy Scope](https://tokenburn.neural-forge.io/#setup): `Ember`, `LiteLLM Dark`, and `LiteLLM Light` themes, plus `All` vs `Mine only` (`/key/info` `user_id`) scoping for shared team proxies.
 
 ## FAQ
 
-- [What is TokenBurn?](https://tokenburn.neural-forge.io/#faq): a free, open-source (MIT) macOS menu bar app showing live LiteLLM and local AI app usage.
-- [How do I monitor LiteLLM token usage on macOS?](https://tokenburn.neural-forge.io/#faq): install, click menu bar pill → Prefs… (⌘,), enter your proxy URL, pick your `LITELLM_API_KEY` file, and click Save.
-- [Does TokenBurn collect my data?](https://tokenburn.neural-forge.io/#faq): no — only your configured proxy, local telemetry stays on your Mac.
-- [What does the summary in the menu show?](https://tokenburn.neural-forge.io/#faq): tokens burned across 1D/1W/1M/1Y, CoreGraphics stacked bars, `/key/info` budget headroom, open AI apps, and Top 5 models.
-- [How do I see what my AI agents are costing per hour?](https://tokenburn.neural-forge.io/#faq): the pill color-codes your live $/hr by burn tier — default ink under $1/hr, amber from $1 to $5/hr, red at $5/hr or above.
-- [Does TokenBurn include a local usage dashboard?](https://tokenburn.neural-forge.io/#faq): yes — a loopback-only dashboard on 127.0.0.1:48321 opens from the popover (Open Dashboard…, ⌘D) with open apps, daily charts, all models, and CSV export.
+- [What is TokenBurn?](https://tokenburn.neural-forge.io/index.md#frequently-asked-questions): a free, open-source (MIT) native macOS app for live LiteLLM and local AI harness token usage.
+- [How do I install & open it on macOS 15+?](https://tokenburn.neural-forge.io/#setup): unzip to Applications; on first launch of the ad-hoc signed build, click Done → System Settings → Privacy & Security → Open Anyway (or run `xattr -dr com.apple.quarantine /Applications/TokenBurn.app`), then paste your proxy URL + `sk-...` key in `Prefs… (⌘,)`.
+- [Does TokenBurn collect my data?](https://tokenburn.neural-forge.io/index.md#frequently-asked-questions): zero telemetry or analytics — talks only to your configured LiteLLM proxy plus a SHA-256-verified `version.json` update check (disable via `TOKENBURN_NO_AUTOUPDATE=1`).
 
 ## Disclaimer
 

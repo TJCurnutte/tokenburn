@@ -19,7 +19,7 @@
 <meta name="twitter:description" content="See live tok/s and $/hr across AI harnesses. Free and open source for Mac.">
 <meta name="twitter:image" content="https://tokenburn.neural-forge.io/og.png?v=3">
 <script type="application/ld+json">
-{"@context":"https://schema.org","@type":"SoftwareApplication","name":"TokenBurn","operatingSystem":"macOS 13 or later","applicationCategory":"UtilitiesApplication","softwareVersion":"2.5","dateModified":"2026-12-14","license":"https://opensource.org/licenses/MIT","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"downloadUrl":"https://tokenburn.neural-forge.io/downloads/TokenBurn.zip","codeRepository":"https://github.com/TJCurnutte/tokenburn"}
+{"@context":"https://schema.org","@type":"SoftwareApplication","name":"TokenBurn","operatingSystem":"macOS 13 or later","applicationCategory":"UtilitiesApplication","softwareVersion":"2.5.1","dateModified":"2026-12-15","license":"https://opensource.org/licenses/MIT","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"downloadUrl":"https://tokenburn.neural-forge.io/downloads/TokenBurn.zip","codeRepository":"https://github.com/TJCurnutte/tokenburn"}
 </script>
 <style>
 *{box-sizing:border-box}
@@ -141,7 +141,7 @@ intro.onanimationend=e=>{if(e.animationName==='fade')intro.hidden=true};
 if(new URLSearchParams(location.search).get('skipIntro')!=='1')replay();
 </script>
 <header class="wrap">
-<div class="brand"><img src="tokenburn-glass.png" width="32" height="32" alt="">TokenBurn <span>v2.5</span></div>
+<div class="brand"><img src="tokenburn-glass.png" width="32" height="32" alt="">TokenBurn <span>v2.5.1</span></div>
 <button id="replay"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 10a8.5 8.5 0 1 1 1 7M4 3v7h7"/></svg>Replay intro</button>
 </header>
 <main>
@@ -187,25 +187,25 @@ if(new URLSearchParams(location.search).get('skipIntro')!=='1')replay();
 <dialog class="window" aria-label="TokenBurn demo"><div class="traffic"><button aria-label="Close dashboard"></button><button aria-label="Minimize dashboard"></button><button aria-label="Toggle full size"></button></div><iframe title="Interactive TokenBurn dashboard"></iframe></dialog>
 </div>
 </section>
-<section class="showcase">
+<section class="showcase" id="features">
 <div class="wrap"><h2>Floats where you work</h2>
 <img src="island.png" alt="Dynamic Island with live token rates by harness"></div>
 </section>
-<section class="wrap cost">
+<section class="wrap cost" id="cost">
 <h2>True proxy &amp; API cost</h2>
 <p>Compare actual LiteLLM spend with a cache-aware Direct API estimate.</p>
 <a href="dashboard.png" aria-label="Open the full-resolution dashboard"><img src="dashboard.png" width="2316" height="1614" style="height:auto" alt="One week of TokenBurn usage. $13.66 billed by the proxy and $775.71 estimated for Direct API."></a>
 </section>
-<section class="wrap setup">
-<div><h2>Get started</h2><p>Free &amp; open source · MIT · macOS 13+ · Apple silicon</p></div>
+<section class="wrap setup" id="setup">
+<div><h2>Get started</h2><p>Free &amp; open source · MIT · macOS 13+ · Universal (Apple silicon &amp; Intel)</p></div>
 <div><ol>
 <li>Unzip the download, move TokenBurn to Applications and open it.</li>
-<li>Open Preferences (⌘,). Enter your LiteLLM proxy URL and select the file containing <code>LITELLM_API_KEY</code>.</li>
+<li>Open Preferences (⌘,). Enter your LiteLLM proxy URL and paste your <code>sk-...</code> API key (or pick an existing <code>.env</code> file).</li>
 <li>Click <strong>Test Connection</strong>, then <strong>Save</strong>.</li>
 </ol>
-<p>Version 2.5 is not notarized. If macOS blocks the first launch, review the warning in System Settings → Privacy &amp; Security.</p>
+<p>Version 2.5.1 is not notarized. On first launch, click <strong>Done</strong> on the macOS prompt and allow TokenBurn in <strong>System Settings → Privacy &amp; Security → Open Anyway</strong> (or run <code>xattr -dr com.apple.quarantine /Applications/TokenBurn.app</code>).</p>
 <details><summary>SHA-256 checksum</summary>
-<code id="sha-line">4db76a54189c8c0acbc4555c00ff39ddb813f454fb7c6fa1bad7a99d46ef20e7</code>
+<code id="sha-line">04e87c6ff66bcec38fb3a54be54296528ba0b9eda79ab06d63518d1f50fd7481</code>
 </details></div>
 </section>
 <section class="wrap star" aria-label="Star on GitHub">

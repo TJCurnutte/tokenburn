@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 import WebKit
 import ServiceManagement
 import SQLite3
@@ -7,9 +8,19 @@ import UserNotifications
 // MARK: - Config
 
 enum Config {
+    static let isCLIMode: Bool = CommandLine.arguments.contains("--once")
+        || CommandLine.arguments.contains("--once-fast")
+        || CommandLine.arguments.contains("--export-csv")
+
     static var homeDir: String {
         let env = ProcessInfo.processInfo.environment["TOKENBURN_HOME"] ?? ""
         return env.isEmpty ? NSHomeDirectory() : env
+    }
+    static func expandPath(_ raw: String) -> String {
+        let s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if s == "~" { return homeDir }
+        if s.hasPrefix("~/") { return homeDir + String(s.dropFirst(1)) }
+        return (s as NSString).expandingTildeInPath
     }
     static var appSupportDir: URL {
         if let env = ProcessInfo.processInfo.environment["TOKENBURN_HOME"], !env.isEmpty {
@@ -57,6 +68,18 @@ enum Config {
         get { userIDLock.lock(); defer { userIDLock.unlock() }; return _resolvedKeyAlias }
         set { userIDLock.lock(); _resolvedKeyAlias = newValue; userIDLock.unlock() }
     }
+    private static var _keyInfoResolved = false
+    static var keyInfoResolved: Bool {
+        get { userIDLock.lock(); defer { userIDLock.unlock() }; return _keyInfoResolved }
+        set { userIDLock.lock(); _keyInfoResolved = newValue; userIDLock.unlock() }
+    }
+    static func resetResolvedIdentity() {
+        userIDLock.lock()
+        _resolvedUserID = nil
+        _resolvedKeyAlias = nil
+        _keyInfoResolved = false
+        userIDLock.unlock()
+    }
     static var scopedKeyAlias: String? {
         guard ProxyScope.stored == .mine, let a = resolvedKeyAlias, !a.isEmpty else { return nil }
         return a
@@ -79,8 +102,43 @@ enum Config {
     }
     private static let directProviderHosts: Set<String> = [
         "api.openai.com", "api.anthropic.com", "generativelanguage.googleapis.com",
-        "api.x.ai", "openrouter.ai", "api.deepseek.com"
+        "api.x.ai", "openrouter.ai", "api.deepseek.com", "api.groq.com",
+        "api.together.xyz", "api.fireworks.ai", "api.mistral.ai", "api.perplexity.ai",
+        "api.cerebras.ai", "api.cohere.ai", "opencode.ai"
     ]
+    private static let nonLiteLLMLocalPorts: Set<Int> = [11434, 1234] // Ollama, LM Studio
+    private static func isDirectProviderHost(_ host: String) -> Bool {
+        if directProviderHosts.contains(host) { return true }
+        if host.hasSuffix(".openai.azure.com") || host.hasSuffix(".services.ai.azure.com")
+            || host.hasSuffix(".amazonaws.com") { return true }
+        return false
+    }
+    static func stripProxyEndpointSuffixes(_ raw: String) -> String {
+        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        while s.hasSuffix("/") { s.removeLast() }
+        for suffix in ["/v1/chat/completions", "/chat/completions", "/v1/messages", "/messages", "/v1/responses", "/v1"] {
+            if s.lowercased().hasSuffix(suffix) {
+                s = String(s.dropLast(suffix.count))
+                break
+            }
+        }
+        while s.hasSuffix("/") { s.removeLast() }
+        return s
+    }
+    static func isSameProxyEndpoint(_ rawURL: String, as proxyBase: String = Config.baseURL) -> Bool {
+        let aStr = stripProxyEndpointSuffixes(rawURL)
+        let bStr = stripProxyEndpointSuffixes(proxyBase)
+        guard let a = URLComponents(string: aStr), let b = URLComponents(string: bStr),
+              let ahRaw = a.host?.lowercased(), let bhRaw = b.host?.lowercased() else { return false }
+        func normHost(_ h: String) -> String {
+            (h == "localhost" || h == "127.0.0.1" || h == "::1" || h == "[::1]") ? "loopback" : h
+        }
+        func effPort(_ c: URLComponents) -> Int {
+            if let p = c.port { return p }
+            return (c.scheme?.lowercased() == "https") ? 443 : 80
+        }
+        return normHost(ahRaw) == normHost(bhRaw) && effPort(a) == effPort(b)
+    }
     private static func claudeSettingsProxyURL() -> String? {
         let path = homeDir + "/.claude/settings.json"
         guard let data = FileManager.default.contents(atPath: path),
@@ -90,32 +148,33 @@ enum Config {
         return base
     }
     private static func normalizeProxyCandidate(_ raw: String) -> String? {
-        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !s.isEmpty else { return nil }
-        while s.hasSuffix("/") { s.removeLast() }
-        if s.hasSuffix("/v1") { s = String(s.dropLast(3)) }
-        guard let comps = URLComponents(string: s),
+        let s = stripProxyEndpointSuffixes(raw)
+        guard !s.isEmpty,
+              let comps = URLComponents(string: s),
               let scheme = comps.scheme?.lowercased(), scheme == "http" || scheme == "https",
               let host = comps.host?.lowercased(), !host.isEmpty,
-              !directProviderHosts.contains(host) else { return nil }
+              !isDirectProviderHost(host) else { return nil }
+        if (host == "localhost" || host == "127.0.0.1" || host == "::1" || host == "[::1]"),
+           let port = comps.port, nonLiteLLMLocalPorts.contains(port) {
+            return nil
+        }
         return s
     }
-    static var baseURL: String {
-        let explicit = (defaults.string(forKey: "baseURL") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let envFallback = envValue(["LITELLM_BASE_URL", "LITELLM_PROXY_URL"], from: envFile)
+    private static let baseURLLock = NSLock()
+    private static var cachedBaseURL: (value: String, explicit: String, envPath: String, envMtime: Date?, claudeMtime: Date?)?
+
+    static var autoDetectedBaseURL: String {
+        let envFallback = (envValue(["LITELLM_BASE_URL", "LITELLM_PROXY_URL"], from: envFile)
             ?? ProcessInfo.processInfo.environment["LITELLM_BASE_URL"]
             ?? ProcessInfo.processInfo.environment["LITELLM_PROXY_URL"]
-            ?? ""
-        if !explicit.isEmpty || !envFallback.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            let candidate = !explicit.isEmpty ? explicit : envFallback.trimmingCharacters(in: .whitespacesAndNewlines)
-            var trimmed = candidate
-            while trimmed.hasSuffix("/") { trimmed.removeLast() }
+            ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if !envFallback.isEmpty {
+            let trimmed = stripProxyEndpointSuffixes(envFallback)
             let comps = URLComponents(string: trimmed)
             let ok = (comps?.scheme?.lowercased() == "http" || comps?.scheme?.lowercased() == "https")
                      && !(comps?.host ?? "").isEmpty
-            return ok ? trimmed : defaultBaseURL
+            if ok { return trimmed }
         }
-        // Auto-discover local/team proxy from OPENAI_BASE_URL / ANTHROPIC_BASE_URL or ~/.claude/settings.json
         let proxyCandidates = [
             envValue(["OPENAI_BASE_URL", "ANTHROPIC_BASE_URL"], from: envFile),
             ProcessInfo.processInfo.environment["OPENAI_BASE_URL"],
@@ -128,18 +187,44 @@ enum Config {
         return defaultBaseURL
     }
 
+    static var baseURL: String {
+        let explicit = (defaults.string(forKey: "baseURL") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if !explicit.isEmpty {
+            let trimmed = stripProxyEndpointSuffixes(explicit)
+            let comps = URLComponents(string: trimmed)
+            let ok = (comps?.scheme?.lowercased() == "http" || comps?.scheme?.lowercased() == "https")
+                     && !(comps?.host ?? "").isEmpty
+            return ok ? trimmed : defaultBaseURL
+        }
+        let ef = envFile
+        let envMtime = (try? FileManager.default.attributesOfItem(atPath: ef))?[.modificationDate] as? Date
+        let claudeMtime = (try? FileManager.default.attributesOfItem(atPath: homeDir + "/.claude/settings.json"))?[.modificationDate] as? Date
+        baseURLLock.lock()
+        if let c = cachedBaseURL, c.explicit == explicit, c.envPath == ef, c.envMtime == envMtime, c.claudeMtime == claudeMtime {
+            let val = c.value
+            baseURLLock.unlock()
+            return val
+        }
+        baseURLLock.unlock()
+        let resolved = autoDetectedBaseURL
+        baseURLLock.lock()
+        cachedBaseURL = (resolved, explicit, ef, envMtime, claudeMtime)
+        baseURLLock.unlock()
+        return resolved
+    }
+
     /// Validates a user-entered base URL. Returns the canonical string to store
-    /// (whitespace trimmed, trailing slashes stripped), or nil plus a human-readable
+    /// (whitespace trimmed, trailing slashes and /v1 endpoint suffixes stripped), or nil plus a human-readable
     /// reason. Empty input is valid and canonicalizes to "" — Config.baseURL then
-    /// applies the built-in default. Rejects interior whitespace and control
+    /// applies auto-discovery / built-in default. Rejects interior whitespace and control
     /// characters; requires http/https and a non-empty host. Never logs the value.
     static func validateBaseURL(_ raw: String) -> (url: String?, reason: String?) {
-        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        if s.isEmpty { return ("", nil) }
-        if s.unicodeScalars.contains(where: { $0.properties.isWhitespace || $0.value < 0x20 || $0.value == 0x7F }) {
+        let trimmedInput = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmedInput.isEmpty { return ("", nil) }
+        if trimmedInput.unicodeScalars.contains(where: { $0.properties.isWhitespace || $0.value < 0x20 || $0.value == 0x7F }) {
             return (nil, "Base URL contains whitespace or control characters")
         }
-        while s.hasSuffix("/") { s.removeLast() }   // canonical: never a trailing slash
+        let s = stripProxyEndpointSuffixes(trimmedInput)
         guard let comps = URLComponents(string: s),
               let scheme = comps.scheme?.lowercased(), scheme == "http" || scheme == "https",
               !(comps.host ?? "").isEmpty else {
@@ -164,8 +249,8 @@ enum Config {
            let n = (attrs[.size] as? NSNumber)?.intValue, n > 8_000_000 { return nil }
         guard var text = try? String(contentsOfFile: path, encoding: .utf8) else { return nil }
         if text.hasPrefix("\u{FEFF}") { text = String(text.dropFirst()) }   // UTF-8 BOM breaks hasPrefix
-        for raw in text.split(separator: "\n") {
-            var line = raw.trimmingCharacters(in: .whitespaces)
+        for raw in text.components(separatedBy: .newlines) {
+            var line = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             if line.isEmpty || line.hasPrefix("#") { continue }
             if line.hasPrefix("export ") || line.hasPrefix("export\t") {
                 line = String(line.dropFirst("export ".count)).trimmingCharacters(in: .whitespaces)
@@ -173,22 +258,58 @@ enum Config {
             guard let eq = line.firstIndex(of: "=") else { continue }
             let name = line[..<eq].trimmingCharacters(in: .whitespaces)
             guard names.contains(name) else { continue }
-            var v = String(line[line.index(after: eq)...]).trimmingCharacters(in: .whitespaces)
+            var v = String(line[line.index(after: eq)...]).trimmingCharacters(in: .whitespacesAndNewlines)
             if let q = v.first, q == "\"" || q == "'" {
                 v.removeFirst()
                 if let end = v.firstIndex(of: q) { v = String(v[..<end]) }   // keep only the quoted span
-            } else if let c = v.range(of: " #") {   // unquoted trailing comment
-                v = String(v[..<c.lowerBound]).trimmingCharacters(in: .whitespaces)
+            } else if let c = v.range(of: " #") ?? v.range(of: "\t#") {   // unquoted trailing comment
+                v = String(v[..<c.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
             }
             if !v.isEmpty { return v }
         }
         return nil
     }
 
+    /// Writes or updates `LITELLM_API_KEY` inside `~/.config/tokenburn/.env` with 0700/0600 permissions,
+    /// preserving any other existing lines in that file. Returns the written file path.
+    @discardableResult
+    static func writeAPIKeyToUserEnv(_ rawKey: String) throws -> String {
+        let key = rawKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        let dir = homeDir + "/.config/tokenburn"
+        let path = dir + "/.env"
+        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        var kept: [String] = []
+        if let existing = try? String(contentsOfFile: path, encoding: .utf8) {
+            for raw in existing.components(separatedBy: .newlines) {
+                let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                var check = trimmed
+                if check.hasPrefix("export ") || check.hasPrefix("export\t") {
+                    check = String(check.dropFirst("export ".count)).trimmingCharacters(in: .whitespaces)
+                }
+                if let eq = check.firstIndex(of: "=") {
+                    let name = check[..<eq].trimmingCharacters(in: .whitespaces)
+                    if name == "LITELLM_API_KEY" { continue }
+                }
+                kept.append(raw)
+            }
+            while kept.last?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == true {
+                kept.removeLast()
+            }
+        }
+        let escaped = key.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
+        kept.append("LITELLM_API_KEY=\"\(escaped)\"")
+        let out = kept.joined(separator: "\n") + "\n"
+        try Data(out.utf8).write(to: URL(fileURLWithPath: path), options: .atomic)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: path)
+        invalidateKeyCache()
+        return path
+    }
+
     /// File holding LITELLM_API_KEY=... (the key is read at runtime, never stored by this app).
     static var envFile: String {
         let s = defaults.string(forKey: "envFile") ?? ""
-        if !s.isEmpty { return (s as NSString).expandingTildeInPath }
+        if !s.isEmpty { return expandPath(s) }
         let home = homeDir
         let candidates = [
             home + "/.config/tokenburn/.env",
@@ -229,7 +350,7 @@ enum Config {
     /// Re-read on every use (not cached at launch) so a preference change applies to
     /// the next deep sweep without relaunching.
     static var pageCap: Int {
-        let v = UserDefaults.standard.integer(forKey: "pageCap")
+        let v = Config.defaults.integer(forKey: "pageCap")
         return (1...300).contains(v) ? v : 60
     }
     /// Fast poll fans out to page 2 only when page 1 is full (total_pages > 1), so the
@@ -293,6 +414,9 @@ enum Config {
     /// so off-main callers hop to the main queue; a main-thread caller (Preferences)
     /// clears synchronously so a follow-up forcePoll in the same call re-reads at once.
     static func invalidateKeyCache() {
+        baseURLLock.lock()
+        cachedBaseURL = nil
+        baseURLLock.unlock()
         if Thread.isMainThread {
             cachedKey = nil
         } else {
@@ -344,32 +468,98 @@ enum Config {
 // MARK: - Lightweight Launch Auto-Updater
 
 enum AutoUpdater {
-    private static let manifestURL = URL(string: "https://tokenburn.neural-forge.io/downloads/version.json")!
+    private static let defaultManifestURL = "https://tokenburn.neural-forge.io/downloads/version.json"
+    private static let allowedHosts: Set<String> = [
+        "tokenburn.neural-forge.io", "github.com", "objects.githubusercontent.com"
+    ]
+    private static let lock = NSLock()
+    private static var isUpdating = false
+    private static var periodicTimer: Timer?
+
+    static func isAllowedDownloadURL(_ url: URL) -> Bool {
+        if let testOverride = ProcessInfo.processInfo.environment["TOKENBURN_UPDATE_MANIFEST_URL"],
+           !testOverride.isEmpty,
+           let testHost = URL(string: testOverride)?.host?.lowercased(),
+           (testHost == "127.0.0.1" || testHost == "localhost"),
+           url.host?.lowercased() == testHost {
+            return true
+        }
+        guard url.scheme?.lowercased() == "https",
+              url.user == nil, url.password == nil, url.port == nil,
+              let host = url.host?.lowercased(),
+              allowedHosts.contains(host) else { return false }
+        return true
+    }
+
+    static func isValidSHA256(_ raw: String) -> Bool {
+        let s = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard s.count == 64 else { return false }
+        return s.unicodeScalars.allSatisfy { ($0.value >= 0x30 && $0.value <= 0x39) || ($0.value >= 0x61 && $0.value <= 0x66) }
+    }
 
     static func checkOnLaunchIfNeeded() {
         let env = ProcessInfo.processInfo.environment
-        if env["TOKENBURN_NO_AUTOUPDATE"] == "1" || env["TOKENBURN_HOME"] != nil { return }
-        if CommandLine.arguments.contains("--once") || CommandLine.arguments.contains("--once-fast")
-            || CommandLine.arguments.contains("--export-csv") { return }
+        let testManifest = env["TOKENBURN_UPDATE_MANIFEST_URL"] ?? ""
+        if env["TOKENBURN_NO_AUTOUPDATE"] == "1" { return }
+        if testManifest.isEmpty && (env["TOKENBURN_HOME"] != nil || Config.isCLIMode) { return }
         let bundlePath = Bundle.main.bundlePath
-        guard bundlePath.hasSuffix(".app"), FileManager.default.isWritableFile(atPath: (bundlePath as NSString).deletingLastPathComponent) else { return }
+        guard bundlePath.hasSuffix(".app"),
+              !bundlePath.contains("/AppTranslocation/") else { return }
+        let fm = FileManager.default
+        if ((try? fm.attributesOfItem(atPath: bundlePath))?[.type] as? FileAttributeType) == .typeSymbolicLink {
+            return
+        }
+        guard fm.isWritableFile(atPath: (bundlePath as NSString).deletingLastPathComponent) else { return }
 
+        performCheck(bundlePath: bundlePath, delay: 2.5)
+        if periodicTimer == nil, testManifest.isEmpty {
+            let t = Timer.scheduledTimer(withTimeInterval: 12 * 3600, repeats: true) { _ in
+                performCheck(bundlePath: bundlePath, delay: 0)
+            }
+            RunLoop.main.add(t, forMode: .common)
+            periodicTimer = t
+        }
+    }
+
+    private static func performCheck(bundlePath: String, delay: TimeInterval) {
+        let env = ProcessInfo.processInfo.environment
+        let manifestStr = (env["TOKENBURN_UPDATE_MANIFEST_URL"]?.isEmpty == false)
+            ? env["TOKENBURN_UPDATE_MANIFEST_URL"]!
+            : defaultManifestURL
+        guard let manifestURL = URL(string: manifestStr), isAllowedDownloadURL(manifestURL) else { return }
         let curVer = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0"
         let curBuild = Int((Bundle.main.infoDictionary?["CFBundleVersion"] as? String) ?? "0") ?? 0
 
-        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 2.5) {
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + delay) {
+            lock.lock()
+            if isUpdating { lock.unlock(); return }
+            isUpdating = true
+            lock.unlock()
+
             var req = URLRequest(url: manifestURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 6)
             req.setValue("TokenBurn/\(curVer)", forHTTPHeaderField: "User-Agent")
             URLSession.shared.dataTask(with: req) { data, resp, _ in
-                guard let http = resp as? HTTPURLResponse, http.statusCode == 200, let data,
+                var startedDownload = false
+                defer {
+                    if !startedDownload {
+                        lock.lock(); isUpdating = false; lock.unlock()
+                    }
+                }
+                guard let http = resp as? HTTPURLResponse, http.statusCode == 200,
+                      let finalManifestURL = http.url, isAllowedDownloadURL(finalManifestURL),
+                      let data,
                       let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-                      let remoteVer = obj["version"] as? String,
-                      let remoteBuild = obj["build"] as? Int,
-                      let remoteSHA = obj["sha256"] as? String,
+                      let remoteSHA = obj["sha256"] as? String, isValidSHA256(remoteSHA),
                       let urlStr = obj["url"] as? String,
-                      let zipURL = URL(string: urlStr),
-                      remoteBuild > curBuild || (remoteVer != curVer && remoteBuild >= curBuild) else { return }
+                      let zipURL = URL(string: urlStr), isAllowedDownloadURL(zipURL) else { return }
+                let remoteBuild = (obj["build"] as? Int) ?? (obj["build"] as? String).flatMap(Int.init) ?? 0
+                let remoteVer = (obj["version"] as? String) ?? ""
+                let newerBuild = remoteBuild > curBuild
+                let newerSemverSameBuild = (remoteBuild == curBuild && remoteBuild > 0
+                    && !remoteVer.isEmpty && remoteVer.compare(curVer, options: .numeric) == .orderedDescending)
+                guard newerBuild || newerSemverSameBuild else { return }
 
+                startedDownload = true
                 self.downloadAndInstall(zipURL: zipURL, expectedSHA: remoteSHA.lowercased(), bundlePath: bundlePath)
             }.resume()
         }
@@ -378,7 +568,15 @@ enum AutoUpdater {
     private static func downloadAndInstall(zipURL: URL, expectedSHA: String, bundlePath: String) {
         let req = URLRequest(url: zipURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
         URLSession.shared.downloadTask(with: req) { tmpFile, resp, _ in
-            guard let http = resp as? HTTPURLResponse, http.statusCode == 200, let tmpFile else { return }
+            var relaunching = false
+            defer {
+                if !relaunching {
+                    lock.lock(); isUpdating = false; lock.unlock()
+                }
+            }
+            guard let http = resp as? HTTPURLResponse, http.statusCode == 200,
+                  let finalURL = http.url, isAllowedDownloadURL(finalURL),
+                  let tmpFile else { return }
             let fm = FileManager.default
             let workDir = fm.temporaryDirectory.appendingPathComponent("tokenburn-update-\(UUID().uuidString)", isDirectory: true)
             defer { try? fm.removeItem(at: workDir) }
@@ -387,16 +585,9 @@ enum AutoUpdater {
                 let localZip = workDir.appendingPathComponent("TokenBurn.zip")
                 try fm.moveItem(at: tmpFile, to: localZip)
 
-                let shaProc = Process()
-                shaProc.executableURL = URL(fileURLWithPath: "/usr/bin/shasum")
-                shaProc.arguments = ["-a", "256", localZip.path]
-                let shaPipe = Pipe()
-                shaProc.standardOutput = shaPipe
-                try shaProc.run(); shaProc.waitUntilExit()
-                guard shaProc.terminationStatus == 0 else { return }
-                let shaOut = String(data: shaPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-                let actualSHA = shaOut.split(separator: " ").first.map(String.init)?.lowercased() ?? ""
-                guard !actualSHA.isEmpty, actualSHA == expectedSHA else { return }
+                let zipData = try Data(contentsOf: localZip, options: .mappedIfSafe)
+                let actualSHA = SHA256.hash(data: zipData).map { String(format: "%02x", $0) }.joined()
+                guard actualSHA == expectedSHA else { return }
 
                 let unzipProc = Process()
                 unzipProc.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
@@ -405,7 +596,16 @@ enum AutoUpdater {
                 guard unzipProc.terminationStatus == 0 else { return }
 
                 let newApp = workDir.appendingPathComponent("TokenBurn.app")
-                guard fm.fileExists(atPath: newApp.path) else { return }
+                let newPlistPath = newApp.appendingPathComponent("Contents/Info.plist").path
+                guard fm.fileExists(atPath: newApp.path),
+                      let plistData = fm.contents(atPath: newPlistPath),
+                      let plist = (try? PropertyListSerialization.propertyList(from: plistData, format: nil)) as? [String: Any],
+                      (plist["CFBundleIdentifier"] as? String) == "local.tokenburn" else { return }
+
+                let xattrProc = Process()
+                xattrProc.executableURL = URL(fileURLWithPath: "/usr/bin/xattr")
+                xattrProc.arguments = ["-dr", "com.apple.quarantine", newApp.path]
+                try? xattrProc.run(); xattrProc.waitUntilExit()
 
                 let csProc = Process()
                 csProc.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
@@ -414,7 +614,9 @@ enum AutoUpdater {
                 guard csProc.terminationStatus == 0 else { return }
 
                 let bakPath = bundlePath + ".bak"
-                try? fm.removeItem(atPath: bakPath)
+                if fm.fileExists(atPath: bakPath) {
+                    try fm.removeItem(atPath: bakPath)
+                }
                 try fm.moveItem(atPath: bundlePath, toPath: bakPath)
                 do {
                     try fm.moveItem(atPath: newApp.path, toPath: bundlePath)
@@ -423,11 +625,21 @@ enum AutoUpdater {
                     try? fm.moveItem(atPath: bakPath, toPath: bundlePath)
                     return
                 }
+                try? fm.removeItem(at: workDir)
 
+                relaunching = true
+                let oldPID = String(ProcessInfo.processInfo.processIdentifier)
                 DispatchQueue.main.async {
+                    (NSApp.delegate as? AppDelegate)?.prepareForRelaunch()
                     let relaunch = Process()
-                    relaunch.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-                    relaunch.arguments = ["-n", bundlePath]
+                    relaunch.executableURL = URL(fileURLWithPath: "/bin/sh")
+                    relaunch.arguments = [
+                        "-c",
+                        "n=0; while kill -0 \"$1\" 2>/dev/null && [ \"$n\" -lt 60 ]; do sleep 0.05; n=$((n+1)); done; /usr/bin/open \"$2\"",
+                        "--",
+                        oldPID,
+                        bundlePath
+                    ]
                     try? relaunch.run()
                     exit(0)
                 }
@@ -469,9 +681,12 @@ struct Req: Equatable {
     func fractions(from: Date, to: Date) -> (f: Double, fo: Double)? {
         let upper = min(end, to)
         let overlap = upper.timeIntervalSince(max(start, from))
-        guard overlap > 0 else { return nil }
+        let dur = end.timeIntervalSince(start)
+        guard overlap > 0, dur > 0 else { return nil }
         let generationOverlap = max(0, upper.timeIntervalSince(max(genStart, from)))
-        return (overlap / end.timeIntervalSince(start), generationOverlap / end.timeIntervalSince(genStart))
+        let genDur = end.timeIntervalSince(genStart)
+        let fo = genDur > 0 ? (generationOverlap / genDur) : (overlap / dur)
+        return (overlap / dur, fo)
     }
 }
 
@@ -619,6 +834,8 @@ final class LiteLLMSource {
     private var firstFastDone = false
     private var firstFastTraced = false   // TOKENBURN_TRACE one-shot mark
     private var deepSweepTraced = false   // TOKENBURN_TRACE one-shot mark
+    private var dbMissing = false         // True when proxy responds with "no connected db"
+    var onKeyInfoResolved: (() -> Void)?
     /// True while the popover is open; keeps fast polling at 1 Hz instead of idle 5s cadence.
     var isInteractive = false
 
@@ -703,6 +920,12 @@ final class LiteLLMSource {
     }
 
     func poll() {
+        // When ProxyScope is .mine, resolve /key/info FIRST before polling /spend/logs/ui
+        // so team-wide rows are never ingested before user_id is known.
+        if Config.ProxyScope.stored == .mine && !Config.keyInfoResolved {
+            pollKeyInfo()
+            return
+        }
         pollFast()
         if Date().timeIntervalSince(lastKeyInfoAttempt) > 60 {
             pollKeyInfo()
@@ -711,7 +934,8 @@ final class LiteLLMSource {
         // probeInterval instead of waiting blind for the next backoff step — a 200 from
         // the liveness endpoint (or the /v1/models fallback) escalates to an immediate
         // full retry, so recovery lands within seconds of the proxy coming back.
-        if reconnecting, Date().timeIntervalSince(lastProbeAt) > Config.probeInterval {
+        // Skip escalation when the proxy is up without a database (dbMissing).
+        if reconnecting, !dbMissing, Date().timeIntervalSince(lastProbeAt) > Config.probeInterval {
             probeReachability()
         }
         // Cap the idle-empty steady state: keep the instant one-deep-sweep-after-wake,
@@ -776,10 +1000,24 @@ final class LiteLLMSource {
         nextFastAttempt = .distantPast
     }
 
+    func resetForConfigChange() {
+        for t in fastTasks { t.cancel() }
+        fastTasks = []
+        fastBusy = false
+        fastErrorStreak = 0
+        dbMissing = false
+        nextFastAttempt = .distantPast
+        reqs.removeAll()
+        newestEnd = nil
+        deepIssue = nil
+        keyInfo = nil
+    }
+
     /// Manual refresh: clears error backoff and re-polls immediately (fast + deep),
     /// so the bar resumes tracking even if the previous cycle stalled.
     func forcePoll() {
         fastErrorStreak = 0
+        dbMissing = false
         nextFastAttempt = .distantPast
         // A wedged in-flight fetch (up to 10s fast / 60s deep request timeout) made Refresh
         // Now a no-op for the fast path; cancel it so the next tick starts a fresh poll
@@ -787,6 +1025,10 @@ final class LiteLLMSource {
         for t in fastTasks { t.cancel() }
         fastTasks = []
         fastBusy = false   // superseded completion is fastGen-guarded: no late clear of the new cycle
+        if Config.ProxyScope.stored == .mine && !Config.keyInfoResolved {
+            pollKeyInfo(force: true)
+            return
+        }
         pollFast()
         pollDeep()
         pollKeyInfo(force: true)
@@ -798,9 +1040,13 @@ final class LiteLLMSource {
     func pollKeyInfo(force: Bool = false) {
         if !force && keyInfoBusy { return }
         guard let key = Config.apiKey(),
-              let url = URLComponents(string: Config.baseURL + "/key/info")?.url else { return }
+              let url = URLComponents(string: Config.baseURL + "/key/info")?.url else {
+            if Config.ProxyScope.stored == .mine { Config.keyInfoResolved = true }
+            return
+        }
         keyInfoBusy = true
         lastKeyInfoAttempt = Date()
+        let wasResolved = Config.keyInfoResolved
         var r = URLRequest(url: url)
         r.timeoutInterval = 8
         r.setValue("Bearer " + key, forHTTPHeaderField: "Authorization")
@@ -809,9 +1055,19 @@ final class LiteLLMSource {
                 guard let self else { return }
                 self.keyInfoBusy = false
                 let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-                guard err == nil, code == 200, let data,
-                      let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
-                self.applyKeyInfoJSON(obj)
+                if err == nil, code == 200, let data,
+                   let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                    self.applyKeyInfoJSON(obj)
+                } else {
+                    Config.keyInfoResolved = true
+                }
+                if Config.ProxyScope.stored == .mine && Config.scopedUserID == nil && Config.scopedKeyAlias == nil {
+                    self.deepIssue = "Mine-only scope unavailable (key has no user_id on /key/info)"
+                }
+                if !wasResolved && Config.ProxyScope.stored == .mine {
+                    self.pollFast()
+                    self.onKeyInfoResolved?()
+                }
             }
         }.resume()
     }
@@ -827,6 +1083,7 @@ final class LiteLLMSource {
         let dur = (info["budget_duration"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
         if let uid, !uid.isEmpty { Config.resolvedUserID = uid }
         if let alias, !alias.isEmpty { Config.resolvedKeyAlias = alias }
+        Config.keyInfoResolved = true
         keyInfo = KeyBudgetInfo(
             spend: spend,
             maxBudget: maxB > 0 ? maxB : nil,
@@ -1069,7 +1326,7 @@ final class LiteLLMSource {
         r.timeoutInterval = timeout          // fast: 20s (matches the fast session); deep pages: 60s
         r.setValue("Bearer " + key, forHTTPHeaderField: "Authorization")
         let s = useFastSession ? fastSession : session
-        let task = s.dataTask(with: r) { data, resp, err in
+        let task = s.dataTask(with: r) { [weak self] data, resp, err in
             // Refresh Now cancels a wedged fetch to unstick the fast path; that is
             // neutral, not an error — recording it would trip the backoff ladder.
             if let e = err as NSError?, e.domain == NSURLErrorDomain, e.code == NSURLErrorCancelled {
@@ -1080,6 +1337,8 @@ final class LiteLLMSource {
             guard err == nil, code == 200, let data,
                   let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let rows = obj["data"] as? [[String: Any]] else {
+                let bodyLower = data.flatMap { String(data: $0, encoding: .utf8)?.lowercased() } ?? ""
+                let noDB = (code == 400 || code == 500) && (bodyLower.contains("no connected db") || bodyLower.contains("prisma") || bodyLower.contains("database_url"))
                 let detail: String
                 if let err { detail = err.localizedDescription }
                 else if code == 401 {
@@ -1090,12 +1349,17 @@ final class LiteLLMSource {
                     detail = "permission denied (HTTP 403) — virtual key needs get_spend_routes permission"
                     Config.invalidateKeyCache()
                 }
+                else if noDB {
+                    detail = "LiteLLM running without DB — set DATABASE_URL for proxy logs (local agents tracked)"
+                    DispatchQueue.main.async { [weak self] in self?.dbMissing = true }
+                }
                 else if code == 404 { detail = "endpoint not found (HTTP 404) — check baseURL" }
                 else if code == 200 { detail = (data?.isEmpty == false) ? "unparseable response (HTTP 200, body not JSON)" : "empty response body (HTTP 200)" }
                 else { detail = "LiteLLM returned HTTP \(code)" }
                 done(.failure(FetchFailure(message: detail)))
                 return
             }
+            DispatchQueue.main.async { [weak self] in self?.dbMissing = false }
             done(.success((obj, rows)))
         }
         task.resume()
@@ -1110,12 +1374,21 @@ final class LiteLLMSource {
         return v.isFinite ? v : 0
     }
 
-    /// Extracts the first "User-Agent: …" entry from the top-level request_tags array.
+    /// Extracts User-Agent from request_tags (`User-Agent: ...`), falling back to `metadata.user_agent` or `metadata.headers["user-agent"]`.
     private func userAgent(_ row: [String: Any]) -> String {
-        guard let tags = row["request_tags"] as? [Any] else { return "" }
-        for t in tags {
-            if let s = t as? String, s.lowercased().hasPrefix("user-agent:") {
-                return s
+        if let tags = row["request_tags"] as? [Any] {
+            for t in tags {
+                if let s = t as? String, s.lowercased().hasPrefix("user-agent:") {
+                    return s
+                }
+            }
+        }
+        if let meta = row["metadata"] as? [String: Any] {
+            if let ua = meta["user_agent"] as? String, !ua.isEmpty { return ua }
+            if let headers = meta["headers"] as? [String: Any] {
+                if let ua = (headers["user-agent"] as? String) ?? (headers["User-Agent"] as? String), !ua.isEmpty {
+                    return ua
+                }
             }
         }
         return ""
@@ -1123,6 +1396,18 @@ final class LiteLLMSource {
 
     private func ingest(_ rows: [[String: Any]], now: Date = Date()) {
         for row in rows {
+            if Config.ProxyScope.stored == .mine {
+                if let uid = Config.scopedUserID {
+                    if let rowUser = (row["user"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                       !rowUser.isEmpty, rowUser != uid {
+                        continue
+                    }
+                } else if let reqAlias = Config.scopedKeyAlias {
+                    let meta = row["metadata"] as? [String: Any] ?? [:]
+                    let rowAlias = (meta["user_api_key_alias"] as? String) ?? ""
+                    if rowAlias != reqAlias { continue }
+                }
+            }
             guard let id = row["request_id"] as? String, !id.isEmpty,
                   let start = date(row["startTime"]) else { continue }
             let prompt = max(0, num(row["prompt_tokens"]))
@@ -1460,10 +1745,10 @@ final class AntigravitySource {
         guard sqlite3_open_v2(path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK, let db else {
             let rc = sqlite3_errcode(db)
             sqlite3_close(db)
-            if rc == SQLITE_READONLY || rc == SQLITE_BUSY || rc == SQLITE_CANTOPEN { initShm(path) }
+            if rc == SQLITE_READONLY || rc == SQLITE_CANTOPEN { initShm(path) }
             return .dirty
         }
-        sqlite3_busy_timeout(db, 100)
+        sqlite3_busy_timeout(db, 500)
         defer { sqlite3_close(db) }
         // steps (new rows only), parsed in one pass; `idx` is assigned monotonically
         // with insert time, so a max-idx watermark only skips rows already decided.
@@ -1471,7 +1756,7 @@ final class AntigravitySource {
         guard sqlite3_prepare_v2(db, "SELECT idx, metadata FROM steps WHERE idx > ? AND metadata IS NOT NULL", -1, &stmt, nil) == SQLITE_OK else {
             sqlite3_finalize(stmt)
             let rc = sqlite3_errcode(db)
-            if rc == SQLITE_READONLY || rc == SQLITE_BUSY || rc == SQLITE_CANTOPEN { initShm(path) }
+            if rc == SQLITE_READONLY || rc == SQLITE_CANTOPEN { initShm(path) }
             return .dirty
         }
         defer { sqlite3_finalize(stmt) }
@@ -1514,7 +1799,7 @@ final class AntigravitySource {
             } else {
                 // Partial read: discard everything from this DB and retry next scan.
                 let err = sqlite3_errcode(db)
-                if err == SQLITE_BUSY || err == SQLITE_READONLY { initShm(path) }
+                if err == SQLITE_READONLY { initShm(path) }
                 return .dirty
             }
         }
@@ -1930,13 +2215,14 @@ final class LocalAgentsSource {
         guard let data = FileManager.default.contents(atPath: factorySettingsPath),
               let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
               let models = obj["customModels"] as? [[String: Any]] else { return }
-        let proxyHost = URLComponents(string: Config.baseURL)?.host
+        let proxyBase = Config.baseURL
         for m in models {
             guard let id = m["id"] as? String, !id.isEmpty else { continue }
-            if let name = m["model"] as? String, !name.isEmpty { customModelNames[id] = name }
-            if let base = m["baseUrl"] as? String,
-               let comps = URLComponents(string: base), let host = comps.host, host == proxyHost {
+            let name = (m["model"] as? String) ?? ""
+            if !name.isEmpty { customModelNames[id] = name }
+            if let base = m["baseUrl"] as? String, Config.isSameProxyEndpoint(base, as: proxyBase) {
                 proxyModelIds.insert(id)
+                if !name.isEmpty { proxyModelIds.insert(name) }
             }
         }
     }
@@ -2023,17 +2309,17 @@ final class LocalAgentsSource {
         return dir + "/state_5.sqlite"
     }
 
-    /// Reads the latest `token_count` `total_token_usage` from the tail (32 KB) of a Codex rollout JSONL.
+    /// Reads the latest `token_count` `total_token_usage` from the tail (256 KB) of a Codex rollout JSONL.
     private static func readCodexRolloutUsage(at path: String) -> (prompt: Double, cached: Double, completion: Double)? {
         guard !path.isEmpty, let fh = FileHandle(forReadingAtPath: path) else { return nil }
         defer { try? fh.close() }
         let fileSize = fh.seekToEndOfFile()
-        let tailBytes: UInt64 = 32_768
+        let tailBytes: UInt64 = 262_144
         if fileSize > tailBytes { fh.seek(toFileOffset: fileSize - tailBytes) }
         else { fh.seek(toFileOffset: 0) }
         let data = fh.readDataToEndOfFile()
         guard let text = String(data: data, encoding: .utf8) else { return nil }
-        for rawLine in text.split(separator: "\n").reversed() {
+        for rawLine in text.components(separatedBy: .newlines).reversed() {
             guard rawLine.contains("token_count"),
                   let lineData = rawLine.data(using: .utf8),
                   let obj = (try? JSONSerialization.jsonObject(with: lineData)) as? [String: Any],
@@ -2051,8 +2337,35 @@ final class LocalAgentsSource {
         return nil
     }
 
+    private func codexUsesProxy() -> Bool {
+        let proxyBase = Config.baseURL
+        if let envURL = ProcessInfo.processInfo.environment["OPENAI_BASE_URL"],
+           Config.isSameProxyEndpoint(envURL, as: proxyBase) { return true }
+        if let dotenvURL = Config.envValue(["OPENAI_BASE_URL"], from: Config.envFile),
+           Config.isSameProxyEndpoint(dotenvURL, as: proxyBase) { return true }
+        let codexDir = (codexDBPath as NSString).deletingLastPathComponent
+        let tomlPath = codexDir + "/config.toml"
+        if let toml = try? String(contentsOfFile: tomlPath, encoding: .utf8) {
+            for raw in toml.components(separatedBy: .newlines) {
+                let line = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                if line.hasPrefix("#") || !line.contains("base_url") { continue }
+                guard let eq = line.firstIndex(of: "=") else { continue }
+                let lhs = line[..<eq].trimmingCharacters(in: .whitespaces)
+                guard lhs == "base_url" else { continue }
+                var rhs = line[line.index(after: eq)...].trimmingCharacters(in: .whitespacesAndNewlines)
+                if let q = rhs.first, (q == "\"" || q == "'") {
+                    rhs.removeFirst()
+                    if let end = rhs.firstIndex(of: q) { rhs = String(rhs[..<end]) }
+                }
+                if Config.isSameProxyEndpoint(rhs, as: proxyBase) { return true }
+            }
+        }
+        return false
+    }
+
     private func scanCodex() -> ScanBatch {
         var batch = ScanBatch()
+        if codexUsesProxy() { return batch }
         let walPath = codexDBPath + "-wal"
         guard let dbAttrs = try? FileManager.default.attributesOfItem(atPath: codexDBPath),
               let dbMtime = dbAttrs[.modificationDate] as? Date,
@@ -2066,11 +2379,12 @@ final class LocalAgentsSource {
         guard sqlite3_open_v2(codexDBPath, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK, let db else {
             let rc = sqlite3_errcode(db)
             sqlite3_close(db)
-            if rc == SQLITE_READONLY || rc == SQLITE_BUSY || rc == SQLITE_CANTOPEN { SQLiteProbe.initShm(codexDBPath) }
+            if rc == SQLITE_BUSY { return batch }
+            if rc == SQLITE_READONLY || rc == SQLITE_CANTOPEN { SQLiteProbe.initShm(codexDBPath) }
             batch.failed += 1
             return batch
         }
-        sqlite3_busy_timeout(db, 100)
+        sqlite3_busy_timeout(db, 500)
         defer { sqlite3_close(db) }
         var stmt: OpaquePointer?
         var hasRollout = true
@@ -2081,7 +2395,8 @@ final class LocalAgentsSource {
             guard sqlite3_prepare_v2(db, "SELECT id, model, tokens_used, updated_at, created_at FROM threads WHERE tokens_used > 0", -1, &stmt, nil) == SQLITE_OK else {
                 sqlite3_finalize(stmt)
                 let rc = sqlite3_errcode(db)
-                if rc == SQLITE_READONLY || rc == SQLITE_BUSY || rc == SQLITE_CANTOPEN { SQLiteProbe.initShm(codexDBPath) }
+                if rc == SQLITE_BUSY { return batch }
+                if rc == SQLITE_READONLY || rc == SQLITE_CANTOPEN { SQLiteProbe.initShm(codexDBPath) }
                 batch.failed += 1
                 return batch
             }
@@ -2094,8 +2409,10 @@ final class LocalAgentsSource {
                 let model = Self.columnText(stmt, 1) ?? ""
                 let tokens = sqlite3_column_double(stmt, 2)
                 let key = "codex:\(id)"
+                let rKey = "codex-io:\(id)"
                 let isInitial = watermark[key] == nil
                 let prev = scalar(key)
+                if tokens < prev { watermark.removeValue(forKey: rKey) }
                 watermark[key] = tokens
                 watermarkDirty = true
                 guard tokens.isFinite, tokens > prev else { continue }
@@ -2114,11 +2431,15 @@ final class LocalAgentsSource {
                 let cachedTok: Double
                 let compTok: Double
                 if let ru = Self.readCodexRolloutUsage(at: rolloutPath) {
-                    let rKey = "codex-io:\(id)"
                     let prevIO = triple(rKey)
-                    let dp = max(0, ru.prompt - prevIO[0])
-                    let dc = min(dp, max(0, ru.cached - prevIO[1]))
-                    let dcomp = max(0, ru.completion - prevIO[2])
+                    var dp = max(0, ru.prompt - prevIO[0])
+                    var dc = min(dp, max(0, ru.cached - prevIO[1]))
+                    var dcomp = max(0, ru.completion - prevIO[2])
+                    // Guard against double-counting if a prior turn fell back to 92%/8% without updating codex-io
+                    if !isInitial, dp + dcomp > delta * 1.15, dp + dcomp > 0 {
+                        let scale = delta / (dp + dcomp)
+                        dp *= scale; dc = min(dp, dc * scale); dcomp *= scale
+                    }
                     watermark[rKey] = [ru.prompt, ru.cached, ru.completion]
                     if dp + dcomp > 0 {
                         promptTok = dp; cachedTok = dc; compTok = dcomp
@@ -2126,7 +2447,11 @@ final class LocalAgentsSource {
                         promptTok = delta * 0.92; cachedTok = 0; compTok = delta * 0.08
                     }
                 } else {
+                    let prevIO = triple(rKey)
                     promptTok = delta * 0.92; cachedTok = 0; compTok = delta * 0.08
+                    if prevIO[0] + prevIO[2] > 0 {
+                        watermark[rKey] = [prevIO[0] + promptTok, prevIO[1], prevIO[2] + compTok]
+                    }
                 }
                 batch.reqs.append(Req(start: start, end: end, genStart: start,
                                       prompt: promptTok, completion: compTok, cached: cachedTok, spend: 0,
@@ -2136,7 +2461,8 @@ final class LocalAgentsSource {
                 break
             } else {
                 let err = sqlite3_errcode(db)
-                if err == SQLITE_BUSY || err == SQLITE_READONLY { SQLiteProbe.initShm(codexDBPath) }
+                if err == SQLITE_BUSY { return batch }
+                if err == SQLITE_READONLY { SQLiteProbe.initShm(codexDBPath) }
                 batch.failed += 1
                 return batch
             }
@@ -2151,13 +2477,23 @@ final class LocalAgentsSource {
     /// its traffic already lands in LiteLLMSource, so its local transcripts must stay
     /// out of the local stream (zero double-counting).
     private func claudeUsesProxy() -> Bool {
-        guard let data = FileManager.default.contents(atPath: claudeSettingsPath),
-              let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-              let env = obj["env"] as? [String: Any],
-              let base = env["ANTHROPIC_BASE_URL"] as? String, !base.isEmpty,
-              let comps = URLComponents(string: base), let host = comps.host,
-              host == URLComponents(string: Config.baseURL)?.host else { return false }
-        return true
+        let proxyBase = Config.baseURL
+        if let data = FileManager.default.contents(atPath: claudeSettingsPath),
+           let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+           let env = obj["env"] as? [String: Any],
+           let base = env["ANTHROPIC_BASE_URL"] as? String, !base.isEmpty,
+           Config.isSameProxyEndpoint(base, as: proxyBase) {
+            return true
+        }
+        if let envBase = ProcessInfo.processInfo.environment["ANTHROPIC_BASE_URL"], !envBase.isEmpty,
+           Config.isSameProxyEndpoint(envBase, as: proxyBase) {
+            return true
+        }
+        if let dotenvBase = Config.envValue(["ANTHROPIC_BASE_URL"], from: Config.envFile), !dotenvBase.isEmpty,
+           Config.isSameProxyEndpoint(dotenvBase, as: proxyBase) {
+            return true
+        }
+        return false
     }
 
     private func scanClaudeCode() -> ScanBatch {
@@ -2180,34 +2516,40 @@ final class LocalAgentsSource {
             jsonlPaths.append((rel, full))
         }
         for (rel, path) in jsonlPaths.sorted(by: { $0.rel < $1.rel }) {
-            guard let attrs = try? FileManager.default.attributesOfItem(atPath: path),
-                  let mtime = attrs[.modificationDate] as? Date,
-                  let size = (attrs[.size] as? NSNumber)?.intValue else { continue }
-            if let c = clean[path], c.mtime == mtime, c.size == size { continue }
-            let key = "claude:\(rel)"
-            let offset = Int64(scalar(key))
-            if offset >= size {
-                watermark[key] = Double(size)
+            autoreleasepool {
+                guard let attrs = try? FileManager.default.attributesOfItem(atPath: path),
+                      let mtime = attrs[.modificationDate] as? Date,
+                      let size = (attrs[.size] as? NSNumber)?.intValue else { return }
+                if let c = clean[path], c.mtime == mtime, c.size == size { return }
+                let key = "claude:\(rel)"
+                let offset = Int64(scalar(key))
+                if offset >= size {
+                    watermark[key] = Double(size)
+                    watermarkDirty = true
+                    clean[path] = (mtime: mtime, size: size)
+                    return
+                }
+                guard let fh = FileHandle(forReadingAtPath: path) else { batch.failed += 1; return }
+                defer { try? fh.close(); clean[path] = (mtime: mtime, size: size) }
+                if offset > 0 { fh.seek(toFileOffset: UInt64(offset)) }
+                var carry = Data()
+                var consumed: Int64 = 0
+                while let chunk = try? fh.read(upToCount: 262_144), !chunk.isEmpty {
+                    carry.append(chunk)
+                    var startIdx = carry.startIndex
+                    while let nl = carry[startIdx...].firstIndex(of: 0x0A) {
+                        let lineData = Data(carry[startIdx..<nl])
+                        consumed += Int64(nl - startIdx + 1)
+                        startIdx = carry.index(after: nl)
+                        creditClaudeLine(lineData, mtime: mtime, now: now, into: &batch)
+                    }
+                    if startIdx > carry.startIndex {
+                        carry.removeSubrange(carry.startIndex..<startIdx)
+                    }
+                }
+                watermark[key] = Double(offset + consumed)
                 watermarkDirty = true
-                clean[path] = (mtime: mtime, size: size)
-                continue
             }
-            guard let fh = FileHandle(forReadingAtPath: path) else { batch.failed += 1; continue }
-            defer { clean[path] = (mtime: mtime, size: size) }
-            if offset > 0 { fh.seek(toFileOffset: UInt64(offset)) }
-            let chunk = fh.readDataToEndOfFile()
-            try? fh.close()
-            let bytes = [UInt8](chunk)
-            var consumed = 0
-            var lineStart = 0
-            for (i, b) in bytes.enumerated() where b == 0x0A {
-                let lineData = Data(bytes[lineStart..<i])
-                lineStart = i + 1
-                consumed = i + 1
-                creditClaudeLine(lineData, mtime: mtime, now: now, into: &batch)
-            }
-            watermark[key] = Double(offset + Int64(consumed))
-            watermarkDirty = true
         }
         return batch
     }
@@ -2477,7 +2819,7 @@ final class HistoryStore {
     /// True while the background history decode is still merging; the menu shows
     /// "loading…" instead of a misleading "no data yet".
     var loadPending: Bool { !mergeDone }
-    private let onceMode = CommandLine.arguments.contains("--once") || CommandLine.arguments.contains("--export-csv")   // QA/export runs never persist
+    private let onceMode = Config.isCLIMode   // QA/export runs never persist
     private var saveTimer: Timer?
     /// Serial queue for the off-main JSON encode + file write in save(); keeps save
     /// ordering while the main queue stays free for menu work.
@@ -2534,7 +2876,7 @@ final class HistoryStore {
         watermarkFmt.date(from: stamp)
     }
 
-    init(fileURL: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+    init(fileURL: URL = Config.appSupportDir
         .appendingPathComponent("TokenBurn/history.json")) {
         self.fileURL = fileURL
         if onceMode {
@@ -2685,8 +3027,14 @@ final class HistoryStore {
 
     func fetchIfNeeded() {
         guard mergeDone else { return }   // applyLoaded() re-issues it after the merge
+        if Config.ProxyScope.stored == .mine && !Config.keyInfoResolved { return }
         guard Date().timeIntervalSince(lastFetched ?? .distantPast) > Config.historyFetchInterval else { return }
         fetch()
+    }
+
+    func resetCacheForScopeChange() {
+        lastHistoryBody = nil
+        lastFetched = nil
     }
 
     /// One-time cap for the first-launch walk: rows arrive in ~50-hour chunks (~2-4 days
@@ -2896,10 +3244,14 @@ final class HistoryStore {
     private func fetchDay(_ day: String, allowZeroOverwrite: Bool = false) {
         guard let key = Config.apiKey() else { return }
         var comps = URLComponents(string: Config.baseURL + "/user/daily/activity")
-        comps?.queryItems = [
+        var items = [
             URLQueryItem(name: "start_date", value: day),
             URLQueryItem(name: "end_date", value: day),
         ]
+        if let uid = Config.scopedUserID {
+            items.append(URLQueryItem(name: "user_id", value: uid))
+        }
+        comps?.queryItems = items
         guard let url = comps?.url else { return }
         var r = URLRequest(url: url)
         r.setValue("Bearer " + key, forHTTPHeaderField: "Authorization")
@@ -3578,7 +3930,7 @@ final class SpikeNotifier: NSObject, UNUserNotificationCenterDelegate {
     /// --once QA runs execute the inner binary directly (never registered with
     /// LaunchServices), so notifications are fully disabled there (same guard as
     /// HistoryStore.onceMode).
-    private let onceMode = CommandLine.arguments.contains("--once")
+    private let onceMode = Config.isCLIMode
 
     /// Granted for real (authorized/provisional/ephemeral). Stays false while a prompt
     /// is pending, so nothing posts until the user has answered.
@@ -3656,8 +4008,8 @@ final class SpikeNotifier: NSObject, UNUserNotificationCenterDelegate {
                    culprit: String?, warmup: Bool, offline: Bool) {
         guard !onceMode else { return }
         // Popover toggle (default ON).
-        guard UserDefaults.standard.object(forKey: Config.spikeAlertsKey) == nil
-                || UserDefaults.standard.bool(forKey: Config.spikeAlertsKey) else {
+        guard Config.defaults.object(forKey: Config.spikeAlertsKey) == nil
+                || Config.defaults.bool(forKey: Config.spikeAlertsKey) else {
             spikeStreak = 0
             return
         }
@@ -4918,6 +5270,7 @@ final class StatusStripView: NSView {
     private(set) var label: NSTextField!
     private(set) var state: State = .healthy
     private let dot = NSView()
+    var onAttentionClick: (() -> Void)?
     private lazy var heightC: NSLayoutConstraint = heightAnchor.constraint(equalToConstant: 18)
 
     /// Pins a small accessory (the Refresh icon) to the trailing edge of the status line.
@@ -4971,7 +5324,29 @@ final class StatusStripView: NSView {
         label.textColor = state == .attention ? TB.rose : TB.muted
         dot.layer?.backgroundColor = (state == .healthy ? TB.emerald
                                       : state == .reconnecting ? TB.amber : TB.rose).cgColor
-        toolTip = tooltip
+        toolTip = state == .attention ? (tooltip + " — Click to open Preferences") : tooltip
+        window?.invalidateCursorRects(for: self)
+    }
+
+    override func resetCursorRects() {
+        super.resetCursorRects()
+        if state == .attention, onAttentionClick != nil {
+            let hitWidth = max(0, bounds.width - (trailingAccessory?.frame.width ?? 0) - 8)
+            addCursorRect(NSRect(x: 0, y: 0, width: hitWidth, height: bounds.height), cursor: .pointingHand)
+        }
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        if state == .attention, let action = onAttentionClick {
+            let pt = convert(event.locationInWindow, from: nil)
+            if let acc = trailingAccessory, acc.frame.contains(pt) {
+                super.mouseDown(with: event)
+                return
+            }
+            action()
+            return
+        }
+        super.mouseDown(with: event)
     }
 }
 
@@ -5117,6 +5492,7 @@ final class PopoverViewController: NSViewController {
         statusStrip.update(text: display.statusText,
                            state: display.statusState,
                            tooltip: display.statusTooltip)
+        statusStrip.setFlow(app: display.flowApp, model: display.flowModel)
         deepWarning.update(display.warningDeep ?? "", rose: false)
         baseWarning.update(display.warningBase ?? "", rose: true)
         relayout()
@@ -5252,6 +5628,7 @@ final class PopoverViewController: NSViewController {
 
     private func buildStatus() {
         statusStrip = StatusStripView()
+        statusStrip.onAttentionClick = { [weak self] in self?.onPrefs?() }
         refreshButton = PillButton(title: "Refresh", fill: .clear, ink: TB.muted,
                                    hoverFill: TB.hoverFill, pressedFill: TB.pressedFill,
                                    corner: 6, height: 22, hoverInk: TB.ink,
@@ -5382,8 +5759,13 @@ final class PopoverController: NSObject, NSPopoverDelegate {
 
     func show(from button: NSStatusBarButton?) {
         guard let button, button.window != nil else { return }   // headless-safe (tests)
+        show(anchorView: button, edge: .maxY)
+    }
+
+    func show(anchorView: NSView, edge: NSRectEdge) {
+        guard anchorView.window != nil else { return }
         NSApp.activate(ignoringOtherApps: true)
-        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .maxY)
+        popover.show(relativeTo: anchorView.bounds, of: anchorView, preferredEdge: edge)
         content.view.window?.makeKey()
     }
 
@@ -5552,6 +5934,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var lastRateTick: TimeInterval?
     let started = Date()
     var uiTimer: DispatchSourceTimer?
+    private var pollTimer: Timer?
+    private var historyScanTimer: Timer?
+    private var localAgentsTimer: Timer?
+    private var instanceLockFD: Int32 = -1
+    private var reopenObserver: NSObjectProtocol?
+    private var screenObserver: NSObjectProtocol?
     /// NSWorkspace wake-observer registration token, kept so the observer can be torn
     /// down cleanly at terminate instead of leaking the registration.
     private var wakeObserver: NSObjectProtocol?
@@ -5570,7 +5958,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// (cycled in place; see cycleSummarySpan). Clamped to the cycle subset: a legacy
     /// stored 3 Months / All Time reads as 1 Week.
     private(set) var summarySpan: HistoryStore.Span = {
-        let stored = HistoryStore.Span(rawValue: UserDefaults.standard.string(forKey: Config.historyRangeKey) ?? "") ?? .week
+        let stored = HistoryStore.Span(rawValue: Config.defaults.string(forKey: Config.historyRangeKey) ?? "") ?? .week
         return HistoryStore.Span.cycleOrder.contains(stored) ? stored : .week
     }()
     /// Built-in local dashboard: a loopback-only HTTP server serving the live snapshot.
@@ -5619,95 +6007,118 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return days >= 7 && spent == 0 && tok > 1_000_000
     }
 
+    private static let reopenNotification = Notification.Name("local.tokenburn.reopen")
+
+    /// Installs a standard AppKit mainMenu so ⌘V/⌘C/⌘X/⌘A/⌘Z/⌘W/⌘,/⌘D/⌘Q work in
+    /// Preferences text fields and WKWebView search inputs even under LSUIElement (.accessory).
+    private func installMainMenu() {
+        let mainMenu = NSMenu()
+
+        let appItem = NSMenuItem()
+        let appMenu = NSMenu()
+        let dashItem = NSMenuItem(title: "Open Dashboard", action: #selector(openDashboard), keyEquivalent: "d")
+        dashItem.target = self
+        appMenu.addItem(dashItem)
+        let prefsItem = NSMenuItem(title: "Preferences…", action: #selector(editConfig), keyEquivalent: ",")
+        prefsItem.target = self
+        appMenu.addItem(prefsItem)
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "Quit TokenBurn", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appItem.submenu = appMenu
+        mainMenu.addItem(appItem)
+
+        let fileItem = NSMenuItem()
+        let fileMenu = NSMenu(title: "File")
+        fileMenu.addItem(withTitle: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        fileItem.submenu = fileMenu
+        mainMenu.addItem(fileItem)
+
+        let editItem = NSMenuItem()
+        let editMenu = NSMenu(title: "Edit")
+        editMenu.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+        let redo = NSMenuItem(title: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")
+        redo.keyEquivalentModifierMask = [.command, .shift]
+        editMenu.addItem(redo)
+        editMenu.addItem(.separator())
+        editMenu.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        editMenu.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        editMenu.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        editMenu.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        editItem.submenu = editMenu
+        mainMenu.addItem(editItem)
+
+        NSApp.mainMenu = mainMenu
+    }
+
+    func surfaceUIOnReopen() {
+        NSApp.activate(ignoringOtherApps: true)
+        if let existing = prefsEditor {
+            existing.bringToFront()
+            return
+        }
+        if island.enabled {
+            island.expandAndHighlight()
+        } else if let btn = item.button, btn.window != nil {
+            openPopover()
+        } else {
+            editConfig()
+        }
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        surfaceUIOnReopen()
+        return true
+    }
+
+    func prepareForRelaunch() {
+        pollTimer?.invalidate(); pollTimer = nil
+        historyScanTimer?.invalidate(); historyScanTimer = nil
+        localAgentsTimer?.invalidate(); localAgentsTimer = nil
+        uiTimer?.cancel(); uiTimer = nil
+        popoverController.teardown()
+        dashboard.stop()
+        history.save(synchronous: true)
+        if instanceLockFD >= 0 {
+            _ = flock(instanceLockFD, LOCK_UN)
+            Darwin.close(instanceLockFD)
+            instanceLockFD = -1
+        }
+    }
+
     func applicationDidFinishLaunching(_ note: Notification) {
         traceMark("applicationDidFinishLaunching begin")
-        // Guard against a second instance racing on history.json (last writer would win).
-        if !CommandLine.arguments.contains("--once") {
-            let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-                .appendingPathComponent("TokenBurn")
-            let pidPath = dir.appendingPathComponent("tokenburn.pid").path
-            let me = ProcessInfo.processInfo.processIdentifier
-            // signal 0 checks liveness only (never delivered); require a sane positive pid
-            // and guard the Int32 conversion (a corrupt pidfile must not trap at launch).
-            func alive(_ p: Int) -> Bool {
-                guard p > 0, let p32 = Int32(exactly: p), p32 != me else { return false }
-                return kill(p32, 0) == 0
-            }
-            // A recycled pid can belong to an unrelated process: treat liveness without
-            // a TokenBurn name as a stale pidfile and replace it instead of refusing to
-            // start. NSRunningApplication returns nil for live non-app processes.
-            func sameApp(_ p: Int) -> Bool {
-                guard alive(p), let p32 = Int32(exactly: p) else { return false }
-                return NSRunningApplication(processIdentifier: p32)?.localizedName == "TokenBurn"
-            }
-            if let data = try? Data(contentsOf: URL(fileURLWithPath: pidPath)),
-               let pid = Int(String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)),
-               sameApp(pid) {
-                let already = NSAlert()
-                already.messageText = "TokenBurn is already running"
-                already.runModal()
-                exit(0)
-            }
+        installMainMenu()
+        // Advisory kernel flock single-instance guard (skipped in CLI modes --once / --once-fast / --export-csv).
+        // Unlike a PID file, flock is atomic, immune to PID reuse, releases immediately on crash/exit,
+        // and lets a manual second Finder launch surface the running UI instead of popping an error modal.
+        if !Config.isCLIMode {
+            let dir = Config.appSupportDir.appendingPathComponent("TokenBurn", isDirectory: true)
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            // O_EXCL create (0600, world-unreadable like history.json) closes the
-            // two-instances-launch-simultaneously race: only one create wins; the loser
-            // re-checks and either exits or clears a stale pidfile and retries once.
-            let data = Data("\(me)\n".utf8)
-            func writePid(_ fd: Int32) {
-                data.withUnsafeBytes { buf in
+            let lockPath = dir.appendingPathComponent("tokenburn.lock").path
+            let fd = lockPath.withCString { open($0, O_CREAT | O_RDWR, 0o600) }
+            if fd >= 0 {
+                if flock(fd, LOCK_EX | LOCK_NB) != 0 {
+                    Darwin.close(fd)
+                    DistributedNotificationCenter.default().postNotificationName(
+                        Self.reopenNotification, object: nil, userInfo: nil, deliverImmediately: true)
+                    exit(0)
+                }
+                let pidData = Data("\(ProcessInfo.processInfo.processIdentifier)\n".utf8)
+                _ = ftruncate(fd, 0)
+                _ = lseek(fd, 0, SEEK_SET)
+                pidData.withUnsafeBytes { buf in
                     if let base = buf.baseAddress { _ = write(fd, base, buf.count) }
                 }
-                close(fd)
+                instanceLockFD = fd
             }
-            let fd = pidPath.withCString { open($0, O_CREAT | O_EXCL | O_WRONLY, 0o600) }
-            var created = false
-            if fd >= 0 {
-                writePid(fd)
-                created = true
-            } else if errno == EEXIST {
-                if let d = try? Data(contentsOf: URL(fileURLWithPath: pidPath)),
-                   let pid = Int(String(decoding: d, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)),
-                   sameApp(pid) {
-                    let already = NSAlert()
-                    already.messageText = "TokenBurn is already running"
-                    already.runModal()
-                    exit(0)
-                }
-                try? FileManager.default.removeItem(atPath: pidPath)
-                let fd2 = pidPath.withCString { open($0, O_CREAT | O_EXCL | O_WRONLY, 0o600) }
-                if fd2 >= 0 {
-                    writePid(fd2)
-                    created = true
-                }
-            } else {
-                try? "\(me)\n".write(toFile: pidPath, atomically: true, encoding: .utf8)
+            reopenObserver = DistributedNotificationCenter.default().addObserver(
+                forName: Self.reopenNotification, object: nil, queue: .main
+            ) { [weak self] _ in
+                self?.surfaceUIOnReopen()
             }
-            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: pidPath)
-            // Ownership re-check (create→write race): between the O_EXCL create and our
-            // write(), a second instance can read the still-empty file, judge it stale,
-            // remove it, and write its own PID — leaving two live instances. Re-read for
-            // a short window (~300 ms): if the content is not our PID, the other instance
-            // won; exit gracefully and let it keep the pidfile. (Skipped when we never
-            // created the file — there was no window to lose.)
-            if created {
-                let windowStart = Date()
-                var ours = false
-                while Date().timeIntervalSince(windowStart) < 0.3 {
-                    if let d = try? Data(contentsOf: URL(fileURLWithPath: pidPath)),
-                       let pid = Int(String(decoding: d, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)),
-                       pid == Int(me) {
-                        ours = true
-                        break
-                    }
-                    Thread.sleep(forTimeInterval: 0.05)
-                }
-                if !ours {
-                    let already = NSAlert()
-                    already.messageText = "TokenBurn is already running"
-                    already.runModal()
-                    exit(0)
-                }
-            }
+        }
+        litellm.onKeyInfoResolved = { [weak self] in
+            self?.history.fetchIfNeeded()
         }
         // Per-source history: every first-seen log row (and positive re-snapshot deltas)
         // buckets into history by its request's start day. Runs on main (ingest is main).
@@ -5750,21 +6161,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         poll()
         antigravity.scanIfNeeded()
         localAgents.scanIfNeeded()
-        let t1 = Timer.scheduledTimer(withTimeInterval: Config.pollInterval, repeats: true) { _ in self.litellm.poll() }
+        let t1 = Timer.scheduledTimer(withTimeInterval: Config.pollInterval, repeats: true) { [weak self] _ in self?.litellm.poll() }
         RunLoop.main.add(t1, forMode: .common)   // keep polling while the popover is open
-        let t3 = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { _ in
+        pollTimer = t1
+        let t3 = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
+            guard let self else { return }
             self.history.fetchIfNeeded()
             self.history.accrueModels(from: self.litellm)
             self.antigravity.scanIfNeeded()
         }
         RunLoop.main.add(t3, forMode: .common)
+        historyScanTimer = t3
         // 10s local-scan cadence: (mtime, size) caching keeps idle ticks near-free, so
         // active local tools (Factory sessions, Codex threads, Claude Code transcripts)
         // surface in the live pill within ~10s of their usage.
-        let t4 = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { _ in
-            self.localAgents.scanIfNeeded()
+        let t4 = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
+            self?.localAgents.scanIfNeeded()
         }
         RunLoop.main.add(t4, forMode: .common)
+        localAgentsTimer = t4
         // 1-second display updates: a dispatch timer with a small leeway while the
         // popover is closed lets macOS coalesce wakeups on battery instead of forcing
         // an exact fire every second; it tightens to zero leeway while the popover is
@@ -5800,16 +6215,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.popoverController.rebuildContent()
             self.popoverController.content.update(self.popoverDisplay(self.liveRates(window: self.windowSpan())))
         }
+        screenObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            self?.island.handleScreenChange()
+        }
         // Built-in dashboard: loopback-only HTTP server for the local web view.
-        // Never started in CLI modes (--once diagnostics, --export-csv export).
-        let cliModes = CommandLine.arguments.contains("--once")
-            || CommandLine.arguments.contains("--export-csv")
-        if !cliModes { dashboard.start() }
+        // Never started in CLI modes (--once, --once-fast, --export-csv).
+        if !Config.isCLIMode { dashboard.start() }
         traceMark("timers armed; first refresh")
         refresh()
+        // First-launch onboarding: if unconfigured on very first launch, pop open the UI
+        // automatically so an LSUIElement download never feels invisible.
+        if !Config.isCLIMode && ProcessInfo.processInfo.environment["TOKENBURN_HOME"] == nil {
+            if !Config.defaults.bool(forKey: "hasLaunchedBefore") {
+                Config.defaults.set(true, forKey: "hasLaunchedBefore")
+                if Config.apiKey() == nil {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self] in
+                        self?.surfaceUIOnReopen()
+                    }
+                }
+            }
+        }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        pollTimer?.invalidate(); pollTimer = nil
+        historyScanTimer?.invalidate(); historyScanTimer = nil
+        localAgentsTimer?.invalidate(); localAgentsTimer = nil
+        uiTimer?.cancel(); uiTimer = nil
         popoverController.teardown()
         dashboard.stop()
         if let wakeObserver {
@@ -5820,7 +6254,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NSWorkspace.shared.notificationCenter.removeObserver(a11yObserver)
             self.a11yObserver = nil
         }
+        if let screenObserver {
+            NotificationCenter.default.removeObserver(screenObserver)
+            self.screenObserver = nil
+        }
+        if let reopenObserver {
+            DistributedNotificationCenter.default().removeObserver(reopenObserver)
+            self.reopenObserver = nil
+        }
         history.save(synchronous: true)   // terminate-time save must not race process exit
+        if instanceLockFD >= 0 {
+            _ = flock(instanceLockFD, LOCK_UN)
+            Darwin.close(instanceLockFD)
+            instanceLockFD = -1
+        }
     }
 
     /// Retune the 1s display timer's leeway: zero while the popover is open (live
@@ -5842,7 +6289,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// popover in place without closing it.
     func setSummarySpan(_ span: HistoryStore.Span) {
         summarySpan = span
-        UserDefaults.standard.set(span.rawValue, forKey: Config.historyRangeKey)
+        Config.defaults.set(span.rawValue, forKey: Config.historyRangeKey)
         let rates = refresh(openingPopover: true)
         popoverController.content.update(popoverDisplay(rates))
     }
@@ -5907,8 +6354,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             statusText: statusStripText(window),
             statusState: statusState(window),
             statusTooltip: statusTooltip(window, rates),
-            spikeAlertsOn: UserDefaults.standard.object(forKey: Config.spikeAlertsKey) == nil
-                || UserDefaults.standard.bool(forKey: Config.spikeAlertsKey),
+            spikeAlertsOn: Config.defaults.object(forKey: Config.spikeAlertsKey) == nil
+                || Config.defaults.bool(forKey: Config.spikeAlertsKey),
             launchAtLogin: SMAppService.mainApp.status == .enabled,
             warningDeep: litellm.deepIssue,
             warningBase: Config.baseURLWarning,
@@ -6421,6 +6868,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// "Open Dashboard…" — opens the built-in local dashboard in the default browser,
     /// starting the loopback server first if it has not bound a port yet.
     @objc func openDashboard() {
+        closePopover()
+        island.collapse()
         if let url = dashboard.url {
             dashboardWindow.show(url: url)
             return
@@ -6508,20 +6957,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func editConfig() {
-        guard prefsEditor == nil else { return }
+        closePopover()
+        island.collapse()
+        if let existing = prefsEditor {
+            existing.bringToFront()
+            return
+        }
+        let prevBase = Config.baseURL
+        let prevEnv = Config.envFile
+        let prevScope = Config.ProxyScope.stored
         let editor = PrefsEditor()
         editor.onApply = { [weak self] in
             guard let self else { return }
             let newTheme = TBTheme.stored
-            if newTheme != TB.theme {
-                TB.theme = newTheme
-                self.lastStatusTitle = ""   // force status-bar bolt color to refresh on next tick
-                self.popoverController.rebuildContent()
-                self.island.sync()
-                _ = self.refresh()
-                self.popoverController.content.update(self.popoverDisplay(self.liveRates(window: self.windowSpan())))
+            let themeChanged = (newTheme != TB.theme)
+            TB.theme = newTheme
+            self.lastStatusTitle = ""   // force status-bar bolt color to refresh on next tick
+            self.popoverController.rebuildContent()
+            self.island.sync()
+            if themeChanged { self.dashboardWindow.reloadIfOpen() }
+            if Config.baseURL != prevBase || Config.envFile != prevEnv || Config.ProxyScope.stored != prevScope {
+                Config.resetResolvedIdentity()
+                self.litellm.resetForConfigChange()
+                self.history.resetCacheForScopeChange()
             }
+            _ = self.refresh()
+            self.popoverController.content.update(self.popoverDisplay(self.liveRates(window: self.windowSpan())))
             self.litellm.forcePoll()
+            self.history.fetchIfNeeded()
         }
         editor.onClose = { [weak self] in self?.prefsEditor = nil }
         editor.onLaunchAtLogin = { [weak self] on in self?.setLaunchAtLogin(on) }
@@ -6619,6 +7082,7 @@ final class PrefsEditor: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     private var notchCheck: NSButton!
     private var window: NSWindow!
     private var baseURLField: NSTextField!
+    private var apiKeyField: NSSecureTextField!
     private var envFileField: NSTextField!
     private var statusField: NSTextField!
     private var themePopup: NSPopUpButton!
@@ -6634,14 +7098,28 @@ final class PrefsEditor: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     }()
     deinit { probeSession.finishTasksAndInvalidate() }
 
+    func bringToFront() {
+        guard let window else { return }
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+    }
+
     func run(show: Bool = true) {
         let baseURLLabel = TB.label("LiteLLM Base URL:", size: 12, color: .labelColor)
         baseURLField = NSTextField(string: Config.defaults.string(forKey: "baseURL") ?? "")
-        baseURLField.placeholderString = "LiteLLM base URL (default: \(Config.defaultBaseURL))"
+        baseURLField.placeholderString = "LiteLLM base URL (default: \(Config.autoDetectedBaseURL))"
         baseURLField.delegate = self
         baseURLField.widthAnchor.constraint(greaterThanOrEqualToConstant: 290).isActive = true
         baseURLField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        let envLabel = TB.label("Env File (API Key):", size: 12, color: .labelColor)
+        let apiKeyLabel = TB.label("API Key:", size: 12, color: .labelColor)
+        apiKeyField = NSSecureTextField(string: "")
+        apiKeyField.placeholderString = Config.apiKey() != nil
+            ? "Loaded ✓ — paste sk-... to update ~/.config/tokenburn/.env"
+            : "Paste sk-... key (saves 0600 to ~/.config/tokenburn/.env)"
+        apiKeyField.delegate = self
+        apiKeyField.widthAnchor.constraint(greaterThanOrEqualToConstant: 290).isActive = true
+        apiKeyField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let envLabel = TB.label("Env File (optional):", size: 12, color: .labelColor)
         envFileField = NSTextField(string: Config.defaults.string(forKey: "envFile") ?? "")
         envFileField.placeholderString = "Env file with LITELLM_API_KEY (e.g. ~/.env or ~/.litellm/.env)"
         envFileField.delegate = self
@@ -6709,6 +7187,7 @@ final class PrefsEditor: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         }
         let stack = NSStackView(views: [
             fieldRow(baseURLLabel, [baseURLField]),
+            fieldRow(apiKeyLabel, [apiKeyField]),
             fieldRow(envLabel, [envFileField, choose]),
             fieldRow(themeLabel, [themePopup, TB.spacer()]),
             fieldRow(scopeLabel, [scopePopup, TB.spacer()]),
@@ -6764,8 +7243,8 @@ final class PrefsEditor: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     }
 
     static var currentSpikeAlerts: Bool {
-        UserDefaults.standard.object(forKey: Config.spikeAlertsKey) == nil
-            || UserDefaults.standard.bool(forKey: Config.spikeAlertsKey)
+        Config.defaults.object(forKey: Config.spikeAlertsKey) == nil
+            || Config.defaults.bool(forKey: Config.spikeAlertsKey)
     }
 
     @objc private func openNotifs() { onOpenNotifications?() }
@@ -6776,17 +7255,24 @@ final class PrefsEditor: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     /// The staged env-file path, tilde-expanded; an empty field means the live/default file.
     private var stagedEnvPath: String {
         let s = envFileField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        return s.isEmpty ? Config.envFile : (s as NSString).expandingTildeInPath
+        return s.isEmpty ? Config.envFile : Config.expandPath(s)
     }
 
-    /// Key resolution mirroring Config.apiKey(): staged file first, then the live
-    /// (default) file, then the process environment. The value never reaches any
-    /// displayed string — it only rides in the Authorization header.
+    /// Key resolution mirroring Config.apiKey(): direct pasted key first, then staged file,
+    /// then default envFile (only when no custom envFile path was typed), then process environment.
     private func stagedKey() -> String? {
+        let pasted = apiKeyField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !pasted.isEmpty { return pasted }
         let path = envFileField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !path.isEmpty, let k = Config.keyFromFile((path as NSString).expandingTildeInPath) { return k }
+        if !path.isEmpty {
+            return Config.keyFromFile(Config.expandPath(path))
+                ?? ProcessInfo.processInfo.environment["LITELLM_API_KEY"]
+                ?? ProcessInfo.processInfo.environment["LITELLM_MASTER_KEY"]
+                ?? ProcessInfo.processInfo.environment["OPENAI_API_KEY"]
+        }
         return Config.keyFromFile(Config.envFile)
             ?? ProcessInfo.processInfo.environment["LITELLM_API_KEY"]
+            ?? ProcessInfo.processInfo.environment["LITELLM_MASTER_KEY"]
             ?? ProcessInfo.processInfo.environment["OPENAI_API_KEY"]
     }
 
@@ -6796,10 +7282,15 @@ final class PrefsEditor: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         saveButton?.isEnabled = (url != nil)
         var parts: [String] = []
         if let r = reason { parts.append(r) }
-        if !FileManager.default.fileExists(atPath: stagedEnvPath) {
-            parts.append("Env file not found — the key can still come from the environment.")
-        } else if !Config.envFileHasAPIKey(stagedEnvPath) {
-            parts.append("No LITELLM_API_KEY entry in that file (key may come from the environment).")
+        let pasted = apiKeyField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !pasted.isEmpty {
+            parts.append("API key staged — Save writes it (0600) to ~/.config/tokenburn/.env.")
+        } else if !FileManager.default.fileExists(atPath: stagedEnvPath) {
+            if stagedKey() == nil {
+                parts.append("Paste an API key above or choose an existing .env file.")
+            }
+        } else if !Config.envFileHasAPIKey(stagedEnvPath) && stagedKey() == nil {
+            parts.append("No LITELLM_API_KEY in \(stagedEnvPath) — paste an API key above.")
         }
         if parts.isEmpty { parts.append("Ready — Save applies the staged values.") }
         statusField.stringValue = parts.joined(separator: " ")
@@ -6813,7 +7304,12 @@ final class PrefsEditor: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     // MARK: field feedback
 
     func controlTextDidChange(_ obj: Notification) {
-        guard (obj.object as? NSTextField) === baseURLField else { return }
+        let field = obj.object as? NSTextField
+        if field === apiKeyField {
+            refreshStatus()
+            return
+        }
+        guard field === baseURLField else { return }
         // Cheap path while typing: validate the URL only, no file reads.
         let (url, reason) = Config.validateBaseURL(baseURLField.stringValue)
         saveButton?.isEnabled = (url != nil)
@@ -6830,6 +7326,7 @@ final class PrefsEditor: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     /// Restores the staged values from the live config.
     @objc private func revertStaged() {
         baseURLField.stringValue = Config.defaults.string(forKey: "baseURL") ?? ""
+        apiKeyField.stringValue = ""
         envFileField.stringValue = Config.defaults.string(forKey: "envFile") ?? ""
         themePopup.selectItem(at: TBTheme.allCases.firstIndex(of: TBTheme.stored) ?? 0)
         scopePopup.selectItem(at: Config.ProxyScope.allCases.firstIndex(of: Config.ProxyScope.stored) ?? 0)
@@ -6883,12 +7380,12 @@ final class PrefsEditor: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         // An empty field means "use the default" (the placeholder says so), so probe the
         // default proxy instead of refusing.
         let staged = baseURLField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let base = staged.isEmpty ? Config.defaultBaseURL : url, !base.isEmpty else {
+        guard let base = staged.isEmpty ? Config.autoDetectedBaseURL : url, !base.isEmpty else {
             statusField.stringValue = reason ?? "Fix the base URL before testing."
             return
         }
         guard let key = stagedKey() else {
-            statusField.stringValue = "No LITELLM_API_KEY found (file or environment) — nothing to test."
+            statusField.stringValue = "No API key found — paste your sk-... key above or pick a .env file."
             return
         }
         let f = DateFormatter()
@@ -6951,7 +7448,14 @@ final class PrefsEditor: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             return
         }
         Config.defaults.set(canonical, forKey: "baseURL")
-        Config.defaults.set(envFileField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines), forKey: "envFile")
+        let pastedKey = apiKeyField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        var chosenEnv = envFileField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !pastedKey.isEmpty {
+            if let written = try? Config.writeAPIKeyToUserEnv(pastedKey), chosenEnv.isEmpty {
+                chosenEnv = written
+            }
+        }
+        Config.defaults.set(chosenEnv, forKey: "envFile")
         let themeIdx = themePopup.indexOfSelectedItem
         if TBTheme.allCases.indices.contains(themeIdx) {
             Config.defaults.set(TBTheme.allCases[themeIdx].rawValue, forKey: Config.themeKey)
@@ -7004,6 +7508,12 @@ final class DashboardServer {
     private var pendingReady: ((URL) -> Void)?
     private var conns: [ObjectIdentifier: Conn] = [:]
     private(set) var url: URL?
+    private let csrfToken: String = {
+        var bytes = [UInt8](repeating: 0, count: 16)
+        _ = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
+        return bytes.map { String(format: "%02x", $0) }.joined()
+    }()
+    private static let maxConcurrentConns = 32
 
     init(statsProvider: @escaping StatsProvider, csvProvider: @escaping CSVProvider) {
         self.statsProvider = statsProvider
@@ -7100,8 +7610,12 @@ final class DashboardServer {
         src.setEventHandler { [weak self] in
             guard let self else { return }
             while self.listenFD >= 0, let cfd = Self.acceptOne(from: self.listenFD) {
-                let conn = Conn(fd: cfd, queue: self.queue) { [weak self] c, path, headOnly in
-                    self?.route(c, path: path, headOnly: headOnly)
+                if self.conns.count >= Self.maxConcurrentConns {
+                    Darwin.close(cfd)
+                    continue
+                }
+                let conn = Conn(fd: cfd, queue: self.queue) { [weak self] c, method, path, headers, headOnly in
+                    self?.route(c, method: method, path: path, headers: headers, headOnly: headOnly)
                 } onClose: { [weak self] c in
                     self?.conns.removeValue(forKey: ObjectIdentifier(c))
                 }
@@ -7122,15 +7636,29 @@ final class DashboardServer {
         }
     }
 
-    private func route(_ conn: Conn, path raw: String, headOnly: Bool = false) {
+    private func route(_ conn: Conn, method: String, path raw: String, headers: [String: String], headOnly: Bool = false) {
+        if let fetchSite = headers["sec-fetch-site"]?.lowercased(),
+           (fetchSite == "cross-site" || fetchSite == "same-site") {
+            conn.send(Data("Forbidden (cross-site request rejected)\n".utf8),
+                      contentType: "text/plain; charset=utf-8", status: "403 Forbidden", cacheControl: "no-store", headOnly: headOnly)
+            return
+        }
         let path = raw.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false)
             .first.map(String.init) ?? raw
         switch path {
         case "/", "/index.html":
-            let page = Self.page(for: TBTheme.stored)
+            guard method == "GET" || method == "HEAD" else {
+                conn.send(Data("Method Not Allowed\n".utf8), contentType: "text/plain; charset=utf-8", status: "405 Method Not Allowed", cacheControl: "no-store")
+                return
+            }
+            let page = Self.page(for: TBTheme.stored).replacingOccurrences(of: "__TB_CSRF__", with: csrfToken)
             conn.send(Data(page.utf8), contentType: "text/html; charset=utf-8",
-                      status: "200 OK", cacheControl: nil, headOnly: headOnly)
+                      status: "200 OK", cacheControl: "no-store", headOnly: headOnly)
         case "/api/stats":
+            guard method == "GET" || method == "HEAD" else {
+                conn.send(Data("Method Not Allowed\n".utf8), contentType: "text/plain; charset=utf-8", status: "405 Method Not Allowed", cacheControl: "no-store")
+                return
+            }
             statsProvider { [weak self, weak conn] json in
                 // The stats provider gathers state on the main queue; route the reply
                 // back onto the server queue so the connection is only ever touched
@@ -7141,6 +7669,10 @@ final class DashboardServer {
                 }
             }
         case "/api/export.csv":
+            guard method == "GET" || method == "HEAD" else {
+                conn.send(Data("Method Not Allowed\n".utf8), contentType: "text/plain; charset=utf-8", status: "405 Method Not Allowed", cacheControl: "no-store")
+                return
+            }
             csvProvider { [weak self, weak conn] csv in
                 self?.queue.async { [weak conn] in
                     conn?.send(Data(csv.utf8), contentType: "text/csv; charset=utf-8",
@@ -7150,6 +7682,11 @@ final class DashboardServer {
                 }
             }
         case let path where path.hasPrefix("/api/mode"):
+            guard method == "POST", headers["x-tokenburn-token"] == csrfToken else {
+                conn.send(Data("Forbidden\n".utf8), contentType: "text/plain; charset=utf-8",
+                          status: "403 Forbidden", cacheControl: "no-store", headOnly: headOnly)
+                return
+            }
             let mode = raw.contains("set=island") ? "island" : raw.contains("set=pill") ? "pill" : raw.contains("set=browser") ? "browser" : ""
             if !mode.isEmpty { modeHandler?(mode) }
             conn.send(Data("{\"ok\":true,\"mode\":\"\(mode)\"}\n".utf8),
@@ -7164,11 +7701,11 @@ final class DashboardServer {
     /// One accepted connection: buffers the request head, routes the target, replies,
     /// closes. All callbacks run on the server queue.
     private final class Conn {
-        enum Head { case incomplete, reject, badHost, target(String, Bool) }
+        enum Head { case incomplete, reject, badHost, target(String, String, [String: String], Bool) }
 
         private var fd: Int32
         private let queue: DispatchQueue
-        private let onRequest: (Conn, String, Bool) -> Void
+        private let onRequest: (Conn, String, String, [String: String], Bool) -> Void
         private let onClose: (Conn) -> Void
         private var buffer = Data()
         private var pendingOut = Data()   // response bytes not yet written
@@ -7178,7 +7715,7 @@ final class DashboardServer {
         private var closed = false
 
         init(fd: Int32, queue: DispatchQueue,
-             onRequest: @escaping (Conn, String, Bool) -> Void, onClose: @escaping (Conn) -> Void) {
+             onRequest: @escaping (Conn, String, String, [String: String], Bool) -> Void, onClose: @escaping (Conn) -> Void) {
             self.fd = fd
             self.queue = queue
             self.onRequest = onRequest
@@ -7191,6 +7728,11 @@ final class DashboardServer {
             src.setEventHandler { [weak self] in self?.readable() }
             src.resume()
             readSource = src
+            // 5s idle deadline prevents speculative/unclosed sockets from exhausting FDs
+            queue.asyncAfter(deadline: .now() + 5) { [weak self] in
+                guard let self, !self.closed, !self.routed else { return }
+                self.close()
+            }
         }
 
         private func readable() {
@@ -7203,9 +7745,9 @@ final class DashboardServer {
                 buffer.append(contentsOf: chunk[0..<n])
                 if !routed {
                     switch Self.head(in: buffer) {
-                    case .target(let path, let headOnly):
+                    case .target(let method, let path, let headers, let headOnly):
                         routed = true
-                        onRequest(self, path, headOnly)
+                        onRequest(self, method, path, headers, headOnly)
                     case .badHost:
                         routed = true
                         send(Data("Forbidden (invalid Host header)\n".utf8),
@@ -7222,9 +7764,9 @@ final class DashboardServer {
                 // close unanswered when no head parsed.
                 if !routed {
                     switch Self.head(in: buffer) {
-                    case .target(let path, let headOnly):
+                    case .target(let method, let path, let headers, let headOnly):
                         routed = true
-                        onRequest(self, path, headOnly)
+                        onRequest(self, method, path, headers, headOnly)
                     case .badHost:
                         routed = true
                         send(Data("Forbidden (invalid Host header)\n".utf8),
@@ -7268,17 +7810,19 @@ final class DashboardServer {
             let line = lines.first ?? ""
             let parts = line.split(separator: " ")
             guard parts.count >= 2, parts[1].hasPrefix("/") else { return .reject }
-            guard parts[0] == "GET" || parts[0] == "HEAD" else { return .reject }
+            let method = String(parts[0])
+            guard method == "GET" || method == "HEAD" || method == "POST" else { return .reject }
             // DNS-rebinding defense: require a loopback Host header.
-            var hostHeader: String?
+            var headers: [String: String] = [:]
             for h in lines.dropFirst() {
-                if h.lowercased().hasPrefix("host:") {
-                    hostHeader = String(h.dropFirst(5))
-                    break
+                if let colon = h.firstIndex(of: ":") {
+                    let k = h[..<colon].trimmingCharacters(in: .whitespaces).lowercased()
+                    let v = h[h.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+                    headers[k] = v
                 }
             }
-            guard let hostHeader, isLoopbackHost(hostHeader) else { return .badHost }
-            return .target(String(parts[1]), parts[0] == "HEAD")
+            guard let hostHeader = headers["host"], isLoopbackHost(hostHeader) else { return .badHost }
+            return .target(method, String(parts[1]), headers, method == "HEAD")
         }
 
         func send(_ body: Data, contentType: String, status: String, cacheControl: String?,
@@ -7384,14 +7928,18 @@ final class DashboardServer {
     static func estimateDirectPrice(model: String, tokens: Double, actualSpend: Double,
                                     outputRatio: Double = 0.05, cacheHit: Double = 0.85) -> Double {
         let m = model.lowercased()
+        let isO1 = (m == "o1" || m.hasPrefix("o1-") || m.contains("/o1"))
+        let isO3Mini = m.contains("o3-mini")
+        let isO3 = !isO3Mini && (m == "o3" || m.hasPrefix("o3-") || m.contains("/o3"))
+        let isO4 = (m == "o4" || m.hasPrefix("o4-") || m.contains("/o4"))
         let (inR, cacheR, outR): (Double, Double, Double)
         if m.contains("opus") { (inR, cacheR, outR) = (15.0, 1.50, 75.0) }
         else if m.contains("sonnet") { (inR, cacheR, outR) = (3.0, 0.30, 15.0) }
         else if m.contains("haiku") { (inR, cacheR, outR) = (0.80, 0.08, 4.0) }
         else if m.contains("gpt-4o-mini") { (inR, cacheR, outR) = (0.15, 0.04, 0.60) }
         else if m.contains("gpt-4o") || m.contains("gpt-5") { (inR, cacheR, outR) = (2.50, 0.25, 10.0) }
-        else if m.contains("o1") || m.contains("o3") { (inR, cacheR, outR) = (10.0, 2.50, 40.0) }
-        else if m.contains("o4") { (inR, cacheR, outR) = (1.10, 0.28, 4.40) }
+        else if isO3Mini || isO4 { (inR, cacheR, outR) = (1.10, 0.28, 4.40) }
+        else if isO1 || isO3 { (inR, cacheR, outR) = (10.0, 2.50, 40.0) }
         else if m.contains("gpt-4.1") { (inR, cacheR, outR) = (2.00, 0.50, 8.0) }
         else if m.contains("gemini-4-neon") || (m.contains("gemini") && m.contains("flash")) { (inR, cacheR, outR) = (0.30, 0.06, 1.20) }
         else if m.contains("gemini-4-hydrogen") || m.contains("gemini-4-carbon") || (m.contains("gemini") && m.contains("pro")) { (inR, cacheR, outR) = (1.25, 0.25, 5.0) }
@@ -8023,13 +8571,16 @@ final class DashboardServer {
         if (sort.key === key) { sort.desc = !sort.desc; } else { sort.key = key; sort.desc = true; }
         render();
       });
+      var CSRF = '__TB_CSRF__';
+      function postMode(m) { fetch('/api/mode?set=' + m, { method: 'POST', headers: { 'X-TokenBurn-Token': CSRF } }); }
       var ib = $('islandbtn'), pb = $('pillbtn');
-      if (ib) ib.onclick = function () { fetch('/api/mode?set=island'); };
-      if (pb) pb.onclick = function () { fetch('/api/mode?set=pill'); };
-      var bb = $('browserbtn'); if (bb) bb.onclick = function () { fetch('/api/mode?set=browser'); };
+      if (ib) ib.onclick = function () { postMode('island'); };
+      if (pb) pb.onclick = function () { postMode('pill'); };
+      var bb = $('browserbtn'); if (bb) bb.onclick = function () { postMode('browser'); };
       $('appsearch').addEventListener('input', function () { if (data) renderApps(range()); });
       $('modelsearch').addEventListener('input', function () { if (data) renderModels(range()); });
       function poll() {
+        if (document.hidden) return;
         fetch('/api/stats', { cache: 'no-store' }).then(function (r) {
           if (!r.ok) throw new Error('HTTP ' + r.status);
           return r.json();
@@ -8043,6 +8594,7 @@ final class DashboardServer {
           $('refreshinfo').textContent = 'Live · retrying';
         });
       }
+      document.addEventListener('visibilitychange', function () { if (!document.hidden) poll(); });
       poll();
       setInterval(poll, 3000);
     })();
@@ -8153,8 +8705,8 @@ extension AppDelegate {
         let modelList = history.topModels(span, limit: Int.max)
         var models: [[String: Any]] = []
         for m in modelList {
-            let outRatio = tokens > 0 ? completion / tokens : 0.05
-            let avgTokPerReq = requests > 0 ? tokens / requests : 0
+            let outRatio = proxyTokens > 0 ? completion / proxyTokens : 0.05
+            let avgTokPerReq = requests > 0 ? proxyTokens / requests : 0
             let cacheHit = avgTokPerReq >= 20_000 ? 0.85 : 0.50
             let estimate = DashboardServer.estimateDirectPrice(model: m.name, tokens: m.tokens, actualSpend: m.spend, outputRatio: outRatio, cacheHit: cacheHit)
             let sharePct: Double
@@ -8245,8 +8797,28 @@ final class DashboardWindowController: NSObject, NSWindowDelegate {
         w.makeKeyAndOrderFront(nil)
     }
 
+    func reloadIfOpen() {
+        guard window?.isVisible == true else { return }
+        webView?.reload()
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        teardownWebView()
+    }
+
     func close() {
-        window?.orderOut(nil)
+        guard let w = window else { return }
+        w.delegate = nil
+        w.orderOut(nil)
+        teardownWebView()
+    }
+
+    private func teardownWebView() {
+        webView?.stopLoading()
+        webView?.loadHTMLString("", baseURL: nil)
+        window?.contentView = nil
+        webView = nil
+        window = nil
     }
 }
 
@@ -8284,7 +8856,7 @@ final class NotchIslandView: NSView {
         if let cached = iconCache[key] { return cached }
         let paths = [
             Bundle.main.resourcePath.map { "\($0)/icons/\(key).png" },
-            FileManager.default.homeDirectoryForCurrentUser.path + "/Projects/TokenBurn/icons/\(key).png"
+            Config.homeDir + "/Projects/TokenBurn/icons/\(key).png"
         ].compactMap { $0 }
         for path in paths {
             if let img = NSImage(contentsOfFile: path) {
@@ -8611,8 +9183,41 @@ final class NotchIslandController: NSObject, NSWindowDelegate {
         if enabled { show() } else { hide() }
     }
 
+    func collapse() {
+        if expanded { setExpanded(false) }
+    }
+
+    func expandAndHighlight() {
+        if !enabled { return }
+        if panel == nil { show() }
+        handleScreenChange()
+        setExpanded(true)
+        panel?.orderFrontRegardless()
+    }
+
+    func handleScreenChange() {
+        guard panel != nil else { return }
+        layout(animated: false)
+    }
+
+    private func targetScreen() -> NSScreen? {
+        if let p = panel, let ps = p.screen, NSScreen.screens.contains(ps) {
+            return ps
+        }
+        if Config.defaults.object(forKey: Self.posXKey) != nil,
+           Config.defaults.object(forKey: Self.posTopYKey) != nil {
+            let sx = CGFloat(Config.defaults.double(forKey: Self.posXKey))
+            let sy = CGFloat(Config.defaults.double(forKey: Self.posTopYKey))
+            let pt = NSPoint(x: sx + 230, y: sy - 20)
+            if let hit = NSScreen.screens.first(where: { $0.frame.contains(pt) }) {
+                return hit
+            }
+        }
+        return NSScreen.screens.first ?? NSScreen.main
+    }
+
     private func geometry() -> (screen: NSScreen, inset: CGFloat, notchW: CGFloat)? {
-        guard let s = NSScreen.main else { return nil }
+        guard let s = targetScreen() else { return nil }
         let inset = s.safeAreaInsets.top
         if inset > 0, let l = s.auxiliaryTopLeftArea, let r = s.auxiliaryTopRightArea {
             return (s, inset, max(0, s.frame.width - l.width - r.width))
@@ -8632,12 +9237,12 @@ final class NotchIslandController: NSObject, NSWindowDelegate {
         view.onClick = { [weak self] in self?.app?.openDashboard() }
         view.onPopover = { [weak self] in
             guard let self, let app = self.app else { return }
-            let pop = app.popoverController.popover
-            if pop.isShown { pop.performClose(nil) }
-            else {
+            if app.popoverController.isOpen {
+                app.closePopover()
+            } else {
                 let rates = app.refresh(openingPopover: true)
                 app.popoverController.content.update(app.popoverDisplay(rates))
-                pop.show(relativeTo: self.view.bounds, of: self.view, preferredEdge: .minY)
+                app.popoverController.show(anchorView: self.view, edge: .minY)
             }
         }
         view.onHide = { [weak self] in Config.defaults.set(false, forKey: Config.notchKey); self?.hide() }
@@ -8648,7 +9253,7 @@ final class NotchIslandController: NSObject, NSWindowDelegate {
         panel = p
         layout(animated: false)
         p.orderFrontRegardless()
-        app?.popoverController.popover.performClose(nil)
+        app?.closePopover()
         app?.item.isVisible = false
         let t = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.tick() }
         RunLoop.main.add(t, forMode: .common)
@@ -8659,7 +9264,9 @@ final class NotchIslandController: NSObject, NSWindowDelegate {
     private func hide() {
         timer?.invalidate(); timer = nil
         pulseTimer?.invalidate(); pulseTimer = nil
-        app?.popoverController.popover.performClose(nil)
+        snapTimer?.invalidate(); snapTimer = nil
+        expanded = false
+        app?.closePopover()
         panel?.orderOut(nil); panel = nil
         app?.item.isVisible = true
     }
@@ -8686,7 +9293,7 @@ final class NotchIslandController: NSObject, NSWindowDelegate {
     func windowDidMove(_ notification: Notification) {
         guard !isProgrammaticMove else { return }
         snapTimer?.invalidate()
-        snapTimer = Timer.scheduledTimer(withTimeInterval: 0.08, repeats: true) { [weak self] t in
+        let st = Timer.scheduledTimer(withTimeInterval: 0.08, repeats: true) { [weak self] t in
             guard let self else { t.invalidate(); return }
             if NSEvent.pressedMouseButtons == 0 {
                 t.invalidate()
@@ -8694,6 +9301,8 @@ final class NotchIslandController: NSObject, NSWindowDelegate {
                 self.snapToGrid()
             }
         }
+        RunLoop.main.add(st, forMode: .common)
+        snapTimer = st
     }
 
     private func snapToGrid() {

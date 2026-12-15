@@ -1,44 +1,42 @@
-# TokenBurn — LiteLLM token usage and burn rate in your Mac menu bar
+# TokenBurn — Live LiteLLM & AI harness token usage on macOS
 
-TokenBurn shows your LiteLLM token usage live in the macOS menu bar: live tok/s and $/hr in the status bar, and one popover with tokens burned across 1D, 1W, 1M, or 1Y — switch in place, virtual-key budget bar & sparkline included. Free and open source (MIT License).
+TokenBurn shows your LiteLLM and local AI harness token usage live on macOS across three native surfaces — a **Floating Dynamic Island** with pulsing active-app badges, a **Menu Bar Pill & Popover** (`1D / 1W / 1M / 1Y` stacked bar chart, virtual-key budget bar & sparkline), and a **Native Expanded App (`⌘D`)** comparing actual proxy spend against cache-aware Direct API cost. Free and open source (MIT License).
 
-## What the popover shows
+## Surfaces & Features
 
-- **Status bar** — generated tokens per second and the live $/hr, color-coded by burn tier: default ink under $1/hr, amber from $1 to $5/hr, and red at $5/hr or above (amber bolt in Ember, blue bolt in LiteLLM themes)
-- **1D / 1W / 1M / 1Y pills** — segmented period switcher inside the popover; updates everything in place without closing
-- **Burn chart** — CoreGraphics rounded stacked bar chart showing Proxy + Local usage (amber + emerald in Ember; periwinkle + sky blue in LiteLLM themes)
-- **Virtual-key budget bar** — automatic `/key/info` budget burn-down (`$spend / $max_budget`), reset countdown, and `RPM` / `TPM` headroom when configured on your key
-- **Open & Live apps** — running AI apps (`Antigravity`, `Factory`, `Grok Bot`, `Vilya`, `Cursor`, `Codex`, `Claude`, `Ollama`, plus custom `apps.json` rules) and active proxy streams
-- **Top models** — up to five most used models for the selected period (proportional fill bars in Ember; `Model` / `Tokens` / `Spend` table in LiteLLM themes)
-- **LiteLLM-inspired themes & scope** — click menu bar pill → **Prefs… (`⌘,`)** → choose **Theme** (`Ember`, `LiteLLM Dark`, or `LiteLLM Light`) and **Proxy Scope** (`All` or `Mine only`) → **Save**
-- **Open Dashboard…** — built-in loopback-only dashboard on `127.0.0.1:48321` comparing Direct API list price vs. actual burned, with all retained apps/models and CSV export
-- **Status & History** — LiteLLM connection state and poll age; daily totals stay on your Mac and export to CSV
+- **Floating Dynamic Island** — draggable, magnetic snap-to-grid capsule with theme-matched glow, pulsing circular app logos while streaming, 12-bar sparkline, and expandable active-harness drawer
+- **Menu Bar Pill** — generated output tokens per second and live $/hr, color-coded by burn tier: default ink under $1/hr, amber from $1 to $5/hr, and red at $5/hr or above
+- **1D / 1W / 1M / 1Y Popover** — segmented period switcher inside the popover; updates CoreGraphics Proxy + Local stacked bars, virtual-key `/key/info` budget burn-down (`$spend / $max_budget`), `RPM`/`TPM` headroom, open apps, and Top 5 models in place
+- **Native Expanded App (`⌘D`)** — native `WKWebView` macOS window (backed by loopback-only `127.0.0.1:48321`) comparing actual LiteLLM spend with cache-aware Direct API retail estimates, daily curves, sortable app/model tables, and CSV export
+- **Zero-config auto-discovery** — automatically detects `LITELLM_API_KEY` / `LITELLM_MASTER_KEY` across `~/.config/tokenburn/.env`, `~/.litellm/.env`, `~/.config/litellm/.env`, `~/litellm/.env`, `~/.env`, and `~/.hermes/.env`, plus proxy URLs and local non-proxy usage (`Antigravity`, `Factory`, `Codex`, `Claude Code`) with zero double-counting
+- **LiteLLM-inspired themes & scope** — **Prefs… (`⌘,`)** → **Theme** (`Ember`, `LiteLLM Dark`, or `LiteLLM Light`) and **Proxy Scope** (`All` or `Mine only`) → **Save**
 
 ## Install
 
 1. Download: <https://tokenburn.neural-forge.io/downloads/TokenBurn.zip>
-2. Unzip, move **TokenBurn** to Applications, and open it.
-3. Click the menu bar pill → **Prefs… (`⌘,`)**, enter your LiteLLM proxy URL, and choose the file holding your `LITELLM_API_KEY`.
-4. Click **Test Connection**, then **Save**. The burn rate appears in the menu bar right away.
+2. Unzip, move **TokenBurn** to **Applications**, and open it.
+   - **First launch (un-notarized open-source build):** Click **Done** on the macOS prompt, then go to **System Settings → Privacy & Security → Open Anyway** (or run `xattr -dr com.apple.quarantine /Applications/TokenBurn.app`).
+3. In **Prefs… (`⌘,`)**, enter your LiteLLM proxy URL and paste your `sk-...` API key (or rely on automatic `.env` discovery).
+4. Click **Test Connection**, then **Save**.
 5. Verify the download with its SHA-256: <https://tokenburn.neural-forge.io/downloads/TokenBurn.zip.sha256>
 
 ## Facts
 
 - Free and open source (MIT License): <https://github.com/TJCurnutte/tokenburn>
-- Requires macOS 13 or later (Apple silicon)
+- Requires macOS 13 or later (Universal binary: Apple silicon & Intel)
 - The whole app is one Swift file (`main.swift`); build with `./build.sh`
-- Current version: 2.5 Not notarized — see the Gatekeeper note on the site.
+- Current version: 2.5.1 (ad-hoc signed, not notarized)
 
 ## Frequently asked questions
 
 **What is TokenBurn?**
-A free, open-source (MIT) macOS menu bar app that shows your LiteLLM and local AI app token usage live: tok/s and $/hr in the status bar, plus a popover with burn charts, virtual-key budgets, open apps, and top models.
+A free, open-source (MIT) macOS app (Floating Dynamic Island, Menu Bar Pill, and Native Expanded Dashboard) that shows your LiteLLM and local AI harness token usage and $/hr live.
 
 **How do I monitor LiteLLM token usage on macOS?**
-Install TokenBurn, click the menu bar pill → **Prefs… (`⌘,`)**, enter your LiteLLM proxy URL, choose the file holding `LITELLM_API_KEY`, click **Test Connection**, and click **Save**.
+Install TokenBurn, open **Prefs… (`⌘,`)**, enter your LiteLLM proxy URL, paste your `sk-...` API key (or pick your `.env` file), click **Test Connection**, and click **Save**.
 
 **Does TokenBurn collect my data?**
-No. TokenBurn makes network calls only to the LiteLLM proxy you configure, merges on-device local agent telemetry without uploading anything, and stores daily usage history locally on your Mac.
+No. TokenBurn sends zero telemetry or usage analytics. Network requests go only to the LiteLLM proxy you configure, plus a lightweight launch/12h version check against `https://tokenburn.neural-forge.io/downloads/version.json` for SHA-256-verified updates (disable anytime with `TOKENBURN_NO_AUTOUPDATE=1`). Usage history never leaves your Mac.
 
 **What does the summary in the menu show?**
 Tokens burned over the last day, week, month, or year using the 1D, 1W, 1M, and 1Y pills, alongside a CoreGraphics stacked bar chart (Proxy + Local), `/key/info` budget & rate-limit headroom, open AI apps, and Top 5 models.

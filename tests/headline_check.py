@@ -1149,6 +1149,43 @@ do {
     check(sBad == 403, "DNS-rebinding Host header rejected with 403")
     let (sBadPort, _, _) = rawGet("/api/stats", fin: false, host: "evil.com:\(port)")
     check(sBadPort == 403, "non-loopback Host with port rejected with 403")
+    // v2.5.1: CSRF & Sec-Fetch-Site protection on /api/mode and /api/stats
+    func rawReq(_ method: String, _ path: String, extraHeaders: [String] = []) -> Int {
+        let fd = Darwin.socket(AF_INET, SOCK_STREAM, 0)
+        guard fd >= 0 else { return 0 }
+        defer { Darwin.close(fd) }
+        var addr = sockaddr_in()
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_port = port.bigEndian
+        addr.sin_addr = in_addr(s_addr: INADDR_LOOPBACK.bigEndian)
+        let connected = withUnsafePointer(to: &addr) { ptr -> Int32 in
+            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
+                Darwin.connect(fd, sa, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        guard connected == 0 else { return 0 }
+        let hdrs = (["Host: 127.0.0.1"] + extraHeaders).joined(separator: "\r\n")
+        let req = "\(method) \(path) HTTP/1.1\r\n\(hdrs)\r\n\r\n"
+        _ = req.withCString { send(fd, $0, strlen($0), 0) }
+        var buf = [UInt8](repeating: 0, count: 4096)
+        let n = recv(fd, &buf, buf.count, 0)
+        guard n > 0 else { return 0 }
+        let txt = String(decoding: buf[0..<n], as: UTF8.self)
+        let first = txt.components(separatedBy: "\r\n").first ?? ""
+        return Int(first.split(separator: " ").dropFirst().first.map(String.init) ?? "") ?? 0
+    }
+    check(rawReq("GET", "/api/mode?set=browser") == 403, "GET /api/mode CSRF rejected with 403")
+    check(rawReq("POST", "/api/mode?set=browser") == 403, "POST /api/mode without CSRF token rejected with 403")
+    check(rawReq("GET", "/api/stats", extraHeaders: ["Sec-Fetch-Site: cross-site"]) == 403, "cross-site Sec-Fetch-Site rejected with 403")
+    if let r = b0.range(of: "var CSRF = '") {
+        let after = b0[r.upperBound...]
+        if let q = after.firstIndex(of: "'") {
+            let tok = String(after[..<q])
+            check(tok.count == 32, "embedded 128-bit hex CSRF token")
+            check(rawReq("POST", "/api/mode?set=island", extraHeaders: ["X-TokenBurn-Token: \(tok)"]) == 200,
+                  "POST /api/mode with valid X-TokenBurn-Token succeeds")
+        }
+    }
     server.stop()
 }
 print("PASS: dashboard server HTTP smoke — routes, CSV headers, 404, FIN-after-request")
@@ -1305,8 +1342,16 @@ do {
     strip23.update(Array(manyApps.prefix(2)))
     strip23.prepare(width: 408)
     check(strip23.overflowText == nil && strip23.rowCount == 1, "no +N chip when everything fits")
+
+    // v2.5.1: AutoUpdater URL allowlist, baseURL /v1 stripping, loopback proxy endpoint dedup
+    check(AutoUpdater.isAllowedDownloadURL(URL(string: "https://tokenburn.neural-forge.io/downloads/TokenBurn.zip")!), "HTTPS official download allowed")
+    check(!AutoUpdater.isAllowedDownloadURL(URL(string: "http://tokenburn.neural-forge.io/downloads/TokenBurn.zip")!), "cleartext HTTP download rejected")
+    check(!AutoUpdater.isAllowedDownloadURL(URL(string: "https://evil.example.com/TokenBurn.zip")!), "untrusted download host rejected")
+    check(Config.validateBaseURL("http://localhost:4000/v1").url == "http://localhost:4000", "validateBaseURL strips /v1")
+    check(Config.isSameProxyEndpoint("http://127.0.0.1:4000/v1", as: "http://localhost:4000"), "127.0.0.1:4000 matches localhost:4000")
+    check(!Config.isSameProxyEndpoint("http://localhost:11434/v1", as: "http://localhost:4000"), "Ollama :11434 never matches :4000")
 }
-print("PASS: v2.2/v2.3 — budget bar, Host guard, badge AX, T/P formatting, 3 themes, single-row chips verified")
+print("PASS: v2.2/v2.3/v2.5.1 — budget bar, Host+CSRF guard, URL pinning, T/P formatting, 3 themes, single-row chips verified")
 '''
 
 

@@ -6,11 +6,11 @@
 
 **Know what your agents are burning before the invoice does.**
 
-*Live tok/s and $/hr in your macOS menu bar · switch 1D, 1W, 1M, or 1Y in place · virtual-key budget bar & sparkline included.*
+*Live output `tok/s` and `$/hr` across a Floating Dynamic Island, Menu Bar Pill & Popover, and Native Expanded Dashboard · Universal macOS 13+ (`arm64` + `x86_64`).*
 
-[![macOS](https://img.shields.io/badge/macOS-13%2B-black?logo=apple&logoColor=white)](https://tokenburn.neural-forge.io)
+[![macOS](https://img.shields.io/badge/macOS-13%2B%20Universal-black?logo=apple&logoColor=white)](https://tokenburn.neural-forge.io)
 [![Swift](https://img.shields.io/badge/Swift-5-orange?logo=swift&logoColor=white)](/main.swift)
-[![Version](https://img.shields.io/badge/version-2.5-blue)](https://tokenburn.neural-forge.io)
+[![Version](https://img.shields.io/badge/version-2.5.1-blue)](https://tokenburn.neural-forge.io)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](/LICENSE)
 [![Download](https://img.shields.io/badge/download-zip-success)](https://tokenburn.neural-forge.io/downloads/TokenBurn.zip)
 [![Stars](https://img.shields.io/github/stars/TJCurnutte/tokenburn?style=social)](https://github.com/TJCurnutte/tokenburn/stargazers)
@@ -26,7 +26,13 @@
 
 No dashboard tab to babysit. No `kubectl get wallet`. Just the menu bar you're already staring at, now telling you the truth about your burn rate.
 
-## 🎨 LiteLLM-Inspired Themes & Virtual-Key Budgets (v2.2)
+## ✨ Three Native Surfaces (v2.5)
+
+- **Floating Dynamic Island:** Draggable, magnetic snap-to-grid capsule with theme-matched glow (`Ember`, `LiteLLM Dark`, `LiteLLM Light`), pulsing circular active-harness logos, 12-bar sparkline, and an expandable live drawer. Automatically re-anchors when external monitors disconnect.
+- **Menu Bar Pill & Popover:** Live output `tok/s` and tier-colored `$/hr` in your status bar, opening a self-sizing popover with `1D / 1W / 1M / 1Y` CoreGraphics stacked Proxy + Local bars, `/key/info` virtual-key budget burn-down, open AI apps, and Top 5 models.
+- **Native Expanded App (`⌘D`):** One-click expansion into a native `WKWebView` macOS app window (backed by loopback-only `127.0.0.1:48321`) comparing actual LiteLLM spend against cache-aware Direct API retail estimates, with daily curves, sortable app/model breakdowns, and CSV export.
+
+## 🎨 LiteLLM-Inspired Themes & Virtual-Key Budgets
 
 Click the menu bar pill → **Prefs… (`⌘,`) → Theme → LiteLLM Dark** (or **LiteLLM Light**) → **Save**:
 - **LiteLLM Dark & LiteLLM Light:** `#0117BE` primary controls paired with neutral dark-slate (`#090b10` / `#111420`) or clean light (`#f1f5f9` / `#ffffff`) surfaces, a blue menu-bar bolt, a table-style Top models card (`Model` / `Tokens` / `Spend`), and a matching `⌘D` web dashboard. **Ember** (dark obsidian + amber) remains the default.
@@ -69,9 +75,10 @@ One glance and you know: is this session a drip, a stream, or a firehose?
 
 ## 🚀 Quick Start
 
-1. [Download TokenBurn](https://tokenburn.neural-forge.io) → unzip → drag **TokenBurn** to **Applications** and open it.
-2. Click the menu bar pill → **Prefs… (`⌘,`)** → enter your LiteLLM proxy URL (default `http://localhost:4000`, or set `LITELLM_BASE_URL` in your env file) and choose the file holding `LITELLM_API_KEY`.
-3. Click **Test Connection**, then **Save**. Done — the pill goes live.
+1. [Download TokenBurn](https://tokenburn.neural-forge.io/downloads/TokenBurn.zip) → unzip → drag **TokenBurn** to **Applications** and open it (Universal binary: Apple Silicon & Intel, macOS 13.0+).
+   - **First launch (un-notarized open-source build):** Click **Done** on the macOS Gatekeeper prompt, then open **System Settings → Privacy & Security → Open Anyway** — or run `xattr -dr com.apple.quarantine /Applications/TokenBurn.app` in Terminal.
+2. Open **Prefs… (`⌘,`)** → enter your LiteLLM proxy URL (or leave blank to auto-discover from `LITELLM_BASE_URL` / `OPENAI_BASE_URL` / `ANTHROPIC_BASE_URL` / `~/.claude/settings.json`) and paste your `sk-...` API key directly (saves `0600` to `~/.config/tokenburn/.env`, or auto-discovers existing `.env` files).
+3. Click **Test Connection**, then **Save**. Done — the pill or Dynamic Island goes live immediately.
 
 > **Using a non-admin LiteLLM virtual key?** If TokenBurn reports `HTTP 403 — virtual key needs get_spend_routes permission`, grant spend-log read access when generating or updating the key:
 > ```bash
@@ -85,10 +92,11 @@ One glance and you know: is this session a drip, a stream, or a firehose?
 
 | Flag / Variable / File | Purpose |
 |---|---|
-| `--once` | Runs a read-only diagnostic pass against your configured proxy + local history, prints a summary, and exits |
+| `--once` / `--once-fast` | Runs a hermetic read-only diagnostic pass against your configured proxy + local history, prints a summary, and exits without writing `history.json` |
 | `--export-csv /path/out.csv` | Exports full daily history (RFC-4180 UTF-8 CSV with per-model columns) and exits |
-| `LITELLM_BASE_URL` | Fallback proxy URL (read from your configured `.env` file or process environment when `Prefs…` Base URL is blank) |
-| `LITELLM_API_KEY` | Bearer key read at runtime from your `.env` file (auto-discovered from `~/.config/tokenburn/.env`, `~/.litellm/.env`, `~/.env`, or `~/.hermes/.env`) or process environment |
+| `LITELLM_BASE_URL` / `LITELLM_PROXY_URL` | Fallback proxy URL (also auto-discovers non-direct proxy URLs from `OPENAI_BASE_URL`, `ANTHROPIC_BASE_URL`, and `~/.claude/settings.json`, stripping trailing `/v1`) |
+| `LITELLM_API_KEY` / `LITELLM_MASTER_KEY` | Bearer key read at runtime (paste directly in `Prefs…` to save `0600` to `~/.config/tokenburn/.env`, or auto-discovered across `~/.config/tokenburn/.env`, `~/.litellm/.env`, `~/.config/litellm/.env`, `~/litellm/.env`, `~/.env`, and `~/.hermes/.env`) |
+| `TOKENBURN_NO_AUTOUPDATE=1` | Disables the background SHA-256 + codesign-verified `version.json` update check |
 | `TOKENBURN_THEME` | Overrides the active theme (`ember`, `litellm`, or `litellm-light`) for the current process |
 | `TOKENBURN_RENDER` | Offscreen QA hook: writes a deterministic popover fixture (`.png`) or themed dashboard page (`.html`) to the given path and exits (`TOKENBURN_RENDER_BUDGET=1` includes a sample `/key/info` budget bar) |
 | `TOKENBURN_TRACE=1` | Prints launch and first-poll timing milestones to stdout |
@@ -111,7 +119,8 @@ cd tokenburn
 python3 tests/headline_check.py        # display, parsing, wake, security & theme pins
 python3 tests/ab_fixture_check.py      # deterministic A/B fixtures
 python3 tests/replay_check.py --check  # parity vectors vs reference impl
-./scripts/release-verify.sh            # zip, codesign, checksum & version stamp gate
+python3 tests/virtual_env_matrix.py    # hermetic multi-environment & auto-detector matrix
+./scripts/release-verify.sh            # Universal slices, minos 13.0, codesign, version.json & checksum gate
 ```
 
 All four run offline and deterministically. `tests/ab_check.py` adds a live A/B pass against a real proxy when configured.
@@ -119,7 +128,7 @@ All four run offline and deterministically. `tests/ab_check.py` adds a live A/B 
 
 ## 🔒 Privacy
 
-TokenBurn makes network requests **only** to the LiteLLM proxy URL you configure (plus binding its local-only dashboard to `127.0.0.1:48321` with strict loopback `Host`-header verification). To merge non-proxy usage without double-counting, TokenBurn also reads local telemetry files on your Mac if present (`Antigravity` conversation SQLite DBs, `Factory` session JSONs, `Codex` SQLite state, and `Claude Code` JSONL transcripts) and stores aggregated daily totals in `~/Library/Application Support/TokenBurn/history.json`. No analytics, no telemetry uploads, no third-party servers.
+TokenBurn sends **zero analytics or usage telemetry**. Network requests go strictly to the LiteLLM proxy URL you configure (plus binding its local-only dashboard to `127.0.0.1:48321` with loopback `Host`-header + CSRF token verification), alongside a lightweight launch/12h update check against `https://tokenburn.neural-forge.io/downloads/version.json` that verifies SHA-256 and bundle code signatures before updating (opt out anytime with `TOKENBURN_NO_AUTOUPDATE=1`). To merge non-proxy usage without double-counting, TokenBurn reads local telemetry files on your Mac if present (`Antigravity` conversation SQLite DBs, `Factory` session JSONs, `Codex` SQLite state, and `Claude Code` JSONL transcripts) and stores aggregated daily totals locally in `~/Library/Application Support/TokenBurn/history.json` (`0600`).
 
 ## 📄 License & Disclaimer
 

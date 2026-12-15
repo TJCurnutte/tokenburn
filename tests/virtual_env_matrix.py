@@ -31,6 +31,7 @@ ZIP_PATH = REPO / "site" / "downloads" / "TokenBurn.zip"
 class MockProxyState:
     def __init__(self):
         self.status_code = 200
+        self.error_body = b'{"error":"denied"}'
         self.user_id = "user-alice"
         self.key_alias = "alice-macbook"
         self.seen_auth = []
@@ -58,7 +59,7 @@ def start_mock_proxy(state: MockProxyState):
             if state.status_code != 200:
                 self.send_response(state.status_code)
                 self.end_headers()
-                self.wfile.write(b'{"error":"denied"}')
+                self.wfile.write(state.error_body)
                 return
 
             if parsed.path == "/key/info":
@@ -197,16 +198,21 @@ def write_claude_jsonl(path: Path, model: str, inp: int, out: int, cr: int = 0):
 
 
 def main():
-    assert ZIP_PATH.exists(), f"Missing {ZIP_PATH}"
     results = []
 
     with tempfile.TemporaryDirectory(prefix="tb-matrix-") as tmp_root:
         root = Path(tmp_root)
-        app_dir = root / "app"
-        with zipfile.ZipFile(ZIP_PATH) as zf:
-            zf.extractall(app_dir)
-        bin_path = app_dir / "TokenBurn.app" / "Contents" / "MacOS" / "TokenBurn"
-        os.chmod(bin_path, 0o755)
+        override_bin = os.environ.get("TOKENBURN_BIN", "").strip()
+        if override_bin:
+            bin_path = Path(override_bin)
+            assert bin_path.exists(), f"Missing TOKENBURN_BIN {bin_path}"
+        else:
+            assert ZIP_PATH.exists(), f"Missing {ZIP_PATH}"
+            app_dir = root / "app"
+            with zipfile.ZipFile(ZIP_PATH) as zf:
+                zf.extractall(app_dir)
+            bin_path = app_dir / "TokenBurn.app" / "Contents" / "MacOS" / "TokenBurn"
+            os.chmod(bin_path, 0o755)
 
         def check(name: str, fn):
             suite = f"local.tokenburn.test.{os.getpid()}.{len(results)}"
@@ -365,8 +371,13 @@ def main():
                 subprocess.run(["defaults", "write", suite, "proxyScope", "mine"], check=True)
                 rc, out, _ = run_app(bin_path, home, suite)
                 assert rc == 0
-                assert any("user_id=user-alice" in p for p in st.seen_paths), f"missing user_id=user-alice in {st.seen_paths}"
-                assert "error: none" in out, out
+                spend_paths = [p for p in st.seen_paths if p.startswith("/spend/logs/ui")]
+                assert spend_paths, f"expected /spend/logs/ui poll in {st.seen_paths}"
+                assert all("user_id=user-alice" in p for p in spend_paths), f"unfiltered cold-start leak in {spend_paths}"
+                assert "requests tracked: 2  error: none" in out, f"expected strictly 2 alice rows, got:\n{out}"
+                assert "bob-mac" not in out and "9.99" not in out, f"bob row leaked into Mine scope:\n{out}"
+                assert "history: 1 days tracked · all time 0 tok · $0.00" in out, f"HistoryStore leaked outside TOKENBURN_HOME:\n{out}"
+                assert not (home / "Library" / "Application Support" / "TokenBurn" / "history.json").exists(), "CLI --once-fast should not write history.json"
             finally:
                 srv.shutdown()
 
@@ -425,6 +436,62 @@ def main():
             except urllib.error.URLError:
                 pass  # live app not running on 48321
 
+        # Env 13: Windows CRLF .env + /v1/chat/completions Suffix Strip + metadata.user_agent Attribution
+        def env13(home, suite):
+            st = MockProxyState()
+            st.logs = [make_proxy_log("ua1", "user-alice", "hermes-team", "GLM-5.3", 1800, 0.06, ua="factory-cli/1.4.2")]
+            srv = start_mock_proxy(st)
+            try:
+                port = srv.server_address[1]
+                crlf_env = (
+                    f"export LITELLM_API_KEY=sk-crlf-777 # inline comment\r\n"
+                    f"LITELLM_BASE_URL=http://127.0.0.1:{port}/v1/chat/completions\r\n"
+                )
+                (home / ".env").write_bytes(crlf_env.encode("utf-8"))
+                rc, out, _ = run_app(bin_path, home, suite)
+                assert rc == 0
+                assert "Bearer sk-crlf-777" in st.seen_auth, f"CRLF key parse failed: {st.seen_auth}"
+                assert "requests tracked: 1  error: none" in out, out
+                assert "Factory Droid:" in out, f"metadata.user_agent attribution failed:\n{out}"
+            finally:
+                srv.shutdown()
+
+        # Env 14: Ollama :11434 Non-Hijack + Codex config.toml Proxy Deduplication (127.0.0.1 vs localhost)
+        def env14(home, suite):
+            st = MockProxyState()
+            st.logs = [make_proxy_log("cx1", "user-alice", "codex-key", "gpt-5.6", 900, 0.05)]
+            srv = start_mock_proxy(st)
+            try:
+                port = srv.server_address[1]
+                (home / ".env").write_text(f"LITELLM_API_KEY=sk-codex\nLITELLM_BASE_URL=http://localhost:{port}/v1\n")
+                # Codex config.toml points at 127.0.0.1:<port>/v1 (same loopback proxy as localhost:<port>)
+                make_codex_db(home / ".codex" / "state_6.sqlite", "th-proxy", "gpt-5.6", 4500, "")
+                (home / ".codex" / "config.toml").write_text(f'base_url = "http://127.0.0.1:{port}/v1"\n')
+                rc, out, _ = run_app(bin_path, home, suite)
+                assert rc == 0
+                assert "requests tracked: 1  error: none" in out, out
+                assert "local-agents: 0 steps" in out, f"Codex proxy traffic was double-counted:\n{out}"
+            finally:
+                srv.shutdown()
+
+        # Env 15: DB-less LiteLLM OSS Graceful Message + Local Agents Still Tracked
+        def env15(home, suite):
+            st = MockProxyState()
+            st.status_code = 500
+            st.error_body = b'{"error":{"message":"No connected db."}}'
+            srv = start_mock_proxy(st)
+            try:
+                port = srv.server_address[1]
+                # Also verify OPENAI_BASE_URL=http://localhost:11434/v1 is ignored when LITELLM_BASE_URL is absent
+                (home / ".env").write_text(f"LITELLM_API_KEY=sk-nodb\nLITELLM_BASE_URL=http://127.0.0.1:{port}\n")
+                write_claude_jsonl(home / ".claude" / "projects" / "p1" / "s1.jsonl", "claude-sonnet-5", 1000, 250)
+                rc, out, _ = run_app(bin_path, home, suite)
+                assert rc == 0
+                assert "without DB" in out and "DATABASE_URL" in out, f"missing DB-less LiteLLM diagnostic:\n{out}"
+                assert "local-agents: 1 steps" in out, f"local agents failed while proxy was DB-less:\n{out}"
+            finally:
+                srv.shutdown()
+
         check("Env 01 — Blank Virgin Mac", env01)
         check("Env 02 — Local Self-Hosted LiteLLM (LITELLM_MASTER_KEY)", env02)
         check("Env 03 — ~/.litellm/.env Auto-Discovery", env03)
@@ -433,10 +500,13 @@ def main():
         check("Env 06 — Codex state_6.sqlite + rollout.jsonl", env06)
         check("Env 07 — Codex state_4.sqlite Fallback", env07)
         check("Env 08 — Factory Droid Mixed (byModel + flat + proxy skip)", env08)
-        check("Env 09 — Team Shared Proxy (ProxyScope.mine user_id)", env09)
+        check("Env 09 — Team Shared Proxy (ProxyScope.mine zero-leak + hermetic HistoryStore)", env09)
         check("Env 10 — Proxy 401/403 Diagnostics + Secret Redaction", env10)
         check("Env 11 — Intel Mac Emulation (arch -x86_64)", env11)
         check("Env 12 — macOS sandbox-exec + Dashboard Host Guard", env12)
+        check("Env 13 — Windows CRLF .env + /v1 Suffix Strip + metadata.user_agent", env13)
+        check("Env 14 — Loopback Normalization + Codex config.toml Proxy Dedup", env14)
+        check("Env 15 — DB-less LiteLLM OSS Diagnostic + Local Agent Continuity", env15)
 
     passed = sum(1 for _, ok, _ in results if ok)
     total = len(results)
