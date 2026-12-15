@@ -7,13 +7,31 @@ Allow: /
 User-Agent: OAI-SearchBot
 Allow: /
 
+User-Agent: ChatGPT-User
+Allow: /
+
 User-Agent: ClaudeBot
+Allow: /
+
+User-Agent: Claude-Web
+Allow: /
+
+User-Agent: anthropic-ai
 Allow: /
 
 User-Agent: PerplexityBot
 Allow: /
 
+User-Agent: Perplexity-User
+Allow: /
+
 User-Agent: Google-Extended
+Allow: /
+
+User-Agent: Applebot-Extended
+Allow: /
+
+User-Agent: CCBot
 Allow: /
 
 Sitemap: https://tokenburn.neural-forge.io/sitemap.xml

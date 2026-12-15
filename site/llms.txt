@@ -6,6 +6,7 @@
 
 - [TokenBurn](https://tokenburn.neural-forge.io/): live output `tok/s` and `$/hr` across a Floating Dynamic Island, Menu Bar Pill & Popover (`1D / 1W / 1M / 1Y`), and Native Expanded App (`⌘D`).
 - [Markdown twin](https://tokenburn.neural-forge.io/index.md): full page and FAQ in clean markdown for agents.
+- [Full LLM spec](https://tokenburn.neural-forge.io/llms-full.txt): complete single-fetch product spec, install commands, privacy model, and FAQ.
 - [Source code](https://github.com/TJCurnutte/tokenburn): `main.swift` (the whole app), `build.sh`, `LICENSE` (MIT), `CHANGELOG.md`, offline & virtual-env test suites.
 
 ## Get it

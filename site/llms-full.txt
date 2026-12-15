@@ -1,0 +1,58 @@
+# TokenBurn: Live LiteLLM Token Usage & Cost for Mac
+
+> TokenBurn (v2.5.4) is a free, MIT-licensed native macOS app (Universal `arm64` + `x86_64`, macOS 13.0+) written in a single Swift file (`main.swift`). It tracks live LiteLLM proxy and local AI harness token usage (`tok/s` and `$/hr`) across three native surfaces with zero telemetry.
+
+## Three Native Surfaces
+
+1. **Floating Dynamic Island:** Draggable, magnetic snap-to-grid desktop capsule with theme-matched glow (`LiteLLM Light` default, `LiteLLM Dark`, `Ember`), pulsing circular active-harness logos, 12-bar sparkline, and an expandable live harness drawer. Automatically clamps to active screens when external monitors disconnect.
+2. **Menu Bar Pill & Popover:** Live output `tok/s` and tier-colored `$/hr` (`<$1/hr` ink, `$1–$5/hr` amber, `$5+/hr` red) in the macOS status bar. Opens a self-sizing popover with `1D / 1W / 1M / 1Y` CoreGraphics stacked Proxy + Local bar charts, `/key/info` virtual-key budget burn-down (`$spend / $max_budget`, reset countdown, `RPM`/`TPM` headroom), open AI apps, and Top 5 models.
+3. **Native Expanded App (`⌘D`):** Loopback-only (`127.0.0.1:48321`, `Host`-header + per-launch CSRF token verified) `WKWebView` dashboard comparing actual LiteLLM proxy spend against cache-aware Direct API retail estimates across daily curves, sortable applications/models tables, and CSV export.
+
+## Install on macOS (Zero Gatekeeper Warnings)
+
+```sh
+brew install --cask TJCurnutte/tap/tokenburn
+```
+
+Or via 1-line Terminal installer (verifies SHA-256 + `codesign` from GitHub Releases and clears `com.apple.quarantine` automatically):
+
+```sh
+curl -fsSL https://tokenburn.neural-forge.io/install.sh | sh
+```
+
+Manual `.zip` download: <https://github.com/TJCurnutte/tokenburn/releases/latest/download/TokenBurn.zip>
+
+## Connect LiteLLM
+
+1. Press **`⌘,`** to open **Preferences**.
+2. Enter your LiteLLM proxy URL (or leave blank to auto-discover `LITELLM_BASE_URL`, `OPENAI_BASE_URL`, `ANTHROPIC_BASE_URL`, or `~/.claude/settings.json`).
+3. Paste your `sk-...` API key directly (saved `0600` to `~/.config/tokenburn/.env`, or auto-discovered from `~/.litellm/.env`, `~/.config/litellm/.env`, `~/litellm/.env`, `~/.env`, or `~/.hermes/.env`).
+4. Click **Save**.
+
+## Privacy & Security Model
+
+- **Zero Telemetry:** TokenBurn sends zero analytics or usage telemetry. Network requests go strictly to your configured LiteLLM proxy plus a lightweight launch/12h update check against GitHub Releases (`version.json`, mirrored at `https://tokenburn.neural-forge.io/downloads/version.json`) that verifies `CryptoKit.SHA256` and `codesign --verify --deep --strict` before updating (`TOKENBURN_NO_AUTOUPDATE=1` disables updates).
+- **Local Harness Deduplication:** Reads local telemetry on your Mac (`Antigravity`, `Factory Droid`, `Codex`, `Claude Code`) while deduplicating loopback/proxy traffic so tokens are never double-counted.
+- **Local Storage:** Aggregated daily totals are stored locally in `~/Library/Application Support/TokenBurn/history.json` (`0600`).
+
+## Frequently Asked Questions
+
+**What is TokenBurn?**
+A free, open-source (MIT) native macOS app that shows live LiteLLM and local AI harness token usage (`tok/s`), virtual-key budgets, and burn rate (`$/hr`).
+
+**How do I install TokenBurn without macOS Gatekeeper warnings?**
+Use Homebrew (`brew install --cask TJCurnutte/tap/tokenburn`) or `curl -fsSL https://tokenburn.neural-forge.io/install.sh | sh`. Both verify SHA-256 and bundle signatures from GitHub Releases and clear `com.apple.quarantine` automatically.
+
+**How does TokenBurn compare LiteLLM spend vs Direct API cost?**
+The Expanded App (`⌘D`) compares actual LiteLLM proxy billed spend against a cache-aware Direct API retail estimate across daily charts, applications, and models.
+
+**Does TokenBurn collect my data?**
+No. Zero telemetry or analytics leave your Mac.
+
+## Links
+
+- Website: <https://tokenburn.neural-forge.io/>
+- GitHub: <https://github.com/TJCurnutte/tokenburn>
+- Homebrew Tap: <https://github.com/TJCurnutte/homebrew-tap>
+- License: MIT (<https://github.com/TJCurnutte/tokenburn/blob/main/LICENSE>)
+- Disclaimer: TokenBurn is an independent open-source project and is not affiliated with or endorsed by BerriAI, Inc. LiteLLM is a trademark of BerriAI, Inc.

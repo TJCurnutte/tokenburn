@@ -1,4 +1,4 @@
-# TokenBurn — Live LiteLLM & AI harness token usage on macOS
+# TokenBurn: Live LiteLLM & AI harness token usage on macOS
 
 TokenBurn shows your LiteLLM and local AI harness token usage live on macOS across three native surfaces — a **Floating Dynamic Island** with pulsing active-app badges, a **Menu Bar Pill & Popover** (`1D / 1W / 1M / 1Y` stacked bar chart, virtual-key budget bar & sparkline), and a **Native Expanded App (`⌘D`)** comparing actual proxy spend against cache-aware Direct API cost. Free and open source (MIT License).
 

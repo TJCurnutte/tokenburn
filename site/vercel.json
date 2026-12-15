@@ -15,6 +15,18 @@
       ]
     },
     {
+      "source": "/llms(-full)?\\.txt",
+      "headers": [
+        { "key": "Content-Type", "value": "text/plain; charset=utf-8" }
+      ]
+    },
+    {
+      "source": "/index\\.md",
+      "headers": [
+        { "key": "Content-Type", "value": "text/markdown; charset=utf-8" }
+      ]
+    },
+    {
       "source": "/downloads/(version\\.json|.*\\.sha256)",
       "headers": [
         { "key": "Cache-Control", "value": "public, max-age=0, must-revalidate" }
