@@ -164,7 +164,8 @@ withApp { app in
     check(content.copyButton.symbolName == "doc.on.doc" && content.prefsButton.symbolName == "gearshape"
           && content.moreButton.symbolName == "ellipsis", "Copy / Prefs / More are icon buttons")
     let moreTitles = content.makeMoreMenu().items.map { $0.title }
-    check(moreTitles == ["Export CSV…", "", "Quit TokenBurn"], "More menu holds only Export CSV… and Quit (\(moreTitles))")
+    check(moreTitles.contains("Check for Updates…"), "more menu includes Check for Updates…")
+    check(moreTitles == ["Check for Updates…", "Export CSV…", "", "Quit TokenBurn"], "More menu holds Check for Updates…, Export CSV…, and Quit (\(moreTitles))")
     // Flashes acknowledge in place, without closing the popover.
     content.flashRefreshing()
     check(content.refreshButton.symbolName == "hourglass", "refresh flashes in place")

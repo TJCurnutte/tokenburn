@@ -516,17 +516,42 @@ enum AutoUpdater {
         }
         guard fm.isWritableFile(atPath: (bundlePath as NSString).deletingLastPathComponent) else { return }
 
-        performCheck(bundlePath: bundlePath, delay: 2.5)
+        performCheck(bundlePath: bundlePath, delay: 2.5, interactive: false)
         if periodicTimer == nil, testManifest.isEmpty {
             let t = Timer.scheduledTimer(withTimeInterval: 12 * 3600, repeats: true) { _ in
-                performCheck(bundlePath: bundlePath, delay: 0)
+                performCheck(bundlePath: bundlePath, delay: 0, interactive: false)
             }
             RunLoop.main.add(t, forMode: .common)
             periodicTimer = t
         }
     }
 
-    private static func performCheck(bundlePath: String, delay: TimeInterval) {
+    static func checkManually() {
+        let bundlePath = Bundle.main.bundlePath
+        let fm = FileManager.default
+        let isSymlink = ((try? fm.attributesOfItem(atPath: bundlePath))?[.type] as? FileAttributeType) == .typeSymbolicLink
+        guard bundlePath.hasSuffix(".app"),
+              !bundlePath.contains("/AppTranslocation/"),
+              !isSymlink,
+              fm.isWritableFile(atPath: (bundlePath as NSString).deletingLastPathComponent) else {
+            showAlert(title: "Cannot update in place",
+                      body: "Move TokenBurn.app to /Applications (or install via Homebrew / curl) to enable in-app updates.")
+            return
+        }
+        performCheck(bundlePath: bundlePath, delay: 0, interactive: true)
+    }
+
+    private static func showAlert(title: String, body: String) {
+        DispatchQueue.main.async {
+            NSApp.activate(ignoringOtherApps: true)
+            let a = NSAlert()
+            a.messageText = title
+            a.informativeText = body
+            a.runModal()
+        }
+    }
+
+    private static func performCheck(bundlePath: String, delay: TimeInterval, interactive: Bool) {
         let env = ProcessInfo.processInfo.environment
         let custom = env["TOKENBURN_UPDATE_MANIFEST_URL"] ?? ""
         let candidates: [URL] = !custom.isEmpty
@@ -539,16 +564,21 @@ enum AutoUpdater {
 
         DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + delay) {
             lock.lock()
-            if isUpdating { lock.unlock(); return }
+            if isUpdating {
+                lock.unlock()
+                if interactive { showAlert(title: "Update already in progress", body: "TokenBurn is currently downloading an update.") }
+                return
+            }
             isUpdating = true
             lock.unlock()
-            fetchManifest(from: validCandidates, index: 0, curVer: curVer, curBuild: curBuild, bundlePath: bundlePath)
+            fetchManifest(from: validCandidates, index: 0, curVer: curVer, curBuild: curBuild, bundlePath: bundlePath, interactive: interactive)
         }
     }
 
-    private static func fetchManifest(from urls: [URL], index: Int, curVer: String, curBuild: Int, bundlePath: String) {
+    private static func fetchManifest(from urls: [URL], index: Int, curVer: String, curBuild: Int, bundlePath: String, interactive: Bool) {
         guard index < urls.count else {
             lock.lock(); isUpdating = false; lock.unlock()
+            if interactive { showAlert(title: "Update check failed", body: "Could not reach GitHub Releases. Check your connection and try again.") }
             return
         }
         var req = URLRequest(url: urls[index], cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 6)
@@ -562,9 +592,10 @@ enum AutoUpdater {
                   let urlStr = obj["url"] as? String,
                   let zipURL = URL(string: urlStr), isAllowedDownloadURL(zipURL) else {
                 if index + 1 < urls.count {
-                    fetchManifest(from: urls, index: index + 1, curVer: curVer, curBuild: curBuild, bundlePath: bundlePath)
+                    fetchManifest(from: urls, index: index + 1, curVer: curVer, curBuild: curBuild, bundlePath: bundlePath, interactive: interactive)
                 } else {
                     lock.lock(); isUpdating = false; lock.unlock()
+                    if interactive { showAlert(title: "Update check failed", body: "Could not reach GitHub Releases. Check your connection and try again.") }
                 }
                 return
             }
@@ -575,6 +606,7 @@ enum AutoUpdater {
                 && !remoteVer.isEmpty && remoteVer.compare(curVer, options: .numeric) == .orderedDescending)
             guard newerBuild || newerSemverSameBuild else {
                 lock.lock(); isUpdating = false; lock.unlock()
+                if interactive { showAlert(title: "TokenBurn is up to date", body: "You're running TokenBurn v\(curVer) (build \(curBuild)).") }
                 return
             }
             self.downloadAndInstall(zipURL: zipURL, expectedSHA: remoteSHA.lowercased(), bundlePath: bundlePath)
@@ -5479,6 +5511,7 @@ final class PopoverViewController: NSViewController {
     var onRefresh: (() -> Void)?
     var onCopy: (() -> Void)?
     var onExport: (() -> Void)?
+    var onCheckUpdates: (() -> Void)?
     var onToggleIsland: (() -> Void)?
     var onPrefs: (() -> Void)?
     var onQuit: (() -> Void)?
@@ -5717,6 +5750,7 @@ final class PopoverViewController: NSViewController {
             item.target = action
             menu.addItem(item)
         }
+        add("Check for Updates…") { [weak self] in self?.onCheckUpdates?() }
         add("Export CSV…") { [weak self] in self?.onExport?() }
         menu.addItem(.separator())
         add("Quit TokenBurn", key: "q") { [weak self] in self?.onQuit?() }
@@ -5888,6 +5922,7 @@ final class PopoverController: NSObject, NSPopoverDelegate {
         content.onRefresh = { [weak self] in self?.app?.refreshNow() }
         content.onCopy = { [weak self] in self?.app?.copySummary() }
         content.onExport = { [weak self] in self?.app?.exportCSV() }
+        content.onCheckUpdates = { [weak self] in self?.close(); AutoUpdater.checkManually() }
         content.onToggleIsland = { [weak self] in self?.app?.toggleNotchIsland() }
         content.onPrefs = { [weak self] in self?.app?.editConfig() }
         content.onQuit = { NSApp.terminate(nil) }

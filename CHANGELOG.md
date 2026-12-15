@@ -2,6 +2,11 @@
 
 All notable changes to TokenBurn are documented in this file.
 
+## [2.5.6] — 2026-12-15
+
+### Added
+- **Manual Update Check:** Added `Check for Updates…` to the popover's `⋯` menu (`AutoUpdater.checkManually()`) so users can trigger a GitHub Releases update check anytime.
+
 ## [2.5.5] — 2026-12-15
 
 ### Added
