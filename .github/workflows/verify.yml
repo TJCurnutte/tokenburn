@@ -56,14 +56,18 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
         run: |
-          mkdir -p /tmp/tb-ci-out
-          TOKENBURN_APP_OUT=/tmp/tb-ci-out/TokenBurn.app ./build.sh --package-only
           TAG="${GITHUB_REF_NAME}"
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" site/downloads/TokenBurn.zip site/downloads/TokenBurn.zip.sha256 site/downloads/version.json --clobber
+          if gh release view "$TAG" --json assets -q '.assets[].name' 2>/dev/null | grep -qx 'TokenBurn.zip'; then
+            echo "Release $TAG already contains pre-verified TokenBurn.zip; preserving SHA-256 parity with Homebrew tap and site."
           else
-            gh release create "$TAG" site/downloads/TokenBurn.zip site/downloads/TokenBurn.zip.sha256 site/downloads/version.json \
-              --title "TokenBurn $TAG" --generate-notes
+            mkdir -p /tmp/tb-ci-out
+            TOKENBURN_APP_OUT=/tmp/tb-ci-out/TokenBurn.app ./build.sh --package-only
+            if gh release view "$TAG" >/dev/null 2>&1; then
+              gh release upload "$TAG" site/downloads/TokenBurn.zip site/downloads/TokenBurn.zip.sha256 site/downloads/version.json --clobber
+            else
+              gh release create "$TAG" site/downloads/TokenBurn.zip site/downloads/TokenBurn.zip.sha256 site/downloads/version.json \
+                --title "TokenBurn $TAG" --generate-notes
+            fi
           fi
           if [ -n "$HOMEBREW_TAP_TOKEN" ]; then
             git clone "https://x-access-token:${HOMEBREW_TAP_TOKEN}@github.com/TJCurnutte/homebrew-tap.git" /tmp/homebrew-tap
