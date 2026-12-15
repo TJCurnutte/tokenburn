@@ -1351,6 +1351,8 @@ do {
     check(AutoUpdater.isAllowedDownloadURL(URL(string: "https://tokenburn.neural-forge.io/downloads/TokenBurn.zip")!), "HTTPS official download allowed")
     check(AutoUpdater.isAllowedDownloadURL(URL(string: "https://github.com/TJCurnutte/tokenburn/releases/download/v2.5.2/TokenBurn.zip")!), "GitHub Release download allowed")
     check(AutoUpdater.isAllowedDownloadURL(URL(string: "https://release-assets.githubusercontent.com/github-production-release-asset/123/asset.zip")!), "GitHub release-assets 302 redirect host allowed")
+    let busted = AutoUpdater.cacheBustedManifestURL(URL(string: "https://github.com/TJCurnutte/tokenburn/releases/latest/download/version.json")!)
+    check(busted.query?.contains("t=") == true && AutoUpdater.isAllowedDownloadURL(busted), "cache-busted manifest URL stays allowlisted")
     check(!AutoUpdater.isAllowedDownloadURL(URL(string: "http://tokenburn.neural-forge.io/downloads/TokenBurn.zip")!), "cleartext HTTP download rejected")
     check(!AutoUpdater.isAllowedDownloadURL(URL(string: "https://evil.example.com/TokenBurn.zip")!), "untrusted download host rejected")
     check(Config.validateBaseURL("http://localhost:4000/v1").url == "http://localhost:4000", "validateBaseURL strips /v1")

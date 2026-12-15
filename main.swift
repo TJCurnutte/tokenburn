@@ -819,7 +819,16 @@ enum AutoUpdater {
     ]
     private static let lock = NSLock()
     private static var isUpdating = false
+    private static var dismissedBuild: Int = 0
     private static var periodicTimer: Timer?
+
+    static func cacheBustedManifestURL(_ base: URL) -> URL {
+        guard var comps = URLComponents(url: base, resolvingAgainstBaseURL: false) else { return base }
+        var items = comps.queryItems ?? []
+        items.append(URLQueryItem(name: "t", value: String(Int(Date().timeIntervalSince1970))))
+        comps.queryItems = items
+        return comps.url ?? base
+    }
 
     static func isAllowedDownloadURL(_ url: URL) -> Bool {
         if let testOverride = ProcessInfo.processInfo.environment["TOKENBURN_UPDATE_MANIFEST_URL"],
@@ -842,21 +851,25 @@ enum AutoUpdater {
         return s.unicodeScalars.allSatisfy { ($0.value >= 0x30 && $0.value <= 0x39) || ($0.value >= 0x61 && $0.value <= 0x66) }
     }
 
+    private static var canWriteBundleInPlace: Bool {
+        let bundlePath = Bundle.main.bundlePath
+        let fm = FileManager.default
+        let isSymlink = ((try? fm.attributesOfItem(atPath: bundlePath))?[.type] as? FileAttributeType) == .typeSymbolicLink
+        return bundlePath.hasSuffix(".app")
+            && !bundlePath.contains("/AppTranslocation/")
+            && !isSymlink
+            && fm.isWritableFile(atPath: (bundlePath as NSString).deletingLastPathComponent)
+    }
+
     static func checkOnLaunchIfNeeded() {
         let env = ProcessInfo.processInfo.environment
         let testManifest = env["TOKENBURN_UPDATE_MANIFEST_URL"] ?? ""
         if env["TOKENBURN_NO_AUTOUPDATE"] == "1" { return }
         if testManifest.isEmpty && (env["TOKENBURN_HOME"] != nil || Config.isCLIMode) { return }
         let bundlePath = Bundle.main.bundlePath
-        guard bundlePath.hasSuffix(".app"),
-              !bundlePath.contains("/AppTranslocation/") else { return }
-        let fm = FileManager.default
-        if ((try? fm.attributesOfItem(atPath: bundlePath))?[.type] as? FileAttributeType) == .typeSymbolicLink {
-            return
-        }
-        guard fm.isWritableFile(atPath: (bundlePath as NSString).deletingLastPathComponent) else { return }
+        guard bundlePath.hasSuffix(".app") else { return }
 
-        performCheck(bundlePath: bundlePath, delay: 2.5, interactive: false)
+        performCheck(bundlePath: bundlePath, delay: 1.5, interactive: false)
         if periodicTimer == nil, testManifest.isEmpty {
             let t = Timer.scheduledTimer(withTimeInterval: 12 * 3600, repeats: true) { _ in
                 performCheck(bundlePath: bundlePath, delay: 0, interactive: false)
@@ -868,16 +881,6 @@ enum AutoUpdater {
 
     static func checkManually() {
         let bundlePath = Bundle.main.bundlePath
-        let fm = FileManager.default
-        let isSymlink = ((try? fm.attributesOfItem(atPath: bundlePath))?[.type] as? FileAttributeType) == .typeSymbolicLink
-        guard bundlePath.hasSuffix(".app"),
-              !bundlePath.contains("/AppTranslocation/"),
-              !isSymlink,
-              fm.isWritableFile(atPath: (bundlePath as NSString).deletingLastPathComponent) else {
-            showAlert(title: "Cannot update in place",
-                      body: "Move TokenBurn.app to /Applications (or install via Homebrew / curl) to enable in-app updates.")
-            return
-        }
         performCheck(bundlePath: bundlePath, delay: 0, interactive: true)
     }
 
@@ -906,7 +909,7 @@ enum AutoUpdater {
             lock.lock()
             if isUpdating {
                 lock.unlock()
-                if interactive { showAlert(title: "Update already in progress", body: "TokenBurn is currently downloading an update.") }
+                if interactive { showAlert(title: "Update check in progress", body: "TokenBurn is already checking for or installing an update.") }
                 return
             }
             isUpdating = true
@@ -921,7 +924,8 @@ enum AutoUpdater {
             if interactive { showAlert(title: "Update check failed", body: "Could not reach GitHub Releases. Check your connection and try again.") }
             return
         }
-        var req = URLRequest(url: urls[index], cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 6)
+        let reqURL = cacheBustedManifestURL(urls[index])
+        var req = URLRequest(url: reqURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 6)
         req.setValue("TokenBurn/\(curVer)", forHTTPHeaderField: "User-Agent")
         URLSession.shared.dataTask(with: req) { data, resp, _ in
             guard let http = resp as? HTTPURLResponse, http.statusCode == 200,
@@ -949,11 +953,55 @@ enum AutoUpdater {
                 if interactive { showAlert(title: "TokenBurn is up to date", body: "You're running TokenBurn v\(curVer) (build \(curBuild)).") }
                 return
             }
-            self.downloadAndInstall(zipURL: zipURL, expectedSHA: remoteSHA.lowercased(), bundlePath: bundlePath)
+            // Headless automated self-upgrade test hook skips modal alert.
+            if ProcessInfo.processInfo.environment["TOKENBURN_NO_RELAUNCH_OPEN"] == "1" {
+                self.downloadAndInstall(zipURL: zipURL, expectedSHA: remoteSHA.lowercased(), bundlePath: bundlePath, interactive: interactive)
+                return
+            }
+            lock.lock()
+            let alreadyDismissed = (!interactive && remoteBuild > 0 && dismissedBuild == remoteBuild)
+            lock.unlock()
+            if alreadyDismissed {
+                lock.lock(); isUpdating = false; lock.unlock()
+                return
+            }
+            let displayVer = remoteVer.isEmpty ? "build \(remoteBuild)" : "v\(remoteVer)"
+            DispatchQueue.main.async {
+                NSApp.activate(ignoringOtherApps: true)
+                let a = NSAlert()
+                a.messageText = "TokenBurn \(displayVer) is available"
+                if canWriteBundleInPlace {
+                    a.informativeText = "You're currently running v\(curVer). Download and relaunch into \(displayVer) now?"
+                    a.addButton(withTitle: "Update & Relaunch")
+                    a.addButton(withTitle: "Later")
+                    if a.runModal() == .alertFirstButtonReturn {
+                        DispatchQueue.global(qos: .userInitiated).async {
+                            self.downloadAndInstall(zipURL: zipURL, expectedSHA: remoteSHA.lowercased(), bundlePath: bundlePath, interactive: true)
+                        }
+                    } else {
+                        self.lock.lock()
+                        if remoteBuild > 0 { self.dismissedBuild = remoteBuild }
+                        self.isUpdating = false
+                        self.lock.unlock()
+                    }
+                } else {
+                    a.informativeText = "You're running v\(curVer), and TokenBurn.app is in a read-only location. Run `brew upgrade --cask tokenburn` in Terminal or open GitHub Releases to update."
+                    a.addButton(withTitle: "Open GitHub Release")
+                    a.addButton(withTitle: "Later")
+                    if a.runModal() == .alertFirstButtonReturn,
+                       let rel = URL(string: "https://github.com/TJCurnutte/tokenburn/releases/latest") {
+                        NSWorkspace.shared.open(rel)
+                    }
+                    self.lock.lock()
+                    if remoteBuild > 0 { self.dismissedBuild = remoteBuild }
+                    self.isUpdating = false
+                    self.lock.unlock()
+                }
+            }
         }.resume()
     }
 
-    private static func downloadAndInstall(zipURL: URL, expectedSHA: String, bundlePath: String) {
+    private static func downloadAndInstall(zipURL: URL, expectedSHA: String, bundlePath: String, interactive: Bool = false) {
         let req = URLRequest(url: zipURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
         URLSession.shared.downloadTask(with: req) { tmpFile, resp, _ in
             var relaunching = false

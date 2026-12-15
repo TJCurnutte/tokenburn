@@ -2,6 +2,11 @@
 
 All notable changes to TokenBurn are documented in this file.
 
+## [2.6.1] — 2026-12-15
+
+### Changed
+- **Launch Update Alert (Quiet When Up-to-Date):** On every launch (and periodic check), TokenBurn checks GitHub Releases with CDN cache-busting: if a newer version is available, it prompts `TokenBurn vX.Y.Z is available` (`Update & Relaunch` / `Later`); if already up to date, it stays completely silent.
+
 ## [2.6.0] — 2026-12-15
 
 ### Added
