@@ -77,7 +77,10 @@ with open(path) as f:
 assert d.get("version") == exp_ver, f"version {d.get('version')} != {exp_ver}"
 assert int(d.get("build", -1)) == int(exp_build), f"build {d.get('build')} != {exp_build}"
 assert d.get("sha256") == exp_sha, f"sha256 {d.get('sha256')} != {exp_sha}"
-assert d.get("url", "").startswith("https://tokenburn.neural-forge.io/downloads/"), f"unexpected url {d.get('url')}"
+assert any(d.get("url", "").startswith(p) for p in (
+    "https://github.com/TJCurnutte/tokenburn/releases/",
+    "https://tokenburn.neural-forge.io/downloads/",
+)), f"unexpected url {d.get('url')}"
 PY
   pass "Standard unzip + Universal ($ARCHS) + per-slice minos 13.0 + system-only dylibs + AppIcon/icons + version.json + codesign passed (v$ZIP_VER build $ZIP_BUILD)"
 fi

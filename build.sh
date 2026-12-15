@@ -111,8 +111,8 @@ do_build() {
   <key>CFBundleIdentifier</key><string>local.tokenburn</string>
   <key>CFBundleExecutable</key><string>TokenBurn</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>2.5.1</string>
-  <key>CFBundleVersion</key><string>21</string>
+  <key>CFBundleShortVersionString</key><string>2.5.2</string>
+  <key>CFBundleVersion</key><string>22</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>LSUIElement</key><true/>
@@ -154,7 +154,7 @@ do_release() {
   printf '%s  %s\n' "$HASH" "$(basename "$ZIP")" > "$ZIP.sha256"
   VERSION=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")
   BUILD_NUM=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP/Contents/Info.plist")
-  printf '{"version":"%s","build":%s,"sha256":"%s","url":"https://tokenburn.neural-forge.io/downloads/TokenBurn.zip"}\n' "$VERSION" "$BUILD_NUM" "$HASH" > "site/downloads/version.json"
+  printf '{"version":"%s","build":%s,"sha256":"%s","url":"https://github.com/TJCurnutte/tokenburn/releases/download/v%s/TokenBurn.zip"}\n' "$VERSION" "$BUILD_NUM" "$HASH" "$VERSION" > "site/downloads/version.json"
   TODAY=$(date -u +%Y-%m-%d)
   /usr/bin/sed -i '' \
     -e "s/\"softwareVersion\":\"[0-9.]*\"/\"softwareVersion\":\"$VERSION\"/" \
@@ -165,7 +165,7 @@ do_release() {
     site/index.html
   /usr/bin/sed -i '' -e "s/<lastmod>[0-9-]*<\/lastmod>/<lastmod>$TODAY<\/lastmod>/g" site/sitemap.xml
   /usr/bin/sed -i '' -e "s/Current version: [0-9][0-9.]*/Current version: $VERSION/" site/index.md
-  /usr/bin/sed -i '' -e "s/downloads\/TokenBurn\.zip): v[0-9][0-9.]*,/downloads\/TokenBurn.zip): v$VERSION,/" site/llms.txt
+  /usr/bin/sed -i '' -e "s/TokenBurn\.zip): v[0-9][0-9.]*,/TokenBurn.zip): v$VERSION,/" site/llms.txt
   /usr/bin/sed -i '' -e "s/badge\/version-[0-9.]*-blue/badge\/version-$VERSION-blue/" README.md
   # sed never fails on a missed pattern, so assert each stamp actually landed —
   # otherwise a copy drift would ship a stale release with --release reporting success.

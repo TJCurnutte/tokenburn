@@ -469,8 +469,13 @@ enum Config {
 
 enum AutoUpdater {
     private static let defaultManifestURL = "https://tokenburn.neural-forge.io/downloads/version.json"
+    private static let githubManifestURL = "https://github.com/TJCurnutte/tokenburn/releases/latest/download/version.json"
     private static let allowedHosts: Set<String> = [
-        "tokenburn.neural-forge.io", "github.com", "objects.githubusercontent.com"
+        "tokenburn.neural-forge.io",
+        "github.com",
+        "objects.githubusercontent.com",
+        "release-assets.githubusercontent.com",
+        "raw.githubusercontent.com"
     ]
     private static let lock = NSLock()
     private static var isUpdating = false
@@ -523,10 +528,12 @@ enum AutoUpdater {
 
     private static func performCheck(bundlePath: String, delay: TimeInterval) {
         let env = ProcessInfo.processInfo.environment
-        let manifestStr = (env["TOKENBURN_UPDATE_MANIFEST_URL"]?.isEmpty == false)
-            ? env["TOKENBURN_UPDATE_MANIFEST_URL"]!
-            : defaultManifestURL
-        guard let manifestURL = URL(string: manifestStr), isAllowedDownloadURL(manifestURL) else { return }
+        let custom = env["TOKENBURN_UPDATE_MANIFEST_URL"] ?? ""
+        let candidates: [URL] = !custom.isEmpty
+            ? [URL(string: custom)].compactMap { $0 }
+            : [URL(string: githubManifestURL), URL(string: defaultManifestURL)].compactMap { $0 }
+        let validCandidates = candidates.filter { isAllowedDownloadURL($0) }
+        guard !validCandidates.isEmpty else { return }
         let curVer = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0"
         let curBuild = Int((Bundle.main.infoDictionary?["CFBundleVersion"] as? String) ?? "0") ?? 0
 
@@ -535,34 +542,43 @@ enum AutoUpdater {
             if isUpdating { lock.unlock(); return }
             isUpdating = true
             lock.unlock()
-
-            var req = URLRequest(url: manifestURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 6)
-            req.setValue("TokenBurn/\(curVer)", forHTTPHeaderField: "User-Agent")
-            URLSession.shared.dataTask(with: req) { data, resp, _ in
-                var startedDownload = false
-                defer {
-                    if !startedDownload {
-                        lock.lock(); isUpdating = false; lock.unlock()
-                    }
-                }
-                guard let http = resp as? HTTPURLResponse, http.statusCode == 200,
-                      let finalManifestURL = http.url, isAllowedDownloadURL(finalManifestURL),
-                      let data,
-                      let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-                      let remoteSHA = obj["sha256"] as? String, isValidSHA256(remoteSHA),
-                      let urlStr = obj["url"] as? String,
-                      let zipURL = URL(string: urlStr), isAllowedDownloadURL(zipURL) else { return }
-                let remoteBuild = (obj["build"] as? Int) ?? (obj["build"] as? String).flatMap(Int.init) ?? 0
-                let remoteVer = (obj["version"] as? String) ?? ""
-                let newerBuild = remoteBuild > curBuild
-                let newerSemverSameBuild = (remoteBuild == curBuild && remoteBuild > 0
-                    && !remoteVer.isEmpty && remoteVer.compare(curVer, options: .numeric) == .orderedDescending)
-                guard newerBuild || newerSemverSameBuild else { return }
-
-                startedDownload = true
-                self.downloadAndInstall(zipURL: zipURL, expectedSHA: remoteSHA.lowercased(), bundlePath: bundlePath)
-            }.resume()
+            fetchManifest(from: validCandidates, index: 0, curVer: curVer, curBuild: curBuild, bundlePath: bundlePath)
         }
+    }
+
+    private static func fetchManifest(from urls: [URL], index: Int, curVer: String, curBuild: Int, bundlePath: String) {
+        guard index < urls.count else {
+            lock.lock(); isUpdating = false; lock.unlock()
+            return
+        }
+        var req = URLRequest(url: urls[index], cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 6)
+        req.setValue("TokenBurn/\(curVer)", forHTTPHeaderField: "User-Agent")
+        URLSession.shared.dataTask(with: req) { data, resp, _ in
+            guard let http = resp as? HTTPURLResponse, http.statusCode == 200,
+                  let finalManifestURL = http.url, isAllowedDownloadURL(finalManifestURL),
+                  let data,
+                  let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+                  let remoteSHA = obj["sha256"] as? String, isValidSHA256(remoteSHA),
+                  let urlStr = obj["url"] as? String,
+                  let zipURL = URL(string: urlStr), isAllowedDownloadURL(zipURL) else {
+                if index + 1 < urls.count {
+                    fetchManifest(from: urls, index: index + 1, curVer: curVer, curBuild: curBuild, bundlePath: bundlePath)
+                } else {
+                    lock.lock(); isUpdating = false; lock.unlock()
+                }
+                return
+            }
+            let remoteBuild = (obj["build"] as? Int) ?? (obj["build"] as? String).flatMap(Int.init) ?? 0
+            let remoteVer = (obj["version"] as? String) ?? ""
+            let newerBuild = remoteBuild > curBuild
+            let newerSemverSameBuild = (remoteBuild == curBuild && remoteBuild > 0
+                && !remoteVer.isEmpty && remoteVer.compare(curVer, options: .numeric) == .orderedDescending)
+            guard newerBuild || newerSemverSameBuild else {
+                lock.lock(); isUpdating = false; lock.unlock()
+                return
+            }
+            self.downloadAndInstall(zipURL: zipURL, expectedSHA: remoteSHA.lowercased(), bundlePath: bundlePath)
+        }.resume()
     }
 
     private static func downloadAndInstall(zipURL: URL, expectedSHA: String, bundlePath: String) {
@@ -628,19 +644,22 @@ enum AutoUpdater {
                 try? fm.removeItem(at: workDir)
 
                 relaunching = true
+                let skipRelaunchOpen = ProcessInfo.processInfo.environment["TOKENBURN_NO_RELAUNCH_OPEN"] == "1"
                 let oldPID = String(ProcessInfo.processInfo.processIdentifier)
                 DispatchQueue.main.async {
                     (NSApp.delegate as? AppDelegate)?.prepareForRelaunch()
-                    let relaunch = Process()
-                    relaunch.executableURL = URL(fileURLWithPath: "/bin/sh")
-                    relaunch.arguments = [
-                        "-c",
-                        "n=0; while kill -0 \"$1\" 2>/dev/null && [ \"$n\" -lt 60 ]; do sleep 0.05; n=$((n+1)); done; /usr/bin/open \"$2\"",
-                        "--",
-                        oldPID,
-                        bundlePath
-                    ]
-                    try? relaunch.run()
+                    if !skipRelaunchOpen {
+                        let relaunch = Process()
+                        relaunch.executableURL = URL(fileURLWithPath: "/bin/sh")
+                        relaunch.arguments = [
+                            "-c",
+                            "n=0; while kill -0 \"$1\" 2>/dev/null && [ \"$n\" -lt 60 ]; do sleep 0.05; n=$((n+1)); done; /usr/bin/open \"$2\"",
+                            "--",
+                            oldPID,
+                            bundlePath
+                        ]
+                        try? relaunch.run()
+                    }
                     exit(0)
                 }
             } catch {
@@ -8838,8 +8857,11 @@ final class NotchIslandView: NSView {
 
     private var hoveredAction: Int = -1
     private var isHovered = false
+    func setHoveredForRender(_ on: Bool) { isHovered = on; needsDisplay = true }
     var pulsePhase: CGFloat = 0 { didSet { needsDisplay = true } }
     private static var iconCache: [String: NSImage] = [:]
+
+    static func resolvedIcon(for name: String) -> NSImage? { appIcon(for: name) }
 
     private static func appIcon(for name: String) -> NSImage? {
         let lower = name.lowercased()
@@ -8854,9 +8876,11 @@ final class NotchIslandView: NSView {
         else if lower.contains("gemini") { key = "gemini" }
         else { return nil }
         if let cached = iconCache[key] { return cached }
+        let execDir = (CommandLine.arguments.first as NSString?)?.deletingLastPathComponent
         let paths = [
             Bundle.main.resourcePath.map { "\($0)/icons/\(key).png" },
-            Config.homeDir + "/Projects/TokenBurn/icons/\(key).png"
+            execDir.map { "\($0)/../Resources/icons/\(key).png" },
+            FileManager.default.currentDirectoryPath + "/icons/\(key).png"
         ].compactMap { $0 }
         for path in paths {
             if let img = NSImage(contentsOfFile: path) {
@@ -8883,7 +8907,7 @@ final class NotchIslandView: NSView {
         super.updateTrackingAreas()
     }
 
-    private func actionRects() -> [NSRect] {
+    func actionRects() -> [NSRect] {
         let g = Self.glowPad
         let r = bounds.insetBy(dx: g, dy: g)
         let cy: CGFloat = r.minY + 19
@@ -8914,7 +8938,7 @@ final class NotchIslandView: NSView {
         }
     }
 
-    private func drawerActionRects() -> [(id: String, rect: NSRect)] {
+    func drawerActionRects() -> [(id: String, rect: NSRect)] {
         guard expanded else { return [] }
         let g = Self.glowPad
         let r = bounds.insetBy(dx: g, dy: g)
@@ -8995,8 +9019,9 @@ final class NotchIslandView: NSView {
         }
         shadow.shadowOffset = NSSize(width: 0, height: -2)
         shadow.set()
-        (isLight ? NSColor(srgbRed: 0.97, green: 0.98, blue: 0.99, alpha: 0.97)
-                 : NSColor(srgbRed: 0.06, green: 0.07, blue: 0.10, alpha: 0.97)).setFill()
+        let fillAlpha: CGFloat = ProcessInfo.processInfo.environment["TOKENBURN_RENDER_CROP"] == "1" ? 1.0 : 0.99
+        (isLight ? NSColor(srgbRed: 0.97, green: 0.98, blue: 0.99, alpha: fillAlpha)
+                 : NSColor(srgbRed: 0.06, green: 0.07, blue: 0.10, alpha: fillAlpha)).setFill()
         path.fill()
         NSGraphicsContext.restoreGraphicsState()
 
@@ -9178,6 +9203,8 @@ final class NotchIslandController: NSObject, NSWindowDelegate {
     }
 
     var enabled: Bool { Config.defaults.bool(forKey: Config.notchKey) }
+    var currentFrame: NSRect? { panel?.frame }
+    var isExpanded: Bool { expanded }
 
     func sync() {
         if enabled { show() } else { hide() }
@@ -9451,43 +9478,59 @@ if let csvIdx = CommandLine.arguments.firstIndex(of: "--export-csv") {
 /// Design-QA hook: renders the popover with a fixed fixture (no network, no history,
 /// no status item) to a PNG and exits. TOKENBURN_THEME=ember|litellm picks the theme.
 /// Used by the design self-improvement loop to compare themes pixel-for-pixel.
+private func writeRetinaPNG(_ view: NSView, rect: NSRect? = nil, to path: String) -> Bool {
+    let targetRect = rect ?? view.bounds
+    let pw = max(1, Int(ceil(targetRect.width * 2)))
+    let ph = max(1, Int(ceil(targetRect.height * 2)))
+    guard let rep = NSBitmapImageRep(
+        bitmapDataPlanes: nil, pixelsWide: pw, pixelsHigh: ph,
+        bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+        colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+    ) else { return false }
+    rep.size = targetRect.size
+    view.cacheDisplay(in: targetRect, to: rep)
+    guard let png = rep.representation(using: .png, properties: [:]) else { return false }
+    return (try? png.write(to: URL(fileURLWithPath: path), options: .atomic)) != nil
+}
+
 private func renderPopoverFixture(to path: String) -> Bool {
     var chart = HistoryStore.Chart()
     chart.proxyBuckets = [0.35e9, 1.10e9, 0.62e9, 3.90e9, 1.70e9, 1.25e9, 1.10e9]
-    chart.localBuckets = [0, 0.04e9, 0, 0, 0.03e9, 0.48e9, 0.35e9]
+    chart.localBuckets = [0.08e9, 0.14e9, 0.06e9, 0.22e9, 0.19e9, 0.48e9, 0.35e9]
     chart.peakIdx = 3
-    chart.rangeTok = 18.76e9
+    chart.rangeTok = 11.64e9
     let models: [HistoryStore.ModelTotal] = [
-        .init(name: "gemini-4-neon", tokens: 936.2e6, spend: 0),
-        .init(name: "GLM-5.3", tokens: 814.0e6, spend: 0.47),
-        .init(name: "gemini-4-hydrogen", tokens: 631.9e6, spend: 0),
-        .init(name: "GLM-5.3-Flash", tokens: 367.9e6, spend: 0.16),
-        .init(name: "claude-sonnet-5-5-low", tokens: 138.6e6, spend: 0),
+        .init(name: "GLM-5.3", tokens: 4.82e9, spend: 6.40),
+        .init(name: "GLM-5.3-Flash", tokens: 3.18e9, spend: 1.92),
+        .init(name: "claude-sonnet-5", tokens: 1.94e9, spend: 4.17),
+        .init(name: "gemini-4-hydrogen", tokens: 1.08e9, spend: 0),
+        .init(name: "gpt-5.6", tokens: 620.0e6, spend: 0),
     ]
     let apps: [[String: Any]] = [
-        ["name": "Factory", "streaming": true, "running": true, "tokPerSec": 28_000.0, "todayTokens": 1.2e9, "trackingMode": "local"],
-        ["name": "Antigravity", "running": true, "todayTokens": 595.3e6, "trackingMode": "local"],
-        ["name": "Grok Bot", "running": true, "trackingMode": "cloud-only"],
-        ["name": "Vilya", "running": true, "trackingMode": "proxy"],
+        ["name": "Factory", "streaming": true, "running": true, "tokPerSec": 184.0, "todayTokens": 1.42e9, "trackingMode": "proxy"],
+        ["name": "Antigravity", "streaming": true, "running": true, "tokPerSec": 108.0, "todayTokens": 595.3e6, "trackingMode": "local"],
+        ["name": "Codex", "running": true, "todayTokens": 312.0e6, "trackingMode": "local"],
+        ["name": "Claude", "running": true, "todayTokens": 240.0e6, "trackingMode": "proxy"],
+        ["name": "Cursor", "running": true, "trackingMode": "proxy"],
     ]
     let sampleBudget: KeyBudgetInfo? = ProcessInfo.processInfo.environment["TOKENBURN_RENDER_BUDGET"] == "1"
-        ? KeyBudgetInfo(spend: 184.20, maxBudget: 500.0, budgetDuration: "7d",
-                        budgetResetAt: Date().addingTimeInterval(6 * 86400 + 19 * 3600),
+        ? KeyBudgetInfo(spend: 42.80, maxBudget: 200.0, budgetDuration: "7d",
+                        budgetResetAt: Date().addingTimeInterval(5 * 86400 + 14 * 3600),
                         rpmLimit: 240, tpmLimit: 2_000_000)
         : nil
     let display = PopoverDisplay(
-        flowApp: "Factory", flowModel: "gemini-4-neon",
-        rateText: "\u{26A1}\u{FE0E} 38 tok/s · $0.0022/hr",
+        flowApp: "Factory", flowModel: "GLM-5.3",
+        rateText: "\u{26A1}\u{FE0E} 292 tok/s · $0.09/hr",
         period: .week,
         microText: "TOKENS BURNED · 1 WEEK",
-        heroText: "18.76B tok",
-        metrics: [("$12.49 burned", nil), ("167.7k reqs", nil), ("1.97B local", TB.localSeries)],
+        heroText: "11.64B tok",
+        metrics: [("$12.49 burned", nil), ("142.8k reqs", nil), ("1.52B local", TB.localSeries)],
         chart: chart,
-        rangeText: "Dec 6 → Dec 12",
-        detailText: "Peak: Dec 9 · 4.51B tok · top: Factory Droid",
+        rangeText: "Dec 8 → Dec 14",
+        detailText: "Peak: Dec 11 · 4.12B tok · top: Factory Droid",
         models: models,
         openApps: apps,
-        statusText: "LiteLLM · polled 0s ago",
+        statusText: "LiteLLM · polled 1s ago",
         statusState: .healthy,
         spikeAlertsOn: true,
         launchAtLogin: true,
@@ -9497,25 +9540,23 @@ private func renderPopoverFixture(to path: String) -> Bool {
     let vc = PopoverViewController()
     vc.update(display)
     vc.view.wantsLayer = true
-    vc.view.layer?.cornerRadius = TB.isLiteLLM ? 8 : 10
+    vc.view.layer?.cornerRadius = TB.isLiteLLM ? 12 : 12
     vc.view.layer?.masksToBounds = true
     let size = vc.preferredContentSize
-    let pad: CGFloat = 24
+    let tightCrop = ProcessInfo.processInfo.environment["TOKENBURN_RENDER_CROP"] == "1"
+    let pad: CGFloat = tightCrop ? 0 : 24
     let backdrop = NSView(frame: NSRect(x: 0, y: 0, width: size.width + 2 * pad, height: size.height + 2 * pad))
     backdrop.wantsLayer = true
-    backdrop.layer?.backgroundColor = (TB.isLight
-        ? NSColor(srgbRed: 0.88, green: 0.91, blue: 0.94, alpha: 1)
-        : NSColor(srgbRed: 0.04, green: 0.04, blue: 0.05, alpha: 1)).cgColor
+    backdrop.layer?.backgroundColor = (tightCrop
+        ? (TB.isLight ? NSColor(srgbRed: 0.96, green: 0.97, blue: 0.99, alpha: 1) : NSColor(srgbRed: 0.06, green: 0.07, blue: 0.10, alpha: 1))
+        : (TB.isLight ? NSColor(srgbRed: 0.88, green: 0.91, blue: 0.94, alpha: 1) : NSColor(srgbRed: 0.04, green: 0.04, blue: 0.05, alpha: 1))).cgColor
     vc.view.frame = NSRect(x: pad, y: pad, width: size.width, height: size.height)
     backdrop.addSubview(vc.view)
     let win = NSWindow(contentRect: backdrop.frame, styleMask: .borderless, backing: .buffered, defer: false)
     win.contentView = backdrop
     backdrop.layoutSubtreeIfNeeded()
     backdrop.display()
-    guard let rep = backdrop.bitmapImageRepForCachingDisplay(in: backdrop.bounds) else { return false }
-    backdrop.cacheDisplay(in: backdrop.bounds, to: rep)
-    guard let png = rep.representation(using: .png, properties: [:]) else { return false }
-    return (try? png.write(to: URL(fileURLWithPath: path), options: .atomic)) != nil
+    return writeRetinaPNG(backdrop, to: path)
 }
 
 if let renderPath = ProcessInfo.processInfo.environment["TOKENBURN_RENDER"] {
@@ -9527,25 +9568,58 @@ if let renderPath = ProcessInfo.processInfo.environment["TOKENBURN_RENDER"] {
         print(ok ? "wrote \(TB.theme.rawValue) dashboard -> \(renderPath)" : "write failed")
         exit(ok ? 0 : 1)
     }
-    if renderPath.hasSuffix("island-compact.png") || renderPath.hasSuffix("island-expanded.png") {
+    if renderPath.hasSuffix("island-compact.png") || renderPath.hasSuffix("island-active.png") || renderPath.hasSuffix("island-expanded.png") {
         let big = renderPath.hasSuffix("island-expanded.png")
+        let hovered = renderPath.hasSuffix("island-active.png")
+        let tightCrop = ProcessInfo.processInfo.environment["TOKENBURN_RENDER_CROP"] == "1"
         let v = NotchIslandView()
         v.notchWidth = CGFloat(Double(ProcessInfo.processInfo.environment["TOKENBURN_NOTCH_W"] ?? "0") ?? 0)
         v.topInset = v.notchWidth > 0 ? 32 : 0
         v.expanded = big
-        v.state = IslandState(speed: "\u{26A1}\u{FE0E} 359 tok/s", cost: "$0.20/hr", app: "Antigravity", otherAppsCount: 3, apps: [.init(name: "Antigravity", streaming: true, detail: "33k tok/s"), .init(name: "Factory", streaming: true, detail: "863 tok/s"), .init(name: "Hermes", streaming: true, detail: "16.6k tok/s"), .init(name: "Codex", streaming: false, detail: "idle")], streaming: true, sparkline: [12, 18, 15, 22, 29, 24, 31, 35, 33, 41, 39, 38])
-        let sz = NotchIslandView.size(expanded: big, notchWidth: v.notchWidth, topInset: v.topInset)
-        let pad: CGFloat = 20
+        v.setHoveredForRender(hovered)
+        v.pulsePhase = 1.15
+        let rows: [IslandState.AppRow] = [
+            .init(name: "Antigravity", streaming: true, detail: "214 tok/s"),
+            .init(name: "Factory", streaming: true, detail: "145 tok/s"),
+            .init(name: "Codex", streaming: true, detail: "53 tok/s"),
+            .init(name: "Claude", streaming: false, detail: "idle"),
+            .init(name: "Cursor", streaming: false, detail: "idle"),
+        ]
+        v.state = IslandState(
+            speed: "\u{26A1}\u{FE0E} 412 tok/s",
+            cost: "$0.11/hr",
+            app: "Antigravity",
+            otherAppsCount: 2,
+            apps: rows,
+            streaming: true,
+            sparkline: [14, 19, 17, 25, 31, 28, 34, 38, 36, 42, 40, 44]
+        )
+        let sz = NotchIslandView.size(expanded: big, notchWidth: v.notchWidth, topInset: v.topInset, appCount: rows.count)
+        if tightCrop {
+            let inset = max(0, NotchIslandView.glowPad - 1.5)
+            v.frame = NSRect(origin: .zero, size: sz)
+            let cropRect = v.bounds.insetBy(dx: inset, dy: inset)
+            let win = NSWindow(contentRect: NSRect(origin: .zero, size: sz), styleMask: .borderless, backing: .buffered, defer: false)
+            win.isOpaque = false
+            win.backgroundColor = .clear
+            win.contentView = v
+            v.layoutSubtreeIfNeeded()
+            v.display()
+            let ok = writeRetinaPNG(v, rect: cropRect, to: renderPath)
+            print(ok ? "rendered cropped island -> \(renderPath)" : "render failed")
+            exit(ok ? 0 : 1)
+        }
+        let pad: CGFloat = 16
         let bd = NSView(frame: NSRect(x: 0, y: 0, width: sz.width + 2 * pad, height: sz.height + 2 * pad))
         bd.wantsLayer = true
-        bd.layer?.backgroundColor = NSColor(srgbRed: 0.35, green: 0.40, blue: 0.52, alpha: 1).cgColor   // wallpaper-ish
+        bd.layer?.backgroundColor = (TB.isLight
+            ? NSColor(srgbRed: 0.08, green: 0.13, blue: 0.36, alpha: 1)
+            : NSColor(srgbRed: 0.04, green: 0.05, blue: 0.09, alpha: 1)).cgColor
         v.frame = NSRect(x: pad, y: pad, width: sz.width, height: sz.height)
         bd.addSubview(v)
         let win = NSWindow(contentRect: bd.frame, styleMask: .borderless, backing: .buffered, defer: false)
         win.contentView = bd; bd.layoutSubtreeIfNeeded(); bd.display()
-        guard let rep = bd.bitmapImageRepForCachingDisplay(in: bd.bounds) else { print("render failed"); exit(1) }
-        bd.cacheDisplay(in: bd.bounds, to: rep)
-        let ok = (rep.representation(using: .png, properties: [:]).flatMap { try? $0.write(to: URL(fileURLWithPath: renderPath), options: .atomic) }) != nil
+        let ok = writeRetinaPNG(bd, to: renderPath)
         print(ok ? "rendered island -> \(renderPath)" : "render failed")
         exit(ok ? 0 : 1)
     }

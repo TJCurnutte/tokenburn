@@ -2,6 +2,12 @@
 
 All notable changes to TokenBurn are documented in this file.
 
+## [2.5.2] — 2026-12-14
+
+### Added
+- **GitHub-First Releases, Homebrew Tap & 1-Line Installer:** Published official Homebrew tap (`brew install --cask TJCurnutte/tap/tokenburn` with Homebrew 7 `postflight_steps` + Homebrew 4/5 fallback), SHA-256-verified GitHub Release installer (`curl -fsSL https://tokenburn.neural-forge.io/install.sh | sh`), automated GitHub Actions release + tap sync workflow, and GitHub-first `AutoUpdater` manifest fallback supporting `release-assets.githubusercontent.com` redirects.
+- **Automated Dynamic Island Test & CI Render Suite:** Added end-to-end `NotchIslandView` / `NotchIslandController` geometry, icon resolution, hit-box, Pill ↔ Island toggle, multi-monitor clamp, and 3-theme CoreGraphics render tests to `headline_check.py` and GitHub Actions CI, plus refreshed clean `@2x` Retina screenshots across `site/` and `docs/`.
+
 ## [2.5.1] — 2026-12-14
 
 ### Added

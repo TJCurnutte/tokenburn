@@ -1343,15 +1343,89 @@ do {
     strip23.prepare(width: 408)
     check(strip23.overflowText == nil && strip23.rowCount == 1, "no +N chip when everything fits")
 
-    // v2.5.1: AutoUpdater URL allowlist, baseURL /v1 stripping, loopback proxy endpoint dedup
+    // v2.5.1/v2.5.2: AutoUpdater URL allowlist (including GitHub release-assets redirect), baseURL /v1 stripping, loopback proxy endpoint dedup
     check(AutoUpdater.isAllowedDownloadURL(URL(string: "https://tokenburn.neural-forge.io/downloads/TokenBurn.zip")!), "HTTPS official download allowed")
+    check(AutoUpdater.isAllowedDownloadURL(URL(string: "https://github.com/TJCurnutte/tokenburn/releases/download/v2.5.2/TokenBurn.zip")!), "GitHub Release download allowed")
+    check(AutoUpdater.isAllowedDownloadURL(URL(string: "https://release-assets.githubusercontent.com/github-production-release-asset/123/asset.zip")!), "GitHub release-assets 302 redirect host allowed")
     check(!AutoUpdater.isAllowedDownloadURL(URL(string: "http://tokenburn.neural-forge.io/downloads/TokenBurn.zip")!), "cleartext HTTP download rejected")
     check(!AutoUpdater.isAllowedDownloadURL(URL(string: "https://evil.example.com/TokenBurn.zip")!), "untrusted download host rejected")
     check(Config.validateBaseURL("http://localhost:4000/v1").url == "http://localhost:4000", "validateBaseURL strips /v1")
     check(Config.isSameProxyEndpoint("http://127.0.0.1:4000/v1", as: "http://localhost:4000"), "127.0.0.1:4000 matches localhost:4000")
     check(!Config.isSameProxyEndpoint("http://localhost:11434/v1", as: "http://localhost:4000"), "Ollama :11434 never matches :4000")
+
+    // v2.5.2: Dynamic Island (NotchIslandView + NotchIslandController) full automated verification
+    let islandDisplay = PopoverDisplay(
+        rateText: "\u{26A1}\u{FE0E} 412 tok/s · $0.11/hr",
+        openApps: [
+            ["name": "Antigravity", "streaming": true, "running": true, "tokPerSec": 214.0],
+            ["name": "Factory", "streaming": true, "running": true, "tokPerSec": 145.0],
+            ["name": "Codex", "streaming": false, "running": true, "tokPerSec": 0.0],
+        ]
+    )
+    let islandState = NotchIslandController.state(from: islandDisplay)
+    check(islandState.speed == "\u{26A1}\u{FE0E} 412 tok/s", "IslandState parses speed segment")
+    check(islandState.cost == "$0.11/hr", "IslandState parses cost segment")
+    check(islandState.streaming == true && islandState.apps.count == 3, "IslandState maps active/running apps")
+    check(islandState.apps[0].detail == "214 tok/s" && islandState.apps[2].detail == "idle", "IslandState formats streaming vs idle detail")
+
+    for appName in ["Antigravity", "Factory", "Codex", "Claude", "Cursor", "Hermes", "Grok Bot", "Gemini"] {
+        check(NotchIslandView.resolvedIcon(for: appName) != nil, "Bundled Dynamic Island icon resolves for \(appName)")
+    }
+
+    let prevTheme = TB.theme
+    for t in TBTheme.allCases {
+        TB.theme = t
+        let iv = NotchIslandView()
+        iv.state = islandState
+        let compactSz = NotchIslandView.size(expanded: false, notchWidth: 0, topInset: 0, appCount: 3)
+        check(compactSz.width == 488 && compactSz.height == 66, "Compact Dynamic Island size includes glowPad (\(compactSz))")
+        iv.frame = NSRect(origin: .zero, size: compactSz)
+        let actions = iv.actionRects()
+        check(actions.count == 3, "Dynamic Island exposes 3 quick-action hit rects (Dashboard, Popover, Dock)")
+        check(!actions[0].intersects(actions[1]) && !actions[1].intersects(actions[2]), "Dynamic Island action hit rects do not overlap")
+        check(iv.drawerActionRects().isEmpty, "Compact Dynamic Island hides drawer action rects")
+        iv.setHoveredForRender(true)
+        iv.display()
+
+        iv.expanded = true
+        let expSz = NotchIslandView.size(expanded: true, notchWidth: 0, topInset: 0, appCount: 3)
+        check(expSz.height > compactSz.height, "Expanded Dynamic Island grows vertically for active harness rows")
+        iv.frame = NSRect(origin: .zero, size: expSz)
+        let drawerActions = iv.drawerActionRects()
+        check(drawerActions.map(\.id) == ["alerts", "prefs"], "Expanded Dynamic Island exposes Spike Alerts and Prefs drawer buttons")
+        check(!drawerActions[0].rect.intersects(drawerActions[1].rect), "Drawer action buttons do not overlap")
+        iv.display()
+    }
+    TB.theme = prevTheme
+
+    // Dynamic Island <-> Menu Bar Pill mode switch & off-screen monitor unplug clamping
+    let savedNotch = Config.defaults.bool(forKey: Config.notchKey)
+    defer { Config.defaults.set(savedNotch, forKey: Config.notchKey) }
+    Config.defaults.set(false, forKey: Config.notchKey)
+    withApp { app in
+        app.item.isVisible = true
+        // Simulate saved coordinates from an unplugged 4K external monitor far off-screen
+        Config.defaults.set(4800.0, forKey: "islandPosX")
+        Config.defaults.set(2600.0, forKey: "islandPosTopY")
+        defer {
+            Config.defaults.removeObject(forKey: "islandPosX")
+            Config.defaults.removeObject(forKey: "islandPosTopY")
+        }
+        app.toggleNotchIsland()
+        check(app.island.enabled == true, "toggleNotchIsland enables Dynamic Island")
+        if NSScreen.screens.first != nil {
+            check(app.item.isVisible == false, "Enabling Dynamic Island hides Menu Bar Pill")
+            app.island.handleScreenChange()
+            if let f = app.island.currentFrame {
+                let onConnectedScreen = NSScreen.screens.contains { $0.frame.intersects(f) }
+                check(onConnectedScreen, "Dynamic Island clamps off-screen coordinates onto a connected display (\(f))")
+            }
+        }
+        app.toggleNotchIsland()
+        check(app.island.enabled == false && app.item.isVisible == true, "Disabling Dynamic Island restores Menu Bar Pill")
+    }
 }
-print("PASS: v2.2/v2.3/v2.5.1 — budget bar, Host+CSRF guard, URL pinning, T/P formatting, 3 themes, single-row chips verified")
+print("PASS: v2.2/v2.3/v2.5.2 — budget bar, Host+CSRF guard, GitHub redirect pinning, Dynamic Island lifecycle & 3-theme rendering verified")
 '''
 
 

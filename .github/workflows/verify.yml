@@ -21,14 +21,22 @@ jobs:
           swiftc -O -swift-version 5 -target x86_64-apple-macos13.0 -o /tmp/TokenBurn.x86_64 main.swift
           lipo -create -output /tmp/TokenBurn /tmp/TokenBurn.arm64 /tmp/TokenBurn.x86_64
 
-      - name: Smoke-test offscreen popover & dashboard renders
+      - name: Smoke-test offscreen popover, Dynamic Island, Prefs & dashboard renders
         run: |
           for theme in ember litellm litellm-light; do
             TOKENBURN_THEME="$theme" TOKENBURN_RENDER="/tmp/popover-$theme.png" /tmp/TokenBurn
             test -s "/tmp/popover-$theme.png"
+            TOKENBURN_THEME="$theme" TOKENBURN_RENDER="/tmp/theme-$theme-island-compact.png" /tmp/TokenBurn
+            test -s "/tmp/theme-$theme-island-compact.png"
+            TOKENBURN_THEME="$theme" TOKENBURN_RENDER="/tmp/theme-$theme-island-active.png" /tmp/TokenBurn
+            test -s "/tmp/theme-$theme-island-active.png"
+            TOKENBURN_THEME="$theme" TOKENBURN_RENDER="/tmp/theme-$theme-island-expanded.png" /tmp/TokenBurn
+            test -s "/tmp/theme-$theme-island-expanded.png"
             TOKENBURN_THEME="$theme" TOKENBURN_RENDER="/tmp/dash-$theme.html" /tmp/TokenBurn
             test -s "/tmp/dash-$theme.html"
           done
+          TOKENBURN_RENDER="/tmp/prefs.png" /tmp/TokenBurn
+          test -s "/tmp/prefs.png"
 
       - name: Run offline & virtual-environment verification suites
         run: |

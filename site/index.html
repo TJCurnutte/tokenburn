@@ -13,13 +13,13 @@
 <meta property="og:type" content="website">
 <meta property="og:title" content="TokenBurn — Live LiteLLM token usage for Mac">
 <meta property="og:description" content="See live tok/s and $/hr across AI harnesses. Free and open source for Mac.">
-<meta property="og:image" content="https://tokenburn.neural-forge.io/og.png?v=3">
+<meta property="og:image" content="https://tokenburn.neural-forge.io/og.png?v=4">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="TokenBurn — Live LiteLLM token usage for Mac">
 <meta name="twitter:description" content="See live tok/s and $/hr across AI harnesses. Free and open source for Mac.">
-<meta name="twitter:image" content="https://tokenburn.neural-forge.io/og.png?v=3">
+<meta name="twitter:image" content="https://tokenburn.neural-forge.io/og.png?v=4">
 <script type="application/ld+json">
-{"@context":"https://schema.org","@type":"SoftwareApplication","name":"TokenBurn","operatingSystem":"macOS 13 or later","applicationCategory":"UtilitiesApplication","softwareVersion":"2.5.1","dateModified":"2026-12-15","license":"https://opensource.org/licenses/MIT","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"downloadUrl":"https://tokenburn.neural-forge.io/downloads/TokenBurn.zip","codeRepository":"https://github.com/TJCurnutte/tokenburn"}
+{"@context":"https://schema.org","@type":"SoftwareApplication","name":"TokenBurn","operatingSystem":"macOS 13 or later","applicationCategory":"UtilitiesApplication","softwareVersion":"2.5.2","dateModified":"2026-12-15","license":"https://opensource.org/licenses/MIT","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"downloadUrl":"https://github.com/TJCurnutte/tokenburn/releases/latest/download/TokenBurn.zip","codeRepository":"https://github.com/TJCurnutte/tokenburn"}
 </script>
 <style>
 *{box-sizing:border-box}
@@ -153,7 +153,7 @@ intro.onanimationend=e=>{if(e.animationName==='fade')intro.hidden=true};
 if(new URLSearchParams(location.search).get('skipIntro')!=='1')replay();
 </script>
 <header class="wrap">
-<div class="brand"><img src="tokenburn-glass.png" width="32" height="32" alt="">TokenBurn <span>v2.5.1</span></div>
+<div class="brand"><img src="tokenburn-glass.png" width="32" height="32" alt="">TokenBurn <span>v2.5.2</span></div>
 <button id="replay"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 10a8.5 8.5 0 1 1 1 7M4 3v7h7"/></svg>Replay intro</button>
 </header>
 <main>
@@ -198,14 +198,14 @@ if(new URLSearchParams(location.search).get('skipIntro')!=='1')replay();
 <div class="bar">
 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17.6 12.6c0-2 1.1-3.5 2.7-4.4-1-1.5-2.6-2.3-4.3-2.4-1.8-.2-3.4 1-4.3 1s-2.3-1-3.8-.9C5 6 2.6 8.4 2.6 12.4c0 4.2 3.1 10.5 5.9 10.5 1.3 0 2-1 3.8-1 1.7 0 2.3 1 3.8 1 2 0 4-3.3 4.9-6-2.1-.8-3.4-2.4-3.4-4.3M16.5.7c-2.7.2-5 2.6-4.8 5.1 2.7.2 5-2.6 4.8-5.1"/></svg>
 <b>Finder</b> File <span>Edit</span><span class="optional">View　 Go　 Window　 Help</span>
-<span class="right"></span><span class="pill" hidden><button aria-label="TokenBurn menu bar pill" aria-expanded="false" aria-controls="popover"></button><span id="popover" hidden><img src="popover.png" alt="TokenBurn reports 292 tok/s and $0.09/hr with 113.34B tokens burned in one year"><button aria-label="Expand dashboard" class="expand"></button></span></span>
+<span class="right"></span><span class="pill" hidden><button aria-label="TokenBurn menu bar pill" aria-expanded="false" aria-controls="popover"></button><span id="popover" hidden><img src="popover.png" alt="TokenBurn reports 292 tok/s and $0.09/hr with 11.64B tokens burned in one week"><button aria-label="Expand dashboard" class="expand"></button></span></span>
 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M1 7Q12 -2 23 7L21 10Q12 3 3 10M5 12Q12 6 19 12L17 15Q12 11 7 15M9 17Q12 14 15 17L12 21"/></svg>
 <svg viewBox="0 0 24 24" aria-hidden="true" stroke="white" stroke-width="2.5" style="fill:none"><circle cx="10" cy="10" r="7"/><path d="M15 15l7 7"/></svg>
 <span>Mon Dec 14　9:41 AM</span>
 </div>
 <button class="island" aria-expanded="false" aria-label="Toggle live harness list">
-<img class="compact" src="island-compact.png" alt="Floating island at approximately 668 tok/s">
-<img class="active" src="island-active.png" alt="Active island at approximately 567 tok/s">
+<img class="compact" src="island-compact.png" alt="Floating island at 412 tok/s and $0.11/hr">
+<img class="active" src="island-active.png" alt="Active island with theme glow at 412 tok/s and $0.11/hr">
 <img class="expanded" src="island.png" alt="Expanded island with live harness activity">
 </button>
 <dialog class="window" aria-label="TokenBurn demo"><div class="traffic"><button aria-label="Close dashboard"></button><button aria-label="Minimize dashboard"></button><button aria-label="Toggle full size"></button></div><iframe title="Interactive TokenBurn dashboard"></iframe></dialog>
@@ -218,7 +218,7 @@ if(new URLSearchParams(location.search).get('skipIntro')!=='1')replay();
 <section class="wrap cost" id="cost">
 <h2>True proxy &amp; API cost</h2>
 <p>Compare actual LiteLLM spend with a cache-aware Direct API estimate.</p>
-<a href="dashboard.png" aria-label="Open the full-resolution dashboard"><img src="dashboard.png" width="2316" height="1614" style="height:auto" alt="One week of TokenBurn usage. $13.66 billed by the proxy and $775.71 estimated for Direct API."></a>
+<a href="dashboard.png" aria-label="Open the full-resolution dashboard"><img src="dashboard.png" width="2560" height="2066" style="height:auto" alt="One week of TokenBurn usage: $13.66 billed by the proxy vs $775.71 Direct API estimate ($762.05 estimated savings)."></a>
 </section>
 <section class="wrap setup" id="setup">
 <div><h2>Get started</h2><p>Free &amp; open source · MIT · macOS 13+ · Universal (Apple silicon &amp; Intel)</p></div>
@@ -227,9 +227,9 @@ if(new URLSearchParams(location.search).get('skipIntro')!=='1')replay();
 <li>Open Preferences (⌘,). Enter your LiteLLM proxy URL and paste your <code>sk-...</code> API key (or pick an existing <code>.env</code> file).</li>
 <li>Click <strong>Test Connection</strong>, then <strong>Save</strong>.</li>
 </ol>
-<p>Version 2.5.1 is not notarized. Installing via <code>curl</code> or Homebrew clears quarantine automatically; if you download the raw <code>.zip</code> in a browser, click <strong>Done</strong> on the macOS prompt and allow TokenBurn in <strong>System Settings → Privacy &amp; Security → Open Anyway</strong> (or run <code>xattr -dr com.apple.quarantine /Applications/TokenBurn.app</code>).</p>
+<p>Version 2.5.2 is not notarized. Installing via <code>curl</code> or Homebrew clears quarantine automatically; if you download the raw <code>.zip</code> in a browser, click <strong>Done</strong> on the macOS prompt and allow TokenBurn in <strong>System Settings → Privacy &amp; Security → Open Anyway</strong> (or run <code>xattr -dr com.apple.quarantine /Applications/TokenBurn.app</code>).</p>
 <details><summary>SHA-256 checksum</summary>
-<code id="sha-line">04e87c6ff66bcec38fb3a54be54296528ba0b9eda79ab06d63518d1f50fd7481</code>
+<code id="sha-line">30b1c14da69bd567f7c925acedb0914c4ddaba7007d11a29b0c0633ae9d9f777</code>
 </details></div>
 </section>
 <section class="wrap star" aria-label="Star on GitHub">

@@ -1,21 +1,12 @@
-# HANDOFF — TokenBurn v2.3 (2026-12-14, antigravity)
+# HANDOFF — TokenBurn v2.5.2 (2026-12-15, antigravity)
 
-**State:** v2.3 declutter shipped (see below). Popover footer is 1 row / 4 controls (`Open Dashboard…`, `Copy`, `Prefs…`, `⋯` menu with Export CSV + Quit); Refresh is an icon on the status line; Alerts/Notifications/Login/History live in Prefs; `Open & live` chips are single-row with `+N` overflow. Tests: `headline_check.py` 30/30, `ab_fixture_check.py` 4/4, `replay_check.py --check` 5/5. GUI click-through of `⋯` / Prefs was NOT automated — click-test once by hand.
-
----
-(previous handoff, v2.2)
-
-# HANDOFF — TokenBurn `v2.2-cohort-fixes` (2026-12-14, antigravity)
-
-**State:** SHIPPED as v2.2 (2026-12-14): merged to `main`, `./build.sh --release` (app running v2.2), tagged `v2.2` + published GitHub Release, deployed Vercel prod (`tokenburn.neural-forge.io`), and verified via `./scripts/release-verify.sh --live`.
-
-## What changed in v2.2 (resolving all cohort P1/P2/P3 findings + first-party LiteLLM features)
-- **Legal & Brand:** Added `MIT` `LICENSE`, `CHANGELOG.md`, `for LiteLLM` outlined compatibility pill (dropped `🚅` co-brand lockup), and explicit independence + BerriAI trademark disclaimer across `README.md`, `site/index.html`, `site/index.md`, and `site/llms.txt`.
-- **First-Party LiteLLM `/key/info` & Scoping:** Automatic `GET /key/info` virtual-key budget burn-down bar (`Budget (7d) $spend / $max_budget`), reset countdown, `RPM`/`TPM` headroom (`BudgetStripView`), and `Prefs… → Proxy Scope` (`All accessible logs` vs `Mine only` filtering `/spend/logs/ui` and `/user/daily/activity` by `user_id`).
-- **3 Themes (`Ember`, `LiteLLM Dark`, `LiteLLM Light`):** Refined neutral dark-slate `LiteLLM Dark` (`#090b10` / `#111420` + `#0117BE`), new `LiteLLM Light` (`#f1f5f9` / `#ffffff` + `#0117BE`) with matching `⌘D` dashboard, taller `26pt` table rows, `T`/`P` `bigFmt` + `compactMoney`, ghost utility footer, immediate status-bar bolt refresh on `Save` (`lastStatusTitle = ""`), `NSColor.labelColor` in `PrefsEditor`, and macOS `Increase Contrast` / `Reduce Transparency` support.
-- **CPU, Polling & Security:** Narrowed fast-poll `lookback` (`420s` → `120s`), added fleet-safe jittered `5s` idle cadence (`1s` when streaming or popover open), gated `.userInitiated` activity assertions on `popoverOpen`, dirty-checked status-bar tooltip/AX updates, split HTTP `401` vs `403` (`get_spend_routes`), stripped internal Telnyx `defaultBaseURL` (now `http://localhost:4000` with `LITELLM_BASE_URL` env/envFile fallback), externalized custom apps via `~/.config/tokenburn/apps.json`, hardened `127.0.0.1:48321` against DNS-rebinding (`Host` header check + CSP/nosniff/DENY), and added site CSP.
-- **Release Packaging & CI:** `build.sh` uses `ditto -c -k --norsrc --keepParent` (asserts zero `._*` AppleDouble entries), writes filename-only `.sha256` (`shasum -c` compatible), stamps `dateModified` & `sitemap.xml`, runs offline test suites before packaging; added `scripts/release-verify.sh`, `.github/workflows/verify.yml`, and fresh `1600x900` v2.2 `site/og.png`.
-
-## Local Machine Deployment Notes
-- Because `Config.defaultBaseURL` defaults to `http://localhost:4000` (with auto-discovery from `.env` files), set `LITELLM_BASE_URL` in `~/.config/tokenburn/.env` or configure your proxy URL in `Prefs… (⌘,)` (`defaults write local.tokenburn baseURL "https://your-litellm-proxy.example.com"`).
-- Releases are currently ad-hoc signed (`codesign --sign -`); full Apple notarization and official Homebrew cask distribution require a `Developer ID Application` certificate.
+**State:** SHIPPED as `v2.5.2` (build `22`):
+- **GitHub-Native Distribution & Auto-Updates:**
+  - `install.sh` (`curl -fsSL https://tokenburn.neural-forge.io/install.sh | sh` or `raw.githubusercontent.com/.../install.sh`) and Homebrew Tap `TJCurnutte/tap` (`brew install --cask TJCurnutte/tap/tokenburn`) pull SHA-256 + `codesign`-verified Universal (`arm64` + `x86_64`, `minos 13.0`) releases directly from GitHub Releases and clear `com.apple.quarantine` automatically so macOS 15+ launches with zero Gatekeeper prompt.
+  - `AutoUpdater` checks GitHub Releases `version.json` (`https://github.com/TJCurnutte/tokenburn/releases/latest/download/version.json`) with Vercel fallback, allowlists `release-assets.githubusercontent.com` + `raw.githubusercontent.com` for GitHub `302` redirects, verifies `CryptoKit.SHA256` + `CFBundleIdentifier == "local.tokenburn"` + `codesign --verify --deep --strict`, strips quarantine, flushes history, and relaunches cleanly.
+- **Dynamic Island & Native UI Hardening:**
+  - `NotchIslandView` resolves all 8 circular app icons strictly via `Bundle.main.resourcePath` / executable-relative `../Resources/icons/` (`0.99` opaque capsule fill, magnetic snap-to-grid, external-monitor unplug screen clamping, and exclusive Pill ↔ Island mode toggle).
+  - Installed standard `NSApp.mainMenu` (`⌘V`, `⌘C`, `⌘X`, `⌘A`, `⌘Z`, `⌘W`, `⌘,`, `⌘D`, `⌘Q` under `LSUIElement`), direct `API Key:` field in `Prefs…` (`0600` `~/.config/tokenburn/.env`), `flock` single-instance lock with `DistributedNotificationCenter` UI surface, and CSRF + socket-capped loopback `DashboardServer` (`127.0.0.1:48321`).
+- **Verification & Visuals:**
+  - All 10 `@2x` Retina screenshots across `site/` and `docs/` refreshed from clean deterministic renders (zero internal strings, zero ghost text, unclipped tables).
+  - Automated suites: `headline_check.py` (30/30 incl. full `NotchIslandView`/`NotchIslandController` coverage), `virtual_env_matrix.py` (15/15), `ab_fixture_check.py` (4/4), `replay_check.py --check` (5/5), `scripts/release-verify.sh --live`, and GitHub Actions `.github/workflows/verify.yml` (offscreen popover + Dynamic Island + Prefs + dashboard across all 3 themes + automated GitHub Release upload on `v*` tags).

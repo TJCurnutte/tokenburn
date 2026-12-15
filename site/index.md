@@ -26,7 +26,7 @@ TokenBurn shows your LiteLLM and local AI harness token usage live on macOS acro
 - Free and open source (MIT License): <https://github.com/TJCurnutte/tokenburn>
 - Requires macOS 13 or later (Universal binary: Apple silicon & Intel)
 - The whole app is one Swift file (`main.swift`); build with `./build.sh`
-- Current version: 2.5.1 (ad-hoc signed, not notarized)
+- Current version: 2.5.2 (ad-hoc signed, not notarized)
 
 ## Frequently asked questions
 
@@ -37,7 +37,7 @@ A free, open-source (MIT) macOS app (Floating Dynamic Island, Menu Bar Pill, and
 Install TokenBurn, open **Prefs… (`⌘,`)**, enter your LiteLLM proxy URL, paste your `sk-...` API key (or pick your `.env` file), click **Test Connection**, and click **Save**.
 
 **Does TokenBurn collect my data?**
-No. TokenBurn sends zero telemetry or usage analytics. Network requests go only to the LiteLLM proxy you configure, plus a lightweight launch/12h version check against `https://tokenburn.neural-forge.io/downloads/version.json` for SHA-256-verified updates (disable anytime with `TOKENBURN_NO_AUTOUPDATE=1`). Usage history never leaves your Mac.
+No. TokenBurn sends zero telemetry or usage analytics. Network requests go only to the LiteLLM proxy you configure, plus a lightweight launch/12h version check against GitHub Releases (`https://github.com/TJCurnutte/tokenburn/releases/latest/download/version.json`, mirrored at `https://tokenburn.neural-forge.io/downloads/version.json`) for SHA-256-verified updates (disable anytime with `TOKENBURN_NO_AUTOUPDATE=1`). Usage history never leaves your Mac.
 
 **What does the summary in the menu show?**
 Tokens burned over the last day, week, month, or year using the 1D, 1W, 1M, and 1Y pills, alongside a CoreGraphics stacked bar chart (Proxy + Local), `/key/info` budget & rate-limit headroom, open AI apps, and Top 5 models.

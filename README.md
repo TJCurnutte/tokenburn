@@ -10,15 +10,21 @@
 
 [![macOS](https://img.shields.io/badge/macOS-13%2B%20Universal-black?logo=apple&logoColor=white)](https://tokenburn.neural-forge.io)
 [![Swift](https://img.shields.io/badge/Swift-5-orange?logo=swift&logoColor=white)](/main.swift)
-[![Version](https://img.shields.io/badge/version-2.5.1-blue)](https://tokenburn.neural-forge.io)
+[![Version](https://img.shields.io/badge/version-2.5.2-blue)](https://tokenburn.neural-forge.io)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](/LICENSE)
-[![Download](https://img.shields.io/badge/download-zip-success)](https://tokenburn.neural-forge.io/downloads/TokenBurn.zip)
+[![Download](https://img.shields.io/badge/download-zip-success)](https://github.com/TJCurnutte/tokenburn/releases/latest/download/TokenBurn.zip)
 [![Stars](https://img.shields.io/github/stars/TJCurnutte/tokenburn?style=social)](https://github.com/TJCurnutte/tokenburn/stargazers)
 [![Donate](https://img.shields.io/badge/Donate-support-ffb340)](https://donate.stripe.com/4gM4gAf3J6SR1kjdB08k800)
 
 ⭐ If TokenBurn saves you from a surprise invoice, **[star the repo](https://github.com/TJCurnutte/tokenburn)** — it genuinely helps others find it.
 
-<img src="docs/app-menu.png" width="520" alt="TokenBurn's popover: a tokens-burned summary with stacked CoreGraphics bar chart, open AI apps, top models, LiteLLM connection status, and a single-row action bar (Open Dashboard, Copy, Prefs, and a ⋯ menu)">
+<img src="docs/island-showcase.png" width="520" alt="TokenBurn Floating Dynamic Island expanded drawer: live 412 tok/s and $0.11/hr header, 12-bar sparkline, pulsing active harness logos, per-harness token rates, Spike Alerts toggle, and Prefs button">
+
+<p>
+  <img src="docs/app-menu.png" width="410" alt="TokenBurn popover in Ember theme: 1W stacked CoreGraphics bar chart, /key/info virtual-key budget bar, Open & live apps, Top models, and 5-icon footer (Expand Dashboard, Copy, Dynamic Island, Prefs, and ⋯ menu)">
+  &nbsp;&nbsp;
+  <img src="docs/app-menu-litellm.png" width="410" alt="TokenBurn popover in LiteLLM Dark theme: #0117BE period switcher, periwinkle + sky-blue stacked chart, /key/info budget burn-down, and table-style Top models card">
+</p>
 
 </div>
 
@@ -40,7 +46,7 @@ Click the menu bar pill → **Prefs… (`⌘,`) → Theme → LiteLLM Dark** (or
 - **`Mine / All` proxy scope:** On shared team proxies, switch **Prefs… → Proxy Scope → Mine only** to filter `/spend/logs/ui` and `/user/daily/activity` to your own `user_id` resolved from `/key/info`.
 
 <div align="center">
-<img src="docs/app-menu-litellm.png" width="420" alt="TokenBurn popover in the LiteLLM Dark theme: blue period switcher and Open Dashboard button, a 'for LiteLLM' compatibility badge, periwinkle + sky-blue stacked chart, and a table-style Top models card">
+<img src="docs/dashboard.png" width="840" alt="TokenBurn Native Expanded App (⌘D): comparing $13.66 actual LiteLLM proxy spend against $775.71 Direct API estimate ($762.05 estimated savings) across daily curves, open applications, and models">
 </div>
 
 ## 🔥 The Menu Bar Pill
@@ -141,7 +147,7 @@ All four run offline and deterministically. `tests/ab_check.py` adds a live A/B 
 
 ## 🔒 Privacy
 
-TokenBurn sends **zero analytics or usage telemetry**. Network requests go strictly to the LiteLLM proxy URL you configure (plus binding its local-only dashboard to `127.0.0.1:48321` with loopback `Host`-header + CSRF token verification), alongside a lightweight launch/12h update check against `https://tokenburn.neural-forge.io/downloads/version.json` that verifies SHA-256 and bundle code signatures before updating (opt out anytime with `TOKENBURN_NO_AUTOUPDATE=1`). To merge non-proxy usage without double-counting, TokenBurn reads local telemetry files on your Mac if present (`Antigravity` conversation SQLite DBs, `Factory` session JSONs, `Codex` SQLite state, and `Claude Code` JSONL transcripts) and stores aggregated daily totals locally in `~/Library/Application Support/TokenBurn/history.json` (`0600`).
+TokenBurn sends **zero analytics or usage telemetry**. Network requests go strictly to the LiteLLM proxy URL you configure (plus binding its local-only dashboard to `127.0.0.1:48321` with loopback `Host`-header + CSRF token verification), alongside a lightweight launch/12h update check against GitHub Releases (`https://github.com/TJCurnutte/tokenburn/releases/latest/download/version.json`, falling back to `https://tokenburn.neural-forge.io/downloads/version.json`) that verifies SHA-256 and bundle code signatures before updating (opt out anytime with `TOKENBURN_NO_AUTOUPDATE=1`). To merge non-proxy usage without double-counting, TokenBurn reads local telemetry files on your Mac if present (`Antigravity` conversation SQLite DBs, `Factory` session JSONs, `Codex` SQLite state, and `Claude Code` JSONL transcripts) and stores aggregated daily totals locally in `~/Library/Application Support/TokenBurn/history.json` (`0600`).
 
 ## 📄 License & Disclaimer
 
