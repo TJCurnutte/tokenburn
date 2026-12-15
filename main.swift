@@ -5215,7 +5215,7 @@ final class SparkChartView: NSView {
         let totals = (0..<count).map { i in
             (i < proxy.count ? proxy[i] : 0) + (i < local.count ? local[i] : 0)
         }
-        guard let maximum = totals.max(), maximum > 0 else { return }
+        guard let maximum = totals.max(), maximum.isFinite, maximum > 0 else { return }
         func trace(_ series:[Double], _ color:NSColor) {
             guard !series.isEmpty else { return }
             let path = NSBezierPath()
@@ -5248,7 +5248,7 @@ final class SparkChartView: NSView {
             let label = (bigFmt(totals[i]) + " tok") as NSString
             let attributes: [NSAttributedString.Key:Any] = [.font:TB.mono(10.5,.semibold),.foregroundColor:NSColor.white]
             let w = label.size(withAttributes:attributes).width+14
-            let r = NSRect(x:max(0,min(x-w/2,bounds.width-w)),y:bounds.height-20,width:w,height:20)
+            let r = NSRect(x:max(0,min(x-w/2,max(0,bounds.width-w))),y:bounds.height-20,width:w,height:20)
             TB.muted.setFill()
             NSRect(x:x,y:0,width:0.75,height:bounds.height).fill()
             TB.hex(0x0a0f32).setFill()
@@ -7239,13 +7239,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             DispatchQueue.main.async {
                 TB.theme = t
                 Config.defaults.set(t.rawValue, forKey: Config.themeKey)
+                self?.lastStatusTitle = ""
                 self?.popoverController.rebuildContent()
                 self?.island.refreshDisplay()
+                self?.dashboardWindow.updateAppearance()
                 self?.refresh()
             }
         }
         dashboard.prefsHandler = { [weak self] tab in
             DispatchQueue.main.async { self?.openPreferences(initialTab: tab) }
+        }
+        dashboardWindow.onExportCSV = { [weak self] in
+            DispatchQueue.main.async { self?.exportCSV() }
         }
         island.sync()
         poll()
@@ -8127,7 +8132,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let prevEnv = Config.envFile
         let prevScope = Config.ProxyScope.stored
         let editor = PrefsEditor()
-        editor.selectTab(initialTab)
+        editor.meteredSpendProvider = { [weak self] in
+            self?.history.currentCalendarMonthSpend().apiSpend ?? 0
+        }
         editor.onApply = { [weak self] in
             guard let self else { return }
             let newTheme = TBTheme.stored
@@ -8158,7 +8165,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         editor.onOpenNotifications = { [weak self] in self?.openNotificationSettings() }
         editor.onRevealHistory = { [weak self] in self?.openHistoryFile() }
         prefsEditor = editor
-        editor.run()
+        editor.run(initialTab: initialTab)
     }
 
     /// "Export CSV…" — NSSavePanel-driven export of the all-time daily history in the
@@ -10876,6 +10883,7 @@ final class SubscriptionConicDialView: NSView {
 
 final class SubscriptionBudgetPrefsView: NSView, NSTextFieldDelegate {
     private let conicDial = SubscriptionConicDialView()
+    var meteredSpendProvider: (() -> Double)?
     private let filter = NSSegmentedControl(labels:["My plans","All services"],trackingMode:.selectOne,target:nil,action:nil)
     private let enableCheck = NSButton(checkboxWithTitle: "Track monthly AI subscriptions & personal budget", target: nil, action: nil)
     private let capField = NSTextField(string: "")
@@ -11054,8 +11062,8 @@ final class SubscriptionBudgetPrefsView: NSView, NSTextFieldDelegate {
             capField.stringValue = ""
         }
         let activeSubs = SubscriptionLedger.shared.activeMonthlySubscriptionsUSD
-        conicDial.subscriptionsUSD = activeSubs > 0 ? activeSubs : 430.0
-        conicDial.meteredUSD = 38.40
+        conicDial.subscriptionsUSD = st.enabled ? activeSubs : 0
+        conicDial.meteredUSD = st.enabled ? (meteredSpendProvider?() ?? 0) : 0
         if st.enabled {
             var parts = ["\(compactMoney(activeSubs))/mo subs"]
             if let cap = st.monthlyCapUSD, cap > 0 {
@@ -11139,6 +11147,7 @@ final class PrefsEditor: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     var onLaunchAtLogin: ((Bool) -> Void)?
     var onOpenNotifications: (() -> Void)?
     var onRevealHistory: (() -> Void)?
+    var meteredSpendProvider: (() -> Double)?
 
     private var spikeCheck: NSButton!
     private var loginCheck: NSButton!
@@ -11294,6 +11303,7 @@ final class PrefsEditor: NSObject, NSTextFieldDelegate, NSWindowDelegate {
 
         logosPickerView = AppLogoPickerView()
         subscriptionsView = SubscriptionBudgetPrefsView()
+        subscriptionsView.meteredSpendProvider = meteredSpendProvider
 
         let masterStack = NSStackView(views: [tabRow, generalContainer, logosPickerView, subscriptionsView])
         masterStack.orientation = .vertical
@@ -11333,8 +11343,13 @@ final class PrefsEditor: NSObject, NSTextFieldDelegate, NSWindowDelegate {
 
     func selectTab(_ index: Int) {
         let clamped = max(0, min(2, index))
-        tabSegment.selectedSegment = clamped
         activeTabIndex = clamped
+        guard let seg = tabSegment,
+              generalContainer != nil,
+              logosPickerView != nil,
+              subscriptionsView != nil,
+              rootContentView != nil else { return }
+        seg.selectedSegment = clamped
         applyTabVisibility(resizeWindow: true, centerWindow: false)
     }
 
@@ -12323,6 +12338,7 @@ final class DashboardServer {
       .pair, .subgrid { grid-template-columns: 1fr; }
     }
     </style>
+    <style id="runtime-theme"></style>
     </head>
     <body>
     <div class="shell">
@@ -12343,6 +12359,7 @@ final class DashboardServer {
         </nav>
         <div class="spacer"></div>
         <button class="side-btn" id="islandbtn" type="button">Dynamic Island</button>
+        <button class="side-btn" id="pillbtn" type="button">Menu Bar Pill</button>
         <div class="seg" id="themeseg">
           <button data-t="litellm-light">Light</button>
           <button data-t="litellm">Dark</button>
@@ -12363,6 +12380,7 @@ final class DashboardServer {
               <button data-p="1 Year">1Y</button>
               <button data-p="All Time">All</button>
             </div>
+            <button class="btn" id="browserbtn" type="button">Browser</button>
             <a class="btn" id="exportbtn" href="/api/export.csv" download>CSV</a>
           </div>
         </div>
@@ -12406,9 +12424,19 @@ final class DashboardServer {
         if (id) return '/api/icon?id=' + encodeURIComponent(id) + '&v=' + encodeURIComponent(rev);
         return '/api/icon?name=' + encodeURIComponent(name || '') + (bid ? '&bid=' + encodeURIComponent(bid) : '') + '&v=' + encodeURIComponent(rev);
       }
-      var data = null, view = 'overview', period = '1 Week', mode = 'combined', curBuckets = [];
+      var data = null, view = 'overview', period = '1 Week', mode = 'combined', curBuckets = [], appSort = { key: 'tokens', desc: true }, modelSort = { key: 'tokens', desc: true }, appQuery = '', modelQuery = '', logoQuery = '';
       function range() { return (data && data.ranges && data.ranges[period]) || { tokens: 0, proxyTokens: 0, localTokens: 0, spend: 0, requests: 0, directListPrice: 0, savings: 0, savingsPct: 0, apps: [], models: [], daily: [] }; }
       function postAPI(url) { fetch(url, { method: 'POST', headers: { 'X-TokenBurn-Token': CSRF } }); }
+      function applyThemeCSS(t) {
+        var st = $('runtime-theme'); if (!st) return;
+        if (t === 'litellm') {
+          st.textContent = ':root{--bg:#070a18;--canvas:#070a18;--panel:#0d1226;--panel2:#10162f;--rail:#10162f;--line:rgba(148,163,184,0.16);--ink:#f1f5f9;--muted:#94a3b8;--amber:#597fff;--emerald:#34d399;--from:#597fff;--to:#38bdf8;--ring:rgba(89,127,255,0.22);--select:#0117be;--selected:#ffffff;}';
+        } else if (t === 'ember') {
+          st.textContent = ':root{--bg:#09090b;--canvas:#09090b;--panel:#111114;--panel2:#16161a;--rail:#16161a;--line:rgba(255,255,255,0.09);--ink:#f4f4f5;--muted:#8f8f98;--amber:#ffb340;--emerald:#34d399;--from:#ff9128;--to:#ffce70;--ring:#ffb34028;--select:#ffb340;--selected:#241703;}';
+        } else {
+          st.textContent = ':root{--bg:#f6f8fc;--canvas:#f6f8fc;--panel:#ffffff;--panel2:#f1f4fa;--rail:#f1f4fa;--line:rgba(10,15,50,0.09);--ink:#0a0f32;--muted:#475569;--amber:#0117be;--emerald:#059669;--from:#0117be;--to:#597fff;--ring:rgba(1,23,190,0.12);--select:#0117be;--selected:#ffffff;}';
+        }
+      }
 
       function renderOpenApps(apps) {
         var box = $('openapps');
@@ -12446,6 +12474,18 @@ final class DashboardServer {
         if (mode === 'localproxy') {
           trace(daily.map(function (d) { return d.localTokens || 0; }), '#34d399', 0.14);
           trace(daily.map(function (d) { return d.proxyTokens || 0; }), 'var(--from)', 0.16);
+        } else if (mode === 'combined') {
+          trace(vals, 'var(--from)', 0.16);
+          var maxS = Math.max.apply(null, daily.map(function (d) { return d.spend || 0; }).concat([0]));
+          if (maxS > 0) {
+            var spts = daily.map(function (d, i) { return [cx(i), padT + ih - (d.spend || 0) / maxS * ih]; });
+            var sd = 'M' + spts[0][0].toFixed(1) + ' ' + spts[0][1].toFixed(1);
+            for (var j = 1; j < spts.length; j++) {
+              var smx = ((spts[j - 1][0] + spts[j][0]) / 2).toFixed(1);
+              sd += ' C' + smx + ' ' + spts[j - 1][1].toFixed(1) + ' ' + smx + ' ' + spts[j][1].toFixed(1) + ' ' + spts[j][0].toFixed(1) + ' ' + spts[j][1].toFixed(1);
+            }
+            s.push('<path d="' + sd + '" fill="none" stroke="#fb7185" stroke-width="2.0" stroke-linecap="round" opacity="0.9"/>');
+          }
         } else {
           trace(vals, mode === 'spend' ? '#fb7185' : 'var(--from)', 0.16);
         }
@@ -12481,9 +12521,10 @@ final class DashboardServer {
         html += '</section>';
 
         html += '<section class="card"><div class="cardhead"><h2>Usage</h2><div class="legend">' +
-          (mode === 'localproxy' ? '<span><span class="sw" style="background:var(--from)"></span>Proxy</span><span><span class="sw" style="background:#34d399"></span>Local</span>' : '') +
+          (mode === 'localproxy' ? '<span><span class="sw" style="background:var(--from)"></span>Proxy</span><span><span class="sw" style="background:#34d399"></span>Local</span>' : mode === 'combined' ? '<span><span class="sw" style="background:var(--from)"></span>Tokens</span><span><span class="sw" style="background:#fb7185"></span>Spend $</span>' : '') +
           '</div><div class="spacer"></div><div class="seg" id="modes">' +
-          '<button data-m="combined" class="' + (mode !== 'localproxy' && mode !== 'spend' ? 'on' : '') + '">Tokens</button>' +
+          '<button data-m="combined" class="' + (mode === 'combined' ? 'on' : '') + '">Combined</button>' +
+          '<button data-m="tokens" class="' + (mode === 'tokens' ? 'on' : '') + '">Tokens</button>' +
           '<button data-m="localproxy" class="' + (mode === 'localproxy' ? 'on' : '') + '">Local vs Proxy</button>' +
           '<button data-m="spend" class="' + (mode === 'spend' ? 'on' : '') + '">Spend</button></div></div><div id="chart">' + renderChartSVG(rng.daily || []) + '</div></section>';
 
@@ -12506,10 +12547,19 @@ final class DashboardServer {
         html += '<div class="pair"><section class="card"><div class="cardhead"><h2>Live sessions</h2></div>' + liveRows + '</section>' +
           '<section class="card"><div class="cardhead"><h2>Budget</h2><div class="spacer"></div><button class="btn" id="editprefs">Edit</button></div>' + bHTML + '</section></div>';
 
-        var models = (rng.models || []).slice(0, 8).map(function (m) {
+        var mRows = (rng.models || []).slice().filter(function (m) {
+          return !modelQuery || String(m.name || '').toLowerCase().indexOf(modelQuery.toLowerCase()) >= 0;
+        }).sort(function (a, b) {
+          if (modelSort.key === 'name') {
+            var an = String(a.name || '').toLowerCase(), bn = String(b.name || '').toLowerCase();
+            return modelSort.desc ? (an > bn ? -1 : 1) : (an < bn ? -1 : 1);
+          }
+          return modelSort.desc ? (b[modelSort.key] || 0) - (a[modelSort.key] || 0) : (a[modelSort.key] || 0) - (b[modelSort.key] || 0);
+        }).slice(0, 8);
+        var models = mRows.map(function (m) {
           return '<tr><td><div style="display:flex;align-items:center;gap:8px"><span class="appbadge"><span class="disc"><img src="' + esc(iconSrc(m.name)) + '" alt=""></span></span><b>' + esc(m.name) + '</b></div></td><td class="num">' + fmtTok(m.tokens) + '</td><td class="num">' + money(m.directEstimate) + '</td><td class="num">' + (m.spend > 0 ? money(m.spend) : 'local') + '</td><td class="num sav-pos">' + money(m.savings) + '</td></tr>';
         }).join('') || '<tr><td colspan="5" class="empty">No model data yet</td></tr>';
-        html += '<section class="card"><div class="cardhead"><h2>Top models</h2></div><table><thead><tr><th>Model</th><th class="num">Tokens</th><th class="num">Direct est.</th><th class="num">Actual</th><th class="num">Savings</th></tr></thead><tbody>' + models + '</tbody></table></section>';
+        html += '<section class="card"><div class="cardhead"><h2>Top models</h2><div class="spacer"></div><input class="search" id="modelsearch" placeholder="Search models" value="' + esc(modelQuery) + '"/></div><table><thead><tr><th data-ms="name" style="cursor:pointer">Model</th><th class="num" data-ms="tokens" style="cursor:pointer">Tokens</th><th class="num" data-ms="directEstimate" style="cursor:pointer">Direct est.</th><th class="num" data-ms="spend" style="cursor:pointer">Actual</th><th class="num" data-ms="savings" style="cursor:pointer">Savings</th></tr></thead><tbody>' + models + '</tbody></table></section>';
         return html;
       }
 
@@ -12539,15 +12589,35 @@ final class DashboardServer {
         if (view === 'overview') body = renderOverview(rng);
         else if (view === 'budgets') body = renderBudgets();
         else if (view === 'sessions') {
-          body = '<section class="card"><div class="cardhead"><h2>Applications</h2></div>' + ((rng.apps || []).map(function (a) {
-            return '<div class="row"><span class="appbadge"><span class="disc"><img src="' + esc(iconSrc(a.name)) + '" alt=""></span></span><div class="grow"><b>' + esc(a.name) + '</b></div><span>' + fmtTok(a.tokens) + '</span><b>' + money(a.spend) + '</b></div>';
-          }).join('') || '<div class="empty">No application data yet</div>') + '</section>';
+          var aRows = (rng.apps || []).slice().filter(function (a) {
+            return !appQuery || String(a.name || '').toLowerCase().indexOf(appQuery.toLowerCase()) >= 0;
+          }).sort(function (a, b) {
+            if (appSort.key === 'name') {
+              var an = String(a.name || '').toLowerCase(), bn = String(b.name || '').toLowerCase();
+              return appSort.desc ? (an > bn ? -1 : 1) : (an < bn ? -1 : 1);
+            }
+            return appSort.desc ? (b[appSort.key] || 0) - (a[appSort.key] || 0) : (a[appSort.key] || 0) - (b[appSort.key] || 0);
+          });
+          var totAppTok = Math.max(1, aRows.reduce(function (s, a) { return s + (a.tokens || 0); }, 0));
+          body = '<section class="card"><div class="cardhead"><h2>Applications</h2><div class="spacer"></div><input class="search" id="appsearch" placeholder="Search apps" value="' + esc(appQuery) + '"/></div>' + (aRows.length ? ('<table><thead><tr><th data-as="name" style="cursor:pointer">Application</th><th class="num" data-as="tokens" style="cursor:pointer">Usage</th><th class="num" data-as="spend" style="cursor:pointer">Actual</th><th style="width:26%">Share</th></tr></thead><tbody>' + aRows.map(function (a) {
+            var pct = a.sharePct != null ? a.sharePct : (a.tokens || 0) / totAppTok * 100;
+            return '<tr><td><div style="display:flex;align-items:center;gap:8px"><span class="appbadge"><span class="disc"><img src="' + esc(iconSrc(a.name)) + '" alt=""></span></span><b>' + esc(a.name) + '</b></div></td><td class="num">' + fmtTok(a.tokens) + '</td><td class="num">' + money(a.spend) + '</td><td><div style="display:flex;align-items:center;gap:8px"><div class="bar"><i style="width:' + Math.max(2, pct).toFixed(1) + '%"></i></div><span style="color:var(--muted);font-size:11.5px;min-width:40px;text-align:right">' + pct.toFixed(1) + '%</span></div></td></tr>';
+          }).join('') + '</tbody></table>') : '<div class="empty">No application data yet</div>') + '</section>';
         } else if (view === 'intelligence') {
           var ins = data.insights || {};
           var items = [];
-          if (isFinite(ins.forecast)) items.push(['Month-end estimate', money(ins.forecast)]);
+          if (isFinite(ins.forecast)) items.push(['Month-end estimate', money(ins.forecast) + (ins.elapsed ? ' · ' + ins.elapsed + ' UTC days' : '')]);
           (ins.warnings || []).forEach(function (w) { items.push(['Runaway alert', w]); });
           (ins.reviews || []).forEach(function (r) { items.push(['Plan review', r]); });
+          var projs = {};
+          (rng.apps || []).forEach(function (a) {
+            var p = (ins.projects && Object.prototype.hasOwnProperty.call(ins.projects, a.name)) ? ins.projects[a.name] : 'Unassigned';
+            if (!projs[p]) projs[p] = { tokens: 0, spend: 0 };
+            projs[p].tokens += (a.tokens || 0); projs[p].spend += (a.spend || 0);
+          });
+          Object.keys(projs).forEach(function (p) { items.push(['Project · ' + p, fmtTok(projs[p].tokens) + ' tok · ' + money(projs[p].spend)]); });
+          Object.keys(ins.team || {}).forEach(function (k) { items.push(['Workspace · ' + k, ins.team[k]]); });
+          if (ins.status) items.push(['Reports', ins.status]);
           body = '<section class="card"><div class="cardhead"><h2>Intelligence</h2></div>' + (items.map(function (x) {
             return '<div class="row"><b class="grow">' + esc(x[0]) + '</b><span>' + esc(x[1]) + '</span></div>';
           }).join('') || '<div class="empty">No alerts or insights right now.</div>') + '</section>';
@@ -12561,9 +12631,10 @@ final class DashboardServer {
             return '<div class="card"><div class="route"><span class="appbadge"><span class="disc"><img src="' + esc(iconSrc(a.name)) + '" alt=""></span></span><b>' + esc(a.name) + '</b><span class="wire"></span><span>LiteLLM</span><span class="wire"></span><b>' + fmtTok(a.tokens) + '</b></div></div>';
           }).join('') || '<div class="card"><div class="empty">No active routes</div></div>';
         } else if (view === 'logos') {
-          var ids = ['antigravity', 'factory', 'grokbot', 'codex', 'claude', 'cursor', 'hermes', 'gemini', 'ollama', 'openai', 'anthropic', 'openrouter'];
-          body = '<section class="card"><div class="cardhead"><h2>App logos</h2><div class="spacer"></div><button class="btn primary" id="editlogosbtn">Customize in Preferences…</button></div><div class="logogrid">' +
-            ids.map(function (id) { return '<div class="logocard"><div class="appbadge"><div class="disc"><img src="' + esc(iconSrc('', '', id)) + '" alt=""></div></div><div>' + esc(id) + '</div></div>'; }).join('') +
+          var cat = (data.iconCatalog && data.iconCatalog.length) ? data.iconCatalog : ['antigravity', 'factory', 'grokbot', 'codex', 'claude', 'cursor', 'hermes', 'gemini', 'ollama', 'openai', 'anthropic', 'openrouter'].map(function (id) { return { id: id, name: id }; });
+          var fcat = cat.filter(function (c) { return !logoQuery || String(c.name || c.id).toLowerCase().indexOf(logoQuery.toLowerCase()) >= 0; });
+          body = '<section class="card"><div class="cardhead"><h2>App logos (' + cat.length + ')</h2><div class="spacer"></div><input class="search" id="logosearch" placeholder="Filter logos" value="' + esc(logoQuery) + '"/><button class="btn primary" id="editlogosbtn">Customize in Preferences…</button></div><div class="logogrid">' +
+            fcat.map(function (c) { return '<div class="logocard"><div class="appbadge"><div class="disc"><img src="' + esc(iconSrc('', '', c.id)) + '" alt=""></div></div><div>' + esc(c.name || c.id) + '</div></div>'; }).join('') +
             '</div></section>';
         } else {
           body = '<section class="card"><div class="cardhead"><h2>Preferences</h2></div><div class="row"><span class="grow">Native Settings &amp; API Key</span><button class="btn primary" id="openprefsbtn">Open Preferences (⌘,)</button></div></section>';
@@ -12582,6 +12653,24 @@ final class DashboardServer {
           mode = b.getAttribute('data-m');
           render();
         };
+        var ms = $('modelsearch'); if (ms) ms.oninput = function () { modelQuery = ms.value; render(); };
+        var as = $('appsearch'); if (as) as.oninput = function () { appQuery = as.value; render(); };
+        var ls = $('logosearch'); if (ls) ls.oninput = function () { logoQuery = ls.value; render(); };
+        document.querySelectorAll('th[data-ms]').forEach(function (th) {
+          th.onclick = function () {
+            var k = th.getAttribute('data-ms');
+            if (modelSort.key === k) modelSort.desc = !modelSort.desc; else { modelSort.key = k; modelSort.desc = true; }
+            render();
+          };
+        });
+        document.querySelectorAll('th[data-as]').forEach(function (th) {
+          th.onclick = function () {
+            var k = th.getAttribute('data-as');
+            if (appSort.key === k) appSort.desc = !appSort.desc; else { appSort.key = k; appSort.desc = true; }
+            render();
+          };
+        });
+        applyThemeCSS(data.theme);
         document.querySelectorAll('#themeseg button').forEach(function (b) {
           b.classList.toggle('on', b.getAttribute('data-t') === data.theme);
         });
@@ -12604,10 +12693,15 @@ final class DashboardServer {
       $('themeseg').onclick = function (ev) {
         var b = ev.target.closest('button[data-t]');
         if (!b) return;
-        postAPI('/api/theme?set=' + b.getAttribute('data-t'));
-        setTimeout(function () { poll(true); }, 250);
+        var t = b.getAttribute('data-t');
+        if (data) data.theme = t;
+        applyThemeCSS(t);
+        document.querySelectorAll('#themeseg button').forEach(function (x) { x.classList.toggle('on', x === b); });
+        postAPI('/api/theme?set=' + t);
       };
       $('islandbtn').onclick = function () { postAPI('/api/mode?set=island'); };
+      $('pillbtn').onclick = function () { postAPI('/api/mode?set=pill'); };
+      $('browserbtn').onclick = function () { postAPI('/api/mode?set=browser'); };
 
       var tip = $('tooltip');
       document.addEventListener('mousemove', function (ev) {
@@ -12674,8 +12768,12 @@ extension AppDelegate {
             ranges[span.rawValue] = dashboardRangeStats(span)
         }
         let openApps = openAppsSnapshot(window: window, rates: rates)
+        let iconCatalog: [[String: Any]] = AppIconLibrary.shared.allManifestEntries().map {
+            ["id": $0.id, "name": $0.displayName, "category": $0.category]
+        }
         var payload: [String: Any] = [
             "iconRevision": AppIconLibrary.shared.revision,
+            "iconCatalog": iconCatalog,
             "theme": TB.theme.rawValue,
             "live": live,
             "liveApps": liveApps,
@@ -12880,9 +12978,10 @@ struct IslandState: Equatable {
 
 /// Native macOS window hosting the local TokenBurn dashboard via WKWebView so users
 /// get a real app experience without browser tab clutter ("Open in Browser" remains 1 click away).
-final class DashboardWindowController: NSObject, NSWindowDelegate {
+final class DashboardWindowController: NSObject, NSWindowDelegate, WKNavigationDelegate {
     private var window: NSWindow?
     private var webView: WKWebView?
+    var onExportCSV: (() -> Void)?
 
     func show(url: URL) {
         if let w = window {
@@ -12893,6 +12992,7 @@ final class DashboardWindowController: NSObject, NSWindowDelegate {
         }
         let cfg = WKWebViewConfiguration()
         let wv = WKWebView(frame: NSRect(x: 0, y: 0, width: 1160, height: 780), configuration: cfg)
+        wv.navigationDelegate = self
         wv.underPageBackgroundColor = TB.isLiteLLM ? TB.hex(TB.isLight ? 0xf6f8fc : 0x080809) : TB.panel
         wv.autoresizingMask = [.width, .height]
         wv.load(URLRequest(url: url))
@@ -12909,6 +13009,21 @@ final class DashboardWindowController: NSObject, NSWindowDelegate {
         self.webView = wv
         NSApp.activate(ignoringOtherApps: true)
         w.makeKeyAndOrderFront(nil)
+    }
+
+    func updateAppearance() {
+        let bg = TB.isLiteLLM ? TB.hex(TB.isLight ? 0xf6f8fc : 0x080809) : TB.panel
+        webView?.underPageBackgroundColor = bg
+        window?.appearance = NSAppearance(named: TB.isLight ? .aqua : .darkAqua)
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        if navigationAction.request.url?.path == "/api/export.csv" {
+            decisionHandler(.cancel)
+            DispatchQueue.main.async { [weak self] in self?.onExportCSV?() }
+            return
+        }
+        decisionHandler(.allow)
     }
 
     func reloadIfOpen() {
@@ -13695,6 +13810,12 @@ if let renderPath = ProcessInfo.processInfo.environment["TOKENBURN_RENDER"] {
     }
     if renderPath.contains("subscriptions") && renderPath.hasSuffix(".png") {
         let v = SubscriptionBudgetPrefsView(frame: NSRect(x: 0, y: 0, width: 580, height: 520))
+        v.meteredSpendProvider = { 38.40 }
+        if let dial = v.subviews.compactMap({ $0 as? NSStackView }).first?.arrangedSubviews.first as? NSStackView,
+           let conic = dial.arrangedSubviews.first as? SubscriptionConicDialView {
+            conic.subscriptionsUSD = 430.0
+            conic.meteredUSD = 38.40
+        }
         v.wantsLayer = true
         v.layer?.backgroundColor = TB.face.cgColor
         v.layoutSubtreeIfNeeded()

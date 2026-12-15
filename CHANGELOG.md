@@ -2,6 +2,17 @@
 
 All notable changes to TokenBurn are documented in this file.
 
+## [3.0.2] — 2026-12-15
+
+### Fixed
+- **Preferences & Plans crash (`openPreferences(initialTab:)`):** Fixed `EXC_BREAKPOINT` / `SIGTRAP` when clicking `Plans`, `Prefs…`, or Dashboard `Edit` / `+ Add plan` / `Configure…` / `Customize in Preferences…` buttons by passing `initialTab` into `PrefsEditor.run(initialTab:)` and guarding `selectTab(_:)` optionals.
+- **Live Dashboard theme switching:** Clicking `Light | Dark | Ember` in the Left-Sidebar Dashboard now updates the open `WKWebView` CSS and window appearance instantaneously without resetting the active tab.
+- **Native Dashboard CSV export:** Clicking `CSV` inside the native macOS Dashboard window now triggers `NSSavePanel` via `WKNavigationDelegate` instead of navigating the webview.
+- **Subscriptions conic dial:** Removed hardcoded sample fallback from `SubscriptionBudgetPrefsView` and wired it to real ledger + calendar-month API spend.
+
+### Added
+- **Full v3.0.0 feature parity in Left-Sidebar 3.0 Dashboard:** Restored `Menu Bar Pill`, `Browser`, `Combined` chart mode, `Top models` search & sorting, `Live sessions` (`Applications`) search/sort/share bars, full `Intelligence` insights, and 54-identity `App logos` catalog.
+
 ## [3.0.1] — 2026-12-15
 
 ### Changed
