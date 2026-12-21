@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>TokenBurn: Live LiteLLM Token Usage &amp; Cost for Mac</title>
-<meta name="description" content="Stop guessing AI spend. TokenBurn tracks live LiteLLM tok/s, $/hr, and Direct API savings in a macOS Dynamic Island and menu bar. Free MIT open source.">
+<title>TokenBurn — Live AI usage and costs for Mac</title>
+<meta name="description" content="Track live tok/s and $/hr across AI harnesses. Compare model costs, follow project trends and manage subscriptions on your Mac. Free and open source.">
 <meta name="robots" content="index,follow,max-image-preview:large,max-snippet:-1">
 <link rel="canonical" href="https://tokenburn.neural-forge.io/">
 <link rel="alternate" type="text/markdown" href="https://tokenburn.neural-forge.io/index.md" title="Markdown version">
@@ -16,19 +16,19 @@
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="TokenBurn">
 <meta property="og:url" content="https://tokenburn.neural-forge.io/">
-<meta property="og:title" content="TokenBurn: Live LiteLLM Token Usage &amp; Cost for Mac">
-<meta property="og:description" content="Stop guessing AI spend. Track live LiteLLM tok/s, $/hr, and Direct API savings in a macOS Dynamic Island and menu bar.">
-<meta property="og:image" content="https://tokenburn.neural-forge.io/og.png?v=4">
+<meta property="og:title" content="TokenBurn — Live AI usage and costs for Mac">
+<meta property="og:description" content="Track live tok/s and $/hr across AI harnesses. Compare model costs, follow project trends and manage subscriptions on your Mac. Free and open source.">
+<meta property="og:image" content="https://tokenburn.neural-forge.io/og.png?v=402">
 <meta property="og:image:width" content="1600">
 <meta property="og:image:height" content="900">
-<meta property="og:image:alt" content="TokenBurn macOS Dynamic Island and LiteLLM token usage monitor">
+<meta property="og:image:alt" content="TokenBurn dashboard showing AI spend, usage trends and monthly budgets on macOS">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="TokenBurn: Live LiteLLM Token Usage &amp; Cost for Mac">
-<meta name="twitter:description" content="Stop guessing AI spend. Track live LiteLLM tok/s, $/hr, and Direct API savings in a macOS Dynamic Island and menu bar.">
-<meta name="twitter:image" content="https://tokenburn.neural-forge.io/og.png?v=4">
-<meta name="twitter:image:alt" content="TokenBurn macOS Dynamic Island and LiteLLM token usage monitor">
+<meta name="twitter:title" content="TokenBurn — Live AI usage and costs for Mac">
+<meta name="twitter:description" content="Track live tok/s and $/hr across AI harnesses. Compare model costs, follow project trends and manage subscriptions on your Mac. Free and open source.">
+<meta name="twitter:image" content="https://tokenburn.neural-forge.io/og.png?v=402">
+<meta name="twitter:image:alt" content="TokenBurn dashboard showing AI spend, usage trends and monthly budgets on macOS">
 <script type="application/ld+json">
-{"@context":"https://schema.org","@graph":[{"@type":"SoftwareApplication","name":"TokenBurn","operatingSystem":"macOS 13 or later","softwareRequirements":"macOS 13.0 or later (Apple silicon & Intel)","applicationCategory":"UtilitiesApplication","applicationSubCategory":"DeveloperTools","softwareVersion":"4.0.2","dateModified":"2026-12-21","isAccessibleForFree":true,"license":"https://opensource.org/licenses/MIT","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"downloadUrl":"https://github.com/TJCurnutte/tokenburn/releases/latest/download/TokenBurn.zip","codeRepository":"https://github.com/TJCurnutte/tokenburn","screenshot":"https://tokenburn.neural-forge.io/dashboard.png","author":{"@type":"Person","name":"Travis Curnutte","url":"https://traviscurnutte.io"},"featureList":["Floating Dynamic Island with pulsing active-harness badges","Menu bar pill with live output tok/s and tier-colored $/hr","1D / 1W / 1M / 1Y Interactive usage traces","LiteLLM /key/info virtual-key budget burn-down and RPM/TPM headroom","Cache-aware Direct API cost comparison dashboard (127.0.0.1:48321)","Zero telemetry, MIT open source, single Swift file"]},{"@type":"WebSite","name":"TokenBurn","url":"https://tokenburn.neural-forge.io/"},{"@type":"FAQPage","mainEntity":[{"@type":"Question","name":"What is TokenBurn?","acceptedAnswer":{"@type":"Answer","text":"TokenBurn is a free, MIT-licensed native macOS app that displays live LiteLLM proxy and local AI harness token usage (tok/s and $/hr) across a Floating Dynamic Island, Menu Bar Pill, and Expanded Cost Dashboard."}},{"@type":"Question","name":"How do I install TokenBurn without macOS Gatekeeper warnings?","acceptedAnswer":{"@type":"Answer","text":"Install via Homebrew (brew install --cask TJCurnutte/tap/tokenburn) or curl (curl -fsSL https://tokenburn.neural-forge.io/install.sh | sh). Both verify the SHA-256 checksum from GitHub Releases and clear quarantine automatically."}},{"@type":"Question","name":"How do I monitor LiteLLM token usage on macOS?","acceptedAnswer":{"@type":"Answer","text":"Open TokenBurn Preferences (Cmd+,), enter your LiteLLM proxy URL and sk-... API key (or let TokenBurn auto-discover them from .env), and click Save."}},{"@type":"Question","name":"Does TokenBurn collect my data?","acceptedAnswer":{"@type":"Answer","text":"No. TokenBurn sends zero telemetry or analytics. Optional sharing writes monthly totals to a synced folder. Requests go to your configured LiteLLM proxies plus a SHA-256-verified GitHub Releases version.json update check."}},{"@type":"Question","name":"How does TokenBurn compare LiteLLM spend vs Direct API cost?","acceptedAnswer":{"@type":"Answer","text":"The Expanded App (Cmd+D) compares actual LiteLLM proxy spend against cache-aware Direct API retail estimates across daily curves, applications, and models."}}]}]}
+{"@context":"https://schema.org","@graph":[{"@type":"SoftwareApplication","name":"TokenBurn","operatingSystem":"macOS 13 or later","softwareRequirements":"macOS 13.0 or later (Apple silicon & Intel)","applicationCategory":"UtilitiesApplication","applicationSubCategory":"DeveloperTools","softwareVersion":"4.0.2","dateModified":"2026-12-21","isAccessibleForFree":true,"license":"https://opensource.org/licenses/MIT","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"downloadUrl":"https://github.com/TJCurnutte/tokenburn/releases/latest/download/TokenBurn.zip","codeRepository":"https://github.com/TJCurnutte/tokenburn","screenshot":"https://tokenburn.neural-forge.io/dashboard.png","author":{"@type":"Person","name":"Travis Curnutte","url":"https://traviscurnutte.io"},"featureList":["Floating Dynamic Island with pulsing active-harness badges","Menu bar pill with live output tok/s and tier-colored $/hr","1D / 1W / 1M / 1Y Interactive usage traces","LiteLLM /key/info virtual-key budget burn-down and RPM/TPM headroom","Cache-aware Direct API cost comparison dashboard (127.0.0.1:48321)","Project trends and month-end forecasts","Billed model rate comparisons","Subscription tracking and budget runway"]},{"@type":"WebSite","name":"TokenBurn","url":"https://tokenburn.neural-forge.io/"},{"@type":"FAQPage","mainEntity":[{"@type":"Question","name":"What is TokenBurn?","acceptedAnswer":{"@type":"Answer","text":"TokenBurn is a free, MIT-licensed native macOS app that displays live LiteLLM proxy and local AI harness token usage (tok/s and $/hr) across a Floating Dynamic Island, Menu Bar Pill, and Expanded Cost Dashboard."}},{"@type":"Question","name":"How do I install TokenBurn without macOS Gatekeeper warnings?","acceptedAnswer":{"@type":"Answer","text":"Install via Homebrew (brew install --cask TJCurnutte/tap/tokenburn) or curl (curl -fsSL https://tokenburn.neural-forge.io/install.sh | sh). Both verify the SHA-256 checksum from GitHub Releases and clear quarantine automatically."}},{"@type":"Question","name":"How do I monitor LiteLLM token usage on macOS?","acceptedAnswer":{"@type":"Answer","text":"Open TokenBurn Preferences (Cmd+,), enter your LiteLLM proxy URL and sk-... API key (or let TokenBurn auto-discover them from .env), and click Save."}},{"@type":"Question","name":"Does TokenBurn collect my data?","acceptedAnswer":{"@type":"Answer","text":"No. TokenBurn sends zero telemetry or analytics. Optional sharing writes monthly totals to a synced folder. Requests go to your configured LiteLLM proxies plus a SHA-256-verified GitHub Releases version.json update check."}},{"@type":"Question","name":"How does TokenBurn compare LiteLLM spend vs Direct API cost?","acceptedAnswer":{"@type":"Answer","text":"The Expanded App (Cmd+D) compares actual LiteLLM proxy spend against cache-aware Direct API retail estimates across daily curves, applications, and models."}}]}]}
 </script>
 <style>
 *{box-sizing:border-box}
@@ -93,7 +93,7 @@ iframe{display:block;border:0;transform-origin:top left;width:100%;height:calc(1
 h2{font-size:clamp(46px,7vw,100px);font-weight:630;letter-spacing:-.065em}
 .showcase img{width:min(100%,461px);border-radius:4.25% / 8%;margin:55px auto 0}
 .cost{padding:10vw 0;text-align:center}
-.cost p{margin:22px auto 4vw;font-size:clamp(17px,1.5vw,22px);letter-spacing:-.03em;color:#47474c;text-wrap:balance}
+.cost p{max-width:760px;margin:22px auto 4vw;font-size:clamp(17px,1.5vw,22px);letter-spacing:-.03em;color:#47474c;text-wrap:balance}
 .cost img{width:min(100%,1158px);margin:auto;border-radius:1.25vw;box-shadow:0 24px 56px -20px #0a0f3255}
 .setup{display:grid;grid-template-columns:2fr 3fr;gap:5%;border-block:1px solid #ddd;padding:70px 0}
 .setup h2{font-size:clamp(45px,5vw,76px);margin-bottom:14px}
@@ -224,8 +224,8 @@ if(new URLSearchParams(location.search).get('skipIntro')!=='1')replay();
 <label><input type="checkbox" name="alerts" checked> Spike alerts</label>
 <small>Sample data only. Reload to reset.</small><footer><button value="cancel" formnovalidate>Cancel</button><button value="save">Apply</button></footer></form></dialog>
 <section class="wrap cost" id="cost">
-<h2>True proxy &amp; API cost</h2>
-<p>Compare recorded spend with a cache-aware Direct API estimate. Explore the dashboard with sample data.</p>
+<h2>See where it goes</h2>
+<p>Open Projects in Overview, follow a request in Live, or compare billed rates in Models. Try a monthly limit in Budgets using sample data.</p>
 <iframe id="hands-on" loading="lazy" title="Interactive TokenBurn dashboard with sample data"></iframe>
 <a href="dashboard.png" style="display:inline-block;margin-top:24px">View full-size dashboard ↗</a>
 </section>
