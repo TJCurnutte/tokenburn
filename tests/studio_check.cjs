@@ -57,6 +57,31 @@ async function jump(v){
  await p.click('#find4')
  await p.click('#matches4 [data-jump="'+v+'"]')
 }
+masked=false
+d=base()
+d.insights.projects={Codex:'Studio'}
+d.insights.forecast=486
+d.subscriptions.monthlyCapUSD=600
+const series=Array.from({length:15},(_,i)=>({date:new Date(Date.UTC(2026,5,i+1)).toISOString().slice(0,10),usage:[{name:'Codex',tokens:i<7?100:i===14?90000:118}]}))
+d.ranges['1 Month'].daily=series
+await p.reload()
+await p.waitForSelector('.hero4')
+const overview=()=>p.innerText('#viewbody')
+check((await overview()).includes('$114.00 below monthly budget'),'forecast margin')
+check((await overview()).includes('60.0% of tokens'),'leader share')
+check((await overview()).includes('Up 18.0%'),'two completed weeks excluding today')
+await jump('projects')
+check(await p.locator('.trend4 i').count()===14,'project trend')
+series[4].usage=[]
+d.insights.forecast=0
+await p.reload()
+await p.waitForSelector('.hero4')
+check(!(await overview()).includes('vs prior 7'),'hide trend with missing attribution')
+check(!(await overview()).includes('Month-end estimate'),'hide empty forecast')
+await jump('routingrec')
+const before=await p.innerText('[data-part=routingrec]')
+await p.selectOption('#shift4','30')
+check(before.includes('10% of tokens')&&(await p.innerText('[data-part=routingrec]')).includes('30% of tokens'),'routing scenario updates')
 for(const variant of ['normal','empty']){
  masked=false
  d=variant==='empty'?{theme:'litellm-light',live:{offline:true},ranges:{},openApps:[],privacy:false}:base()

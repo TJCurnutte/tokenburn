@@ -247,7 +247,7 @@ if(new URLSearchParams(location.search).get('skipIntro')!=='1')replay();
 <details><summary>Manual .zip &amp; SHA-256</summary>
 <p>Version 4.0.2 is not notarized. Terminal install clears quarantine automatically; for a browser <code>.zip</code> download, allow TokenBurn in <strong>System Settings → Privacy &amp; Security → Open Anyway</strong> or run:</p>
 <code>xattr -dr com.apple.quarantine /Applications/TokenBurn.app</code>
-<code id="sha-line">e9331bf1497b9b8cf947f7560bd019ee1f2f68a6e299a21f9757af796351413e</code>
+<code id="sha-line">5dbb3b32aea11b69e3608eda2ffec8eb141119c8a7498755f7fe55a56b029a0e</code>
 </details></div>
 </section>
 <section class="wrap star" aria-label="Star on GitHub">
@@ -563,6 +563,10 @@ body{font-family:-apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-se
 @media(max-width:550px){#tabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));width:100%}#tabs button{font-size:12px;padding:10px 0;justify-content:center}#tabs svg{display:none}}
 #report4{background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:18px;padding:18px;width:min(690px,92vw);max-height:88vh}
 #report4 form{text-align:right}#report4::backdrop{background:#05081b80}#report4 canvas{width:100%;height:auto}
+.project4{margin:15px 0}.trend4{height:38px;display:flex;align-items:end;gap:4px;margin:12px 0 6px}
+.trend4 i{flex:1;background:var(--accent4);border-radius:3px 3px 0 0}.trend4 i:nth-child(-n+7){opacity:.44}
+.forecast4{display:block;text-align:right;margin-bottom:14px}
+#shift4{padding:6px;background:var(--panel);border:1px solid var(--line);border-radius:8px;color:var(--ink)}
 .fold4{border-bottom:1px solid var(--line);padding:0 4px}
 .fold4 summary{cursor:pointer;font-weight:600;font-size:14px;padding:16px 0;color:var(--muted)}
 .fold4[open] summary,.fold4 summary:hover{color:var(--accent4)}
@@ -663,8 +667,12 @@ body{font-family:-apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-se
     const f=days/7, weights=Array.from({length:days},(_,i)=>[7,14,10,21,19,15,11][i%7]),sum=weights.reduce((a,b)=>a+b);
     const daily=weights.map((w,i)=>({date:new Date(Date.now()-(days-1-i)*86400000).toISOString().slice(0,10),tokens:11.64e9*f*w/sum,proxyTokens:9.19e9*f*w/sum,localTokens:2.45e9*f*w/sum,spend:12.49*f*w/sum}));
     const apps=labels.map((name,i)=>({name,tokens:tokens[i]*1e9*f,spend:spend[i]*f,route:spend[i]?'proxy':'local'}));
+    if(days===30)daily.slice(0,-1).forEach((row,i)=>{
+      const delta=(i-14.5)*.006;
+      row.usage=apps.map((a,j)=>({name:a.name,tokens:row.tokens*(tokens[j]/11.64+(j===0?delta:j===4?-delta:0)),spend:row.spend*spend[j]/12.49}));
+    });
     data.ranges[period]={dayCount:days,tokens:11.64e9*f,proxyTokens:9.19e9*f,localTokens:2.45e9*f,completion:2.84e9*f,spend:12.49*f,requests:20400*days,daily,apps,
-      models:apps.map((a,i)=>({...a,name:models[i]})),directListPrice:395.66*f,coveredSpend:12.49*f,coveragePct:100,savings:383.17*f,savingsPct:96.84};
+      models:apps.map((a,i)=>({...a,name:models[i],costSource:a.spend?'billed':'local',billedSpend:a.spend||null})),directListPrice:395.66*f,coveredSpend:12.49*f,coveragePct:100,savings:383.17*f,savingsPct:96.84};
   }
   window.demoIcon=(name,id)=>id&&/^[a-z0-9-]+$/.test(id)?'icons/'+id+'.png':'icons/'+({'Factory':'factory','Antigravity':'antigravity','Grok Bot':'grokbot','Codex':'codex','Claude':'claude','Cursor':'cursor','GLM-5.3':'zai','Gemini':'gemini','Grok':'grokbot','GPT-5':'openai','Sonnet':'anthropic','Qwen':'qwen','GitHub Copilot':'github-copilot'}[name]||'tokenburn')+'.png';
   const plans=data.subscriptions.items;
@@ -1355,11 +1363,11 @@ body{font-family:-apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-se
         : '<div class="empty">' + (od ? 'No models in the operations window yet' : 'Operations feed not connected yet — showing period rollups') + '</div>') + '</section>';
     return html;
   }
+  var shift4 = 10;
   function renderRoutingRec(rng) {
-    var od = opsFeed();
-    var src = (od && od.models && od.models.length) ? od.models : (rng.models || []);
+    var src = (rng.models || []).filter(m=>!m.isResidual&&m.name!=='other'&&m.costSource==='billed'&&m.billedSpend>0&&m.tokens>0);
     var priced = (src || []).map(function (m) {
-      var tok = m.tokens || 0, sp = m.spend || 0;
+      var tok = m.tokens || 0, sp = m.billedSpend;
       return { name: m.name, tokens: tok, spend: sp, perM: tok > 0 ? sp / tok * 1e6 : 0 };
     }).filter(function (m) { return m.perM > 0; }).sort(function (a, b) { return b.perM - a.perM; });
     var floorM = priced.slice().sort(function (a, b) { return a.perM - b.perM; })[0] || null;
@@ -1371,22 +1379,23 @@ body{font-family:-apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-se
         var ratio = m.perM / floorM.perM;
         if (ratio < 1.5) return;
         if (m.tokens < totTok * 0.02 && m.spend < 0.5) return;
-        var saving = m.tokens * 0.3 * (m.perM - floorM.perM) / 1e6;
+        var saving = m.tokens * (shift4/100) * (m.perM - floorM.perM) / 1e6;
         recs.push({ name: m.name, perM: m.perM, ratio: ratio, share: totTok > 0 ? m.tokens / totTok * 100 : 0, saving: saving, floor: floorM.name, floorPerM: floorM.perM });
       });
     }
-    var html = '<section class="card" style="padding:12px 16px;display:flex;align-items:center;gap:12px"><span class="pill-tag">Advisory only</span><span class="grow" style="font-size:12.5px;color:var(--muted)">Cautious suggestions from measured cost per 1M tokens. Verify output quality on real tasks before shifting any traffic.</span></section>';
+    var html = '<section class="card" style="padding:12px 16px;display:flex;align-items:center;gap:12px"><span class="pill-tag">Advisory only</span><span class="grow" style="font-size:12.5px;color:var(--muted)">Compare billed rates for the selected period. Test quality and latency first. No traffic will be moved.</span></section>';
     if (recs.length) {
+      html += '<label>What if you moved <select id="shift4">'+[10,20,30].map(n=>'<option value="'+n+'" '+(shift4===n?'selected':'')+'>'+n+'%</option>').join('')+'</select> of these tokens?</label>';
       html += recs.map(function (r) {
-        return '<section class="card"><div class="cardhead"><h2>' + esc(r.name) + '</h2><div class="spacer"></div><span class="pill-tag">shift ≤ 30%</span></div>' +
+        return '<section class="card"><div class="cardhead"><h2>' + esc(r.name) + '</h2><div class="spacer"></div><span class="pill-tag">Cost scenario</span></div>' +
           '<div class="row"><span class="grow">Current blended cost</span><b>' + money(r.perM) + ' / 1M tok</b></div>' +
           '<div class="row"><span class="grow">Cheapest measured alternative</span><b>' + esc(r.floor) + ' · ' + money(r.floorPerM) + ' / 1M tok</b></div>' +
-          '<div class="row"><span class="grow">Period traffic share</span><b>' + r.share.toFixed(1) + '%</b></div>' +
-          '<div class="row"><span class="grow">Potential saving if 30% shifts</span><b style="color:var(--emerald)">' + money(r.saving) + '</b></div>' +
+          '<div class="row"><span class="grow">Share of compared tokens</span><b>' + r.share.toFixed(1) + '%</b></div>' +
+          '<div class="row"><span class="grow">Estimated difference · '+shift4+'% of tokens</span><b style="color:var(--emerald)">' + money(r.saving) + '</b></div>' +
           '<div class="row"><button class="link4" data-dk="model" data-dn="'+esc(r.name)+'">Inspect '+esc(r.name)+'</button><button class="link4" data-dk="model" data-dn="'+esc(r.floor)+'">Inspect '+esc(r.floor)+'</button></div></section>';
       }).join('');
     } else {
-      html += '<section class="card"><div class="empty">' + (priced.length < 2 ? (priced.length ? 'Only one priced model measured — need at least two to compare routes' : 'No priced model usage measured yet') : 'No model is priced ≥ 1.5× the cheapest measured route — no change suggested') + '</div></section>';
+      html += '<section class="card"><div class="empty">' + (priced.length < 2 ? (priced.length ? 'Only one priced model measured — need at least two to compare routes' : 'Two models with attributed billed spend are needed for a rate comparison') : 'No comparable route met the cost and usage thresholds.') + '</div></section>';
     }
     return html;
   }
@@ -2079,7 +2088,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-se
      if(jump){$('go4').close();navigate(jump.dataset.jump)}
      if(e.target.id==='sort4'){latency4=!latency4;render()}
    });
-   document.addEventListener('change',e=>{if(e.target.id==='activity4'){navigate(e.target.value);$('activity4').focus({preventScroll:true})}if(e.target.id==='scope4'){scope4=e.target.value;mode='tokens';render()}});
+   document.addEventListener('change',e=>{if(e.target.id==='shift4'){shift4=Number(e.target.value);render();$('shift4')?.focus({preventScroll:true})}if(e.target.id==='activity4'){navigate(e.target.value);$('activity4').focus({preventScroll:true})}if(e.target.id==='scope4'){scope4=e.target.value;mode='tokens';render()}});
    $('tray').insertAdjacentHTML('beforeend','<button class="side-btn" id="settings4">Settings</button>');
    $('settings4').onclick=()=>navigate('prefs');
    $('tabs').onclick=e=>{const v=e.target.closest('[data-page]');if(v)navigate(v.dataset.page)};
@@ -2135,7 +2144,31 @@ body{font-family:-apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-se
    const streams=[...active.values()].sort((a,b)=>(b.tokPerSec||0)-(a.tokPerSec||0));
    const speed=a=>fmtRate(a.tokPerSec||0)+' tok/s';
    const notes=items=>(items||[]).filter(Boolean).map(w=>'<p class="fine4">'+esc(w)+'</p>').join('');
-   const outlook=Number.isFinite(ins.forecast)?line('Month-end estimate','<b>'+money(ins.forecast)+'</b>'):'';
+   const forecast=ins.forecast;
+   const hasForecast=Number.isFinite(forecast)&&forecast>0;
+   const delta=hasForecast&&cap>0?cap-forecast:null;
+   const outlook=hasForecast?line('Month-end estimate','<b>'+money(forecast)+'</b>')+
+    (delta===null?'':'<small class="forecast4">'+(Math.abs(delta)<.005?'On budget':money(Math.abs(delta))+(delta>0?' below':' above')+' monthly budget')+'</small>'):'';
+   // Compare only matched, complete UTC days. Missing observations are not zero use.
+   const monthDays=data.ranges?.['1 Month']?.daily||[];
+   const days=monthDays.slice(0,-1).slice(-14);
+   const contiguous=days.length===14&&days.every((d,i)=>Array.isArray(d.usage)&&Date.parse(monthDays.at(-1).date)-Date.parse(d.date)===(14-i)*86400000);
+   const series=match=>days.map(d=>{
+    const rows=(d.usage||[]).filter(a=>match(a.name));
+    return rows.length?rows.reduce((n,a)=>n+a.tokens,0):null;
+   });
+   function weekly(values){
+    if(!contiguous||values.some(v=>!Number.isFinite(v)||v<0))return '';
+    const sum=a=>a.reduce((n,v)=>n+v,0),prior=sum(values.slice(0,7)),recent=sum(values.slice(7));
+    if(!prior)return '';
+    const change=100*(recent/prior-1);
+    return (Math.abs(change)<.05?'Flat':(change>0?'Up ':'Down ')+Math.abs(change).toFixed(1)+'%')+' · last 7 complete UTC days vs prior 7';
+   }
+   const leader=apps.filter(a=>!a.isResidual&&a.name!=='other'&&a.tokens>0&&a.tokens<=r.tokens).sort((a,b)=>b.tokens-a.tokens)[0];
+   const dominance=leader&&apps.length>1?line('<button class="link4"'+drill('app',leader.name)+'>'+esc(leader.name)+' ↗</button>',
+    '<b>'+Number(100*leader.tokens/r.tokens).toFixed(1)+'% of tokens · '+esc(period)+'</b>')+
+    '<small>'+weekly(series(name=>name===leader.name))+'</small>':'';
+   const projectFor=name=>Object.hasOwn(ins.projects||{},name)?ins.projects[name]:'Unassigned';
    const detail=id=>pageContent(id,r,l);
    function utility(view){
    const meterTable=rows=>table(['Project','Application','Model','Tokens','tok/s','Billed','API equiv.'],rows.map(m=>[m.project,m.app,m.model,fmtTok(m.tokens),(m.speed??0).toFixed(1),m.billed==null?'—':money(m.billed),m.equivalent==null?'—':money(m.equivalent)]));
@@ -2145,10 +2178,16 @@ body{font-family:-apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-se
     return box(line('<h2>Projects</h2>',go('sessions','View applications →'))+'<p class="fine4">Assign applications to projects in insights.json to group their usage here.</p>');
    }
    const map=new Map();
-   for(const a of r.apps||[]){const k=Object.hasOwn(ins.projects||{},a.name)?ins.projects[a.name]:'Unassigned',x=map.get(k)||[k,[],0,0];x[1].push(a.name);x[2]+=a.tokens||0;x[3]+=a.spend||0;map.set(k,x)}
+   for(const a of r.apps||[]){const k=projectFor(a.name),x=map.get(k)||[k,[],0,0];x[1].push(a.name);x[2]+=a.tokens||0;x[3]+=a.spend||0;map.set(k,x)}
    const ranked=Array.from(map.values()).sort((a,b)=>b[2]-a[2]);
    const sum=ranked.reduce((n,x)=>n+x[2],0);
-   const breakdown=ranked.map(([name,apps,tokens])=>line('<b>'+esc(name)+'</b>',fmtTok(tokens)+' tokens')+track(sum?100*tokens/sum:0)).join('');
+   const breakdown=ranked.map(([name,members,tokens])=>{
+    const values=series(n=>projectFor(n)===name),max=Math.max(1,...values);
+    const trend=contiguous&&name!=='Unassigned'&&values.filter(Number.isFinite).length>1?
+     '<div class="trend4" aria-label="Recorded daily tokens for the last 14 complete UTC days">'+values.map((v,i)=>
+       '<i title="'+esc(days[i].date)+' · '+(v===null?'No record':fmtTok(v)+' tokens')+'" style="height:'+(v===null?0:Math.max(3,100*v/max))+'%"></i>').join('')+'</div><small>'+(weekly(values)||'14 UTC days · gaps indicate missing records')+'</small>':'';
+    return '<div class="project4">'+line('<b>'+esc(name)+'</b>',fmtTok(tokens)+' tokens')+track(sum?100*tokens/sum:0)+trend+'</div>';
+   }).join('');
    return (breakdown?box('<h2>Share of application tokens</h2>'+breakdown):'')+panel('Project usage',table(['Project','Applications','Tokens','Recorded spend'],ranked.map(x=>[x[0],x[1].join(' · '),fmtTok(x[2]),money(x[3])]))+'<p>Grouped by application mappings in insights.json.</p>')+((data.meters||[]).length?panel('Repository mappings · custom snapshot',meterTable(data.meters)):'')}
    if(view==='timeline'&&!events.length)return box(line('<h2>Recent activity</h2>',go('gateways','View sources →'))+'<p class="fine4">Recorded requests will appear here when a connected source reports activity.</p>');
    if(view==='timeline')return panel('Recent activity','<p>Latest 120 records · primary gateway and local logs · independent of date filter</p>'+table(['Time','Application','Model','Source','Tokens','Billed'],events.map(e=>[new Date(e.at*1000).toLocaleTimeString(),e.app,e.model,e.localLog?'Local log':'Gateway',fmtTok(e.tokens),e.spend==null?'—':money(e.spend)])));
@@ -2174,7 +2213,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-se
     const usage=box(line('<h2>Usage</h2>','<select id="scope4" aria-label="Usage source">'+options+'</select>')+line('<small>'+fmtTok(scope4==='all'?r.tokens:r[scope4+'Tokens']||0)+' tokens</small>','<div id="modes" class="seg">'+modes+'</div>')+'<div id="chart">'+renderChartSVG(selected)+'</div>'+hourlyUnallocNote(r)+line(go('projects','Project breakdown ›'),'<small>Source filter applies to chart only</small>'));
     const limits=box(monthly+(kb.maxBudget?gauge('API · '+esc(kb.budgetDuration||'key'),kb.spend||0,kb.maxBudget):'')+(kb.teamMaxBudget?gauge('Team',kb.teamSpend||0,kb.teamMaxBudget):'')+outlook+go('budgets','Manage budget →'));
     const rows=streams.slice(0,6).map(a=>'<button class="entry4"'+drill('app',a.name)+'>'+icon(a.name)+'<span>'+esc(a.name)+'</span><small>'+speed(a)+'</small>'+perApp(a)+'</button>').join('');
-    const info=notes(ins.warnings)+notes(ins.status?[ins.status]:[]);
+    const info=dominance+notes(ins.warnings)+notes(ins.status?[ins.status]:[]);
     return hero+'<div data-part="intelligence" class="grid4 wide4">'+usage+limits+'</div>'+(info?box(info):'')+box(line('<h2>Live sessions　<small>'+speed(l)+'</small></h2>',go('traffic','See traffic ↗'))+'<div class="grid4" style="margin:0;row-gap:0">'+(rows||none)+'</div>')+fold('projects',utility('projects'))+fold('recon',renderRecon(r));
    }
    if(view==='traffic'){

@@ -112,8 +112,8 @@ function mkRange(over) {
     },
     apps: [{ name: 'Codex', tokens: 600, spend: 2.0, sharePct: 60 },
            { name: 'Claude', tokens: 400, spend: 2.0, sharePct: 40 }],
-    models: [{ name: 'gpt-x', tokens: 600, spend: 3.0, directEstimate: 4.5, savings: 1.5, sharePct: 60, rateSource: 'builtin', mixSource: 'measured', priced: true },
-             { name: 'haiku-s', tokens: 400, spend: 1.0, directEstimate: 1.5, savings: 0.5, sharePct: 40, rateSource: 'unsupported', mixSource: 'assumed', priced: false }],
+    models: [{ name: 'gpt-x', tokens: 600, spend: 3.0, billedSpend: 3.0, costSource:'billed', directEstimate: 4.5, savings: 1.5, sharePct: 60, rateSource: 'builtin', mixSource: 'measured', priced: true },
+             { name: 'haiku-s', tokens: 400, spend: 1.0, billedSpend: 1.0, costSource:'billed', directEstimate: 1.5, savings: 0.5, sharePct: 40, rateSource: 'unsupported', mixSource: 'assumed', priced: false }],
     daily: [day(1.0, 250, 200, 50), day(1.0, 250, 200, 50), day(1.0, 250, 200, 50), day(1.0, 250, 200, 50)],
   }, over || {});
 }
@@ -300,6 +300,14 @@ tb.go('routingrec');
 check('routing: advisory banner', body().indexOf('Advisory only') !== -1);
 check('routing: recommendation fired', body().indexOf('gpt-x') !== -1);
 check('routing: floor alternative named', body().indexOf('haiku-s') !== -1);
+check('routing: selected range only', body().includes('id="shift4"'));
+for(const patch of [{costSource:'local'},{costSource:'estimated'},{isResidual:true},{billedSpend:null}]){
+ const filtered=baseData();
+ filtered.ranges['1 Week']=mkRange();
+ Object.assign(filtered.ranges['1 Week'].models[0],patch);
+ tb.set(filtered);tb.go('routingrec');
+ check('routing excludes '+JSON.stringify(patch),!body().includes('id="shift4"'));
+}
 const single = baseData();
 single.operations.models = [single.operations.models[0]];
 single.ranges['1 Week'] = mkRange({ models: mkRange().models.slice(0, 1) });

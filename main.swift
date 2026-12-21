@@ -14602,6 +14602,10 @@ final class DashboardServer {
     @media(max-width:550px){#tabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));width:100%}#tabs button{font-size:12px;padding:10px 0;justify-content:center}#tabs svg{display:none}}
     #report4{background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:18px;padding:18px;width:min(690px,92vw);max-height:88vh}
     #report4 form{text-align:right}#report4::backdrop{background:#05081b80}#report4 canvas{width:100%;height:auto}
+    .project4{margin:15px 0}.trend4{height:38px;display:flex;align-items:end;gap:4px;margin:12px 0 6px}
+    .trend4 i{flex:1;background:var(--accent4);border-radius:3px 3px 0 0}.trend4 i:nth-child(-n+7){opacity:.44}
+    .forecast4{display:block;text-align:right;margin-bottom:14px}
+    #shift4{padding:6px;background:var(--panel);border:1px solid var(--line);border-radius:8px;color:var(--ink)}
     .fold4{border-bottom:1px solid var(--line);padding:0 4px}
     .fold4 summary{cursor:pointer;font-weight:600;font-size:14px;padding:16px 0;color:var(--muted)}
     .fold4[open] summary,.fold4 summary:hover{color:var(--accent4)}
@@ -15321,11 +15325,11 @@ final class DashboardServer {
             : '<div class="empty">' + (od ? 'No models in the operations window yet' : 'Operations feed not connected yet — showing period rollups') + '</div>') + '</section>';
         return html;
       }
+      var shift4 = 10;
       function renderRoutingRec(rng) {
-        var od = opsFeed();
-        var src = (od && od.models && od.models.length) ? od.models : (rng.models || []);
+        var src = (rng.models || []).filter(m=>!m.isResidual&&m.name!=='other'&&m.costSource==='billed'&&m.billedSpend>0&&m.tokens>0);
         var priced = (src || []).map(function (m) {
-          var tok = m.tokens || 0, sp = m.spend || 0;
+          var tok = m.tokens || 0, sp = m.billedSpend;
           return { name: m.name, tokens: tok, spend: sp, perM: tok > 0 ? sp / tok * 1e6 : 0 };
         }).filter(function (m) { return m.perM > 0; }).sort(function (a, b) { return b.perM - a.perM; });
         var floorM = priced.slice().sort(function (a, b) { return a.perM - b.perM; })[0] || null;
@@ -15337,22 +15341,23 @@ final class DashboardServer {
             var ratio = m.perM / floorM.perM;
             if (ratio < 1.5) return;
             if (m.tokens < totTok * 0.02 && m.spend < 0.5) return;
-            var saving = m.tokens * 0.3 * (m.perM - floorM.perM) / 1e6;
+            var saving = m.tokens * (shift4/100) * (m.perM - floorM.perM) / 1e6;
             recs.push({ name: m.name, perM: m.perM, ratio: ratio, share: totTok > 0 ? m.tokens / totTok * 100 : 0, saving: saving, floor: floorM.name, floorPerM: floorM.perM });
           });
         }
-        var html = '<section class="card" style="padding:12px 16px;display:flex;align-items:center;gap:12px"><span class="pill-tag">Advisory only</span><span class="grow" style="font-size:12.5px;color:var(--muted)">Cautious suggestions from measured cost per 1M tokens. Verify output quality on real tasks before shifting any traffic.</span></section>';
+        var html = '<section class="card" style="padding:12px 16px;display:flex;align-items:center;gap:12px"><span class="pill-tag">Advisory only</span><span class="grow" style="font-size:12.5px;color:var(--muted)">Compare billed rates for the selected period. Test quality and latency first. No traffic will be moved.</span></section>';
         if (recs.length) {
+          html += '<label>What if you moved <select id="shift4">'+[10,20,30].map(n=>'<option value="'+n+'" '+(shift4===n?'selected':'')+'>'+n+'%</option>').join('')+'</select> of these tokens?</label>';
           html += recs.map(function (r) {
-            return '<section class="card"><div class="cardhead"><h2>' + esc(r.name) + '</h2><div class="spacer"></div><span class="pill-tag">shift ≤ 30%</span></div>' +
+            return '<section class="card"><div class="cardhead"><h2>' + esc(r.name) + '</h2><div class="spacer"></div><span class="pill-tag">Cost scenario</span></div>' +
               '<div class="row"><span class="grow">Current blended cost</span><b>' + money(r.perM) + ' / 1M tok</b></div>' +
               '<div class="row"><span class="grow">Cheapest measured alternative</span><b>' + esc(r.floor) + ' · ' + money(r.floorPerM) + ' / 1M tok</b></div>' +
-              '<div class="row"><span class="grow">Period traffic share</span><b>' + r.share.toFixed(1) + '%</b></div>' +
-              '<div class="row"><span class="grow">Potential saving if 30% shifts</span><b style="color:var(--emerald)">' + money(r.saving) + '</b></div>' +
+              '<div class="row"><span class="grow">Share of compared tokens</span><b>' + r.share.toFixed(1) + '%</b></div>' +
+              '<div class="row"><span class="grow">Estimated difference · '+shift4+'% of tokens</span><b style="color:var(--emerald)">' + money(r.saving) + '</b></div>' +
               '<div class="row"><button class="link4" data-dk="model" data-dn="'+esc(r.name)+'">Inspect '+esc(r.name)+'</button><button class="link4" data-dk="model" data-dn="'+esc(r.floor)+'">Inspect '+esc(r.floor)+'</button></div></section>';
           }).join('');
         } else {
-          html += '<section class="card"><div class="empty">' + (priced.length < 2 ? (priced.length ? 'Only one priced model measured — need at least two to compare routes' : 'No priced model usage measured yet') : 'No model is priced ≥ 1.5× the cheapest measured route — no change suggested') + '</div></section>';
+          html += '<section class="card"><div class="empty">' + (priced.length < 2 ? (priced.length ? 'Only one priced model measured — need at least two to compare routes' : 'Two models with attributed billed spend are needed for a rate comparison') : 'No comparable route met the cost and usage thresholds.') + '</div></section>';
         }
         return html;
       }
@@ -16045,7 +16050,7 @@ final class DashboardServer {
          if(jump){$('go4').close();navigate(jump.dataset.jump)}
          if(e.target.id==='sort4'){latency4=!latency4;render()}
        });
-       document.addEventListener('change',e=>{if(e.target.id==='activity4'){navigate(e.target.value);$('activity4').focus({preventScroll:true})}if(e.target.id==='scope4'){scope4=e.target.value;mode='tokens';render()}});
+       document.addEventListener('change',e=>{if(e.target.id==='shift4'){shift4=Number(e.target.value);render();$('shift4')?.focus({preventScroll:true})}if(e.target.id==='activity4'){navigate(e.target.value);$('activity4').focus({preventScroll:true})}if(e.target.id==='scope4'){scope4=e.target.value;mode='tokens';render()}});
        $('tray').insertAdjacentHTML('beforeend','<button class="side-btn" id="settings4">Settings</button>');
        $('settings4').onclick=()=>navigate('prefs');
        $('tabs').onclick=e=>{const v=e.target.closest('[data-page]');if(v)navigate(v.dataset.page)};
@@ -16101,7 +16106,31 @@ final class DashboardServer {
        const streams=[...active.values()].sort((a,b)=>(b.tokPerSec||0)-(a.tokPerSec||0));
        const speed=a=>fmtRate(a.tokPerSec||0)+' tok/s';
        const notes=items=>(items||[]).filter(Boolean).map(w=>'<p class="fine4">'+esc(w)+'</p>').join('');
-       const outlook=Number.isFinite(ins.forecast)?line('Month-end estimate','<b>'+money(ins.forecast)+'</b>'):'';
+       const forecast=ins.forecast;
+       const hasForecast=Number.isFinite(forecast)&&forecast>0;
+       const delta=hasForecast&&cap>0?cap-forecast:null;
+       const outlook=hasForecast?line('Month-end estimate','<b>'+money(forecast)+'</b>')+
+        (delta===null?'':'<small class="forecast4">'+(Math.abs(delta)<.005?'On budget':money(Math.abs(delta))+(delta>0?' below':' above')+' monthly budget')+'</small>'):'';
+       // Compare only matched, complete UTC days. Missing observations are not zero use.
+       const monthDays=data.ranges?.['1 Month']?.daily||[];
+       const days=monthDays.slice(0,-1).slice(-14);
+       const contiguous=days.length===14&&days.every((d,i)=>Array.isArray(d.usage)&&Date.parse(monthDays.at(-1).date)-Date.parse(d.date)===(14-i)*86400000);
+       const series=match=>days.map(d=>{
+        const rows=(d.usage||[]).filter(a=>match(a.name));
+        return rows.length?rows.reduce((n,a)=>n+a.tokens,0):null;
+       });
+       function weekly(values){
+        if(!contiguous||values.some(v=>!Number.isFinite(v)||v<0))return '';
+        const sum=a=>a.reduce((n,v)=>n+v,0),prior=sum(values.slice(0,7)),recent=sum(values.slice(7));
+        if(!prior)return '';
+        const change=100*(recent/prior-1);
+        return (Math.abs(change)<.05?'Flat':(change>0?'Up ':'Down ')+Math.abs(change).toFixed(1)+'%')+' · last 7 complete UTC days vs prior 7';
+       }
+       const leader=apps.filter(a=>!a.isResidual&&a.name!=='other'&&a.tokens>0&&a.tokens<=r.tokens).sort((a,b)=>b.tokens-a.tokens)[0];
+       const dominance=leader&&apps.length>1?line('<button class="link4"'+drill('app',leader.name)+'>'+esc(leader.name)+' ↗</button>',
+        '<b>'+Number(100*leader.tokens/r.tokens).toFixed(1)+'% of tokens · '+esc(period)+'</b>')+
+        '<small>'+weekly(series(name=>name===leader.name))+'</small>':'';
+       const projectFor=name=>Object.hasOwn(ins.projects||{},name)?ins.projects[name]:'Unassigned';
        const detail=id=>pageContent(id,r,l);
        function utility(view){
        const meterTable=rows=>table(['Project','Application','Model','Tokens','tok/s','Billed','API equiv.'],rows.map(m=>[m.project,m.app,m.model,fmtTok(m.tokens),(m.speed??0).toFixed(1),m.billed==null?'—':money(m.billed),m.equivalent==null?'—':money(m.equivalent)]));
@@ -16111,10 +16140,16 @@ final class DashboardServer {
         return box(line('<h2>Projects</h2>',go('sessions','View applications →'))+'<p class="fine4">Assign applications to projects in insights.json to group their usage here.</p>');
        }
        const map=new Map();
-       for(const a of r.apps||[]){const k=Object.hasOwn(ins.projects||{},a.name)?ins.projects[a.name]:'Unassigned',x=map.get(k)||[k,[],0,0];x[1].push(a.name);x[2]+=a.tokens||0;x[3]+=a.spend||0;map.set(k,x)}
+       for(const a of r.apps||[]){const k=projectFor(a.name),x=map.get(k)||[k,[],0,0];x[1].push(a.name);x[2]+=a.tokens||0;x[3]+=a.spend||0;map.set(k,x)}
        const ranked=Array.from(map.values()).sort((a,b)=>b[2]-a[2]);
        const sum=ranked.reduce((n,x)=>n+x[2],0);
-       const breakdown=ranked.map(([name,apps,tokens])=>line('<b>'+esc(name)+'</b>',fmtTok(tokens)+' tokens')+track(sum?100*tokens/sum:0)).join('');
+       const breakdown=ranked.map(([name,members,tokens])=>{
+        const values=series(n=>projectFor(n)===name),max=Math.max(1,...values);
+        const trend=contiguous&&name!=='Unassigned'&&values.filter(Number.isFinite).length>1?
+         '<div class="trend4" aria-label="Recorded daily tokens for the last 14 complete UTC days">'+values.map((v,i)=>
+           '<i title="'+esc(days[i].date)+' · '+(v===null?'No record':fmtTok(v)+' tokens')+'" style="height:'+(v===null?0:Math.max(3,100*v/max))+'%"></i>').join('')+'</div><small>'+(weekly(values)||'14 UTC days · gaps indicate missing records')+'</small>':'';
+        return '<div class="project4">'+line('<b>'+esc(name)+'</b>',fmtTok(tokens)+' tokens')+track(sum?100*tokens/sum:0)+trend+'</div>';
+       }).join('');
        return (breakdown?box('<h2>Share of application tokens</h2>'+breakdown):'')+panel('Project usage',table(['Project','Applications','Tokens','Recorded spend'],ranked.map(x=>[x[0],x[1].join(' · '),fmtTok(x[2]),money(x[3])]))+'<p>Grouped by application mappings in insights.json.</p>')+((data.meters||[]).length?panel('Repository mappings · custom snapshot',meterTable(data.meters)):'')}
        if(view==='timeline'&&!events.length)return box(line('<h2>Recent activity</h2>',go('gateways','View sources →'))+'<p class="fine4">Recorded requests will appear here when a connected source reports activity.</p>');
        if(view==='timeline')return panel('Recent activity','<p>Latest 120 records · primary gateway and local logs · independent of date filter</p>'+table(['Time','Application','Model','Source','Tokens','Billed'],events.map(e=>[new Date(e.at*1000).toLocaleTimeString(),e.app,e.model,e.localLog?'Local log':'Gateway',fmtTok(e.tokens),e.spend==null?'—':money(e.spend)])));
@@ -16140,7 +16175,7 @@ final class DashboardServer {
         const usage=box(line('<h2>Usage</h2>','<select id="scope4" aria-label="Usage source">'+options+'</select>')+line('<small>'+fmtTok(scope4==='all'?r.tokens:r[scope4+'Tokens']||0)+' tokens</small>','<div id="modes" class="seg">'+modes+'</div>')+'<div id="chart">'+renderChartSVG(selected)+'</div>'+hourlyUnallocNote(r)+line(go('projects','Project breakdown ›'),'<small>Source filter applies to chart only</small>'));
         const limits=box(monthly+(kb.maxBudget?gauge('API · '+esc(kb.budgetDuration||'key'),kb.spend||0,kb.maxBudget):'')+(kb.teamMaxBudget?gauge('Team',kb.teamSpend||0,kb.teamMaxBudget):'')+outlook+go('budgets','Manage budget →'));
         const rows=streams.slice(0,6).map(a=>'<button class="entry4"'+drill('app',a.name)+'>'+icon(a.name)+'<span>'+esc(a.name)+'</span><small>'+speed(a)+'</small>'+perApp(a)+'</button>').join('');
-        const info=notes(ins.warnings)+notes(ins.status?[ins.status]:[]);
+        const info=dominance+notes(ins.warnings)+notes(ins.status?[ins.status]:[]);
         return hero+'<div data-part="intelligence" class="grid4 wide4">'+usage+limits+'</div>'+(info?box(info):'')+box(line('<h2>Live sessions　<small>'+speed(l)+'</small></h2>',go('traffic','See traffic ↗'))+'<div class="grid4" style="margin:0;row-gap:0">'+(rows||none)+'</div>')+fold('projects',utility('projects'))+fold('recon',renderRecon(r));
        }
        if(view==='traffic'){
@@ -16714,6 +16749,7 @@ extension AppDelegate {
     }
 
     private struct ReconciledDayRow {
+        let usage: [String: (tokens: Double, spend: Double)]
         let date: String
         let tokens: Double
         let proxyTokens: Double
@@ -16803,7 +16839,7 @@ extension AppDelegate {
     /// Reconciles UsageLedger events with HistoryStore daily aggregates over [first, end]
     /// without double-counting, preserving pre-ledger history and surfacing explicit residuals.
     private func reconcileRange(first: Date, end: Date, gateway: String = "primary",
-                                includeLocal: Bool = true) -> ReconciledRange {
+                                includeLocal: Bool = true, collectUsage: Bool = false) -> ReconciledRange {
         var cal = Calendar(identifier: .gregorian)
         cal.timeZone = TimeZone(identifier: "UTC")!
         let firstKey = HistoryStore.dayKey.string(from: first)
@@ -16843,6 +16879,13 @@ extension AppDelegate {
 
         var day = first
         while day <= end {
+            var usage: [String: (tokens: Double, spend: Double)] = [:]
+            func recordApp(name: String, tokens: Double, spend: Double, hasBilled: Bool, cs: CostSource, route: String? = nil) {
+                addBucket(&appMap, name: name, tokens: tokens, spend: spend, hasBilled: hasBilled, cs: cs, route: route)
+                guard collectUsage, name != "other" else { return }
+                usage[name, default: (0, 0)].tokens += tokens
+                if hasBilled { usage[name, default: (0, 0)].spend += spend }
+            }
             let key = HistoryStore.dayKey.string(from: day)
             let histRec = (gateway == "primary") ? history.days[key] : nil
             let pEvents = proxyByDay[key] ?? []
@@ -16899,7 +16942,7 @@ extension AppDelegate {
                     attributedModelProxyTok += ev.total
                     attributedModelSpend += sp
                     dayCostSources.insert(cs)
-                    addBucket(&appMap, name: ev.source, tokens: ev.total, spend: sp, hasBilled: hasB, cs: cs, route: "proxy")
+                    recordApp(name: ev.source, tokens: ev.total, spend: sp, hasBilled: hasB, cs: cs, route: "proxy")
                     addBucket(&modelMap, name: ev.model, tokens: ev.total, spend: sp, hasBilled: hasB, cs: cs)
                 }
             } else if let histRec {
@@ -16912,7 +16955,7 @@ extension AppDelegate {
                         attributedProxyTok += st.t
                         attributedProxySpend += st.s
                         dayCostSources.insert(cs)
-                        addBucket(&appMap, name: srcName, tokens: st.t, spend: st.s, hasBilled: hasB, cs: cs, route: "unknown")
+                        recordApp(name: srcName, tokens: st.t, spend: st.s, hasBilled: hasB, cs: cs, route: "unknown")
                     }
                 }
                 for m in histRec.models where validModels && m.spend > 0 {
@@ -16930,7 +16973,7 @@ extension AppDelegate {
                         dayCostSources.insert(cs)
                         attributedLocalTok += ev.total
                         attributedModelLocalTok += ev.total
-                        addBucket(&appMap, name: ev.source, tokens: ev.total, spend: 0, hasBilled: false, cs: cs, route: cs.rawValue)
+                        recordApp(name: ev.source, tokens: ev.total, spend: 0, hasBilled: false, cs: cs, route: cs.rawValue)
                         addBucket(&modelMap, name: ev.model, tokens: ev.total, spend: 0, hasBilled: false, cs: cs)
                     }
                 } else if let histRec {
@@ -16939,7 +16982,7 @@ extension AppDelegate {
                             let cs = legacySourceCostSource(srcName, spend: 0, subSources: subSources)
                             dayCostSources.insert(cs)
                             attributedLocalTok += st.t
-                            addBucket(&appMap, name: srcName, tokens: st.t, spend: 0, hasBilled: false, cs: cs, route: cs.rawValue)
+                            recordApp(name: srcName, tokens: st.t, spend: 0, hasBilled: false, cs: cs, route: cs.rawValue)
                         }
                     }
                     for m in histRec.models where m.spend <= 0 && localModelTokens <= dayTotalTok - attributedModelProxyTok + 1e-6 {
@@ -17002,7 +17045,7 @@ extension AppDelegate {
             totalUnmatchedSpend += dayUnmatchedSpend
 
             dailyRows.append(ReconciledDayRow(
-                date: key, tokens: dayTotalTok, proxyTokens: dayProxyTok, localTokens: dayLocalTok,
+                usage: usage, date: key, tokens: dayTotalTok, proxyTokens: dayProxyTok, localTokens: dayLocalTok,
                 completion: dayProxyComp, spend: dayProxySpend, requests: dayProxyReqs,
                 unmatchedSpend: dayUnmatchedSpend, hasBilled: dayHasBilled,
                 costSource: CostSource.combine(dayCostSources)
@@ -17508,7 +17551,7 @@ extension AppDelegate {
         let end = bounds.end
         let endExclusive = cal.date(byAdding: .day, value: 1, to: end) ?? end.addingTimeInterval(86400)
 
-        let recRange = reconcileRange(first: first, end: end, gateway: "primary", includeLocal: true)
+        let recRange = reconcileRange(first: first, end: end, gateway: "primary", includeLocal: true, collectUsage: span == .month)
         let tokens = recRange.tokens
         let proxyTokens = recRange.proxyTokens
         let localTokens = recRange.localTokens
@@ -17521,6 +17564,12 @@ extension AppDelegate {
         for row in recRange.daily {
             var entry: [String: Any] = [:]
             entry["date"] = row.date
+            if span == .month && row.date < HistoryStore.dayKey.string(from: today) {
+                entry["usage"] = row.usage.keys.sorted().compactMap { name -> [String: Any]? in
+                    guard let value = row.usage[name] else { return nil }
+                    return ["name": Privacy.label(.app, name), "tokens": value.tokens, "spend": value.spend]
+                }
+            }
             entry["tokens"] = row.tokens
             entry["proxyTokens"] = row.proxyTokens
             entry["localTokens"] = row.localTokens
@@ -17609,6 +17658,7 @@ extension AppDelegate {
         let apps: [[String: Any]] = recRange.apps.map { b in
             var entry: [String: Any] = [
                 "name": Privacy.label(.app, b.name),
+                "isResidual": b.name == "other",
                 "route": b.name == "other" ? "unknown" : (b.routes.count > 1 ? "mixed" : b.routes.first ?? "unknown"),
                 "tokens": b.tokens,
                 "spend": b.spend,

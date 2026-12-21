@@ -352,6 +352,21 @@ do {
     let apps = week["apps"] as? [[String: Any]] ?? []
     let models = week["models"] as? [[String: Any]] ?? []
 
+    let nextDay = now.addingTimeInterval(86400)
+    let monthly = app.dashboardRangeStats(.month, now: nextDay)
+    let days = monthly["daily"] as? [[String:Any]] ?? []
+    check(days.last?["usage"] == nil, "today is excluded from week-over-week history")
+    let rows = days.flatMap { $0["usage"] as? [[String:Any]] ?? [] }
+    let factory = rows.filter { ($0["name"] as? String) == "Factory" }
+    near(factory.reduce(0.0) { $0 + ($1["tokens"] as? Double ?? 0) }, 3500, "daily attribution combines proxy and local once")
+    near(factory.reduce(0.0) { $0 + ($1["spend"] as? Double ?? 0) }, 0.50, "daily attribution counts only billed spend")
+    let priorMask = Privacy.enabled
+    Privacy.set(true)
+    let protectedRange = app.dashboardRangeStats(.month, now: nextDay)
+    let protectedDays = protectedRange["daily"] as? [[String:Any]] ?? []
+    let protectedRows = protectedDays.flatMap { $0["usage"] as? [[String:Any]] ?? [] }
+    check(protectedRows.count == rows.count && !protectedRows.contains { ($0["name"] as? String) == "Factory" }, "daily identities follow Mask")
+    Privacy.set(priorMask)
     let facApp = apps.first { ($0["name"] as? String) == "Factory" }
     check((facApp?["costSource"] as? String) == "mixed", "Factory app with proxy+local has costSource=mixed")
     near(facApp?["billedSpend"] as? Double ?? -1, 0.50, "Factory app includes numeric billedSpend=0.50")

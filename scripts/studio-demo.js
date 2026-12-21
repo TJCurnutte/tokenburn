@@ -16,8 +16,12 @@
     const f=days/7, weights=Array.from({length:days},(_,i)=>[7,14,10,21,19,15,11][i%7]),sum=weights.reduce((a,b)=>a+b);
     const daily=weights.map((w,i)=>({date:new Date(Date.now()-(days-1-i)*86400000).toISOString().slice(0,10),tokens:11.64e9*f*w/sum,proxyTokens:9.19e9*f*w/sum,localTokens:2.45e9*f*w/sum,spend:12.49*f*w/sum}));
     const apps=labels.map((name,i)=>({name,tokens:tokens[i]*1e9*f,spend:spend[i]*f,route:spend[i]?'proxy':'local'}));
+    if(days===30)daily.slice(0,-1).forEach((row,i)=>{
+      const delta=(i-14.5)*.006;
+      row.usage=apps.map((a,j)=>({name:a.name,tokens:row.tokens*(tokens[j]/11.64+(j===0?delta:j===4?-delta:0)),spend:row.spend*spend[j]/12.49}));
+    });
     data.ranges[period]={dayCount:days,tokens:11.64e9*f,proxyTokens:9.19e9*f,localTokens:2.45e9*f,completion:2.84e9*f,spend:12.49*f,requests:20400*days,daily,apps,
-      models:apps.map((a,i)=>({...a,name:models[i]})),directListPrice:395.66*f,coveredSpend:12.49*f,coveragePct:100,savings:383.17*f,savingsPct:96.84};
+      models:apps.map((a,i)=>({...a,name:models[i],costSource:a.spend?'billed':'local',billedSpend:a.spend||null})),directListPrice:395.66*f,coveredSpend:12.49*f,coveragePct:100,savings:383.17*f,savingsPct:96.84};
   }
   window.demoIcon=(name,id)=>id&&/^[a-z0-9-]+$/.test(id)?'icons/'+id+'.png':'icons/'+({'Factory':'factory','Antigravity':'antigravity','Grok Bot':'grokbot','Codex':'codex','Claude':'claude','Cursor':'cursor','GLM-5.3':'zai','Gemini':'gemini','Grok':'grokbot','GPT-5':'openai','Sonnet':'anthropic','Qwen':'qwen','GitHub Copilot':'github-copilot'}[name]||'tokenburn')+'.png';
   const plans=data.subscriptions.items;
