@@ -761,11 +761,24 @@ do {
     near(DashboardServer.estimateDirectPrice(model: "o4-mini", tokens: 1_000_000, actualSpend: 0), 0.60285, "o4 retail $/1M (cache-aware)")
     near(DashboardServer.estimateDirectPrice(model: "qwen/qwen3-max", tokens: 1_000_000, actualSpend: 0), 0.1816, "qwen retail $/1M (cache-aware)")
     near(DashboardServer.estimateDirectPrice(model: "deepseek-chat", tokens: 1_000_000, actualSpend: 0), 0.15, "deepseek retail $/1M (cache-aware)")
-    near(DashboardServer.estimateDirectPrice(model: "totally-custom-model", tokens: 1_000_000, actualSpend: 0), 0.504, "blended fallback $/1M (cache-aware)")
-    near(DashboardServer.estimateDirectPrice(model: "gpt-4o-mini", tokens: 1_000, actualSpend: 2.0), 2.0, "actual spend floors the estimate")
+    near(DashboardServer.estimateDirectPrice(model: "totally-custom-model", tokens: 1_000_000, actualSpend: 0), 0.0, "unmapped model is not priced with arbitrary fallback")
+    near(DashboardServer.estimateDirectPrice(model: "codex", tokens: 1_000_000, actualSpend: 0), 0.0, "unsupported local counter 'codex' is not priced")
+    near(DashboardServer.estimateDirectPrice(model: "claude", tokens: 1_000_000, actualSpend: 0), 0.0, "generic local counter 'claude' is not priced")
+    near(DashboardServer.estimateDirectPrice(model: "ollama/qwen2.5", tokens: 1_000_000, actualSpend: 0), 0.0, "local ollama runtime model is not priced at cloud rates")
+    near(DashboardServer.estimateDirectPrice(model: "gpt-4o-mini", tokens: 1_000, actualSpend: 2.0), 0.083675 * 0.001, "retail floor removed — actual spend does not floor direct estimate")
     near(DashboardServer.estimateDirectPrice(model: "gpt-4o-mini", tokens: 1_000, actualSpend: -0.5), 0.083675 * 0.001, "non-positive spend never inflates the estimate")
+    // Configurable model rates override unmapped models and built-in rules
+    let customRates: [String: DashboardServer.ModelRate] = [
+        "totally-custom-model": DashboardServer.ModelRate(inputPerMillion: 4.0, cacheReadPerMillion: 0.4, outputPerMillion: 16.0),
+        "claude-sonnet-4-5": DashboardServer.ModelRate(inputPerMillion: 2.0, cacheReadPerMillion: 0.2, outputPerMillion: 10.0),
+    ]
+    let customEst = DashboardServer.estimateDirectPrice(model: "totally-custom-model", tokens: 1_000_000, actualSpend: 0, outputRatio: 0.10, cacheHit: 0.50, customRates: customRates)
+    // 0.90 * (0.5*4.0 + 0.5*0.4) + 0.10 * 16.0 = 0.90 * 2.2 + 1.6 = 3.58
+    near(customEst, 3.58, "configurable rate prices custom model accurately")
+    let overrideMatch = DashboardServer.resolveModelRate(model: "claude-sonnet-4-5", customRates: customRates)
+    check(overrideMatch?.source == .configured && overrideMatch?.rate.inputPerMillion == 2.0, "configured rate overrides built-in rule")
 }
-print("PASS: dashboard direct-provider estimator — deterministic rates, spend-floored")
+print("PASS: dashboard direct-provider estimator — unfloored, configurable rates, unsupported local counters excluded")
 
 // Built-in dashboard snapshot: valid JSON with live / ranges / apps / models / daily
 // rollups, and the legacy estimated field (grokTokens) stays out of every surface.
@@ -820,9 +833,154 @@ do {
         }
         near(daily.last?["tokens"] as? Double ?? -1, 2_400_000, "daily series ends on the current day")
         check(!json.contains("grokTokens"), "dashboard snapshot never leaks the legacy estimate")
+        // Savings detail endpoint exposes coveredSpend, unpricedSpend, coveragePct, and pricingAssumptions
+        let detailText = app.dashboardDetailJSON(kind: "savings", name: "1 Week")
+        if let detailObj = (try? JSONSerialization.jsonObject(with: Data(detailText.utf8))) as? [String: Any] {
+            near(detailObj["coveredSpend"] as? Double ?? -1, 6.0, "savings detail exposes coveredSpend")
+            near(detailObj["unpricedSpend"] as? Double ?? -1, 0.0, "savings detail exposes unpricedSpend")
+            near(detailObj["coveragePct"] as? Double ?? -1, 100.0, "savings detail exposes coveragePct")
+            check(detailObj["pricingAssumptions"] != nil, "savings detail discloses pricingAssumptions")
+        } else {
+            fail("savings detail JSON invalid")
+        }
     }
 }
 print("PASS: dashboard snapshot — valid JSON with live/ranges/apps/models/daily, no legacy estimate")
+
+// Pricing math invariants: signed premiums (no retail floor / no 99.9% clamp),
+// same covered spend for direct estimate & savings, unsupported local counters excluded,
+// measured mix from in-memory requests, configurable rates, and 1 Day UTC hourly with residual.
+do {
+    let day = HistoryStore.dayKey.string(from: Date())
+
+    // 1. Signed proxy premium (actualSpend > directEstimate => negative savings & negative savingsPct)
+    //    plus partial coverage (unmapped model + unattributed spend excluded from coveredSpend).
+    let premURL = testDir.appendingPathComponent("pricing_premium.json")
+    // total spend = 10.0; sonnet spend = 6.0 (covered), custom-unmapped spend = 2.0 (unpriced), unattributed spend = 2.0
+    // localTokens = 1_500_000: 500k on codex (unsupported local counter) + 1M unattributed local tokens
+    let premRecord = "{\"tokens\":1000000,\"localTokens\":1500000,\"completion\":50000,\"spend\":10.0,\"requests\":10," +
+        "\"models\":[[\"claude-sonnet-4\",6.0,500000],[\"totally-custom-model\",2.0,500000],[\"codex\",0.0,500000]]}"
+    try Data("{\"\(day)\":\(premRecord)}".utf8).write(to: premURL)
+    withApp(history: "pricing_premium.json") { app in
+        let rng = app.dashboardRangeStats(.week)
+        // sonnet: 500k tok, outRatio=50k/1M=0.05, avgTokPerReq=100k>=20k => cacheHit=0.85
+        // blended = 0.95*(0.15*3.0 + 0.85*0.30) + 0.05*15.0 = 0.95*0.705 + 0.75 = 1.41975 $/1M
+        // direct = 0.5 * 1.41975 = 0.709875
+        let expectedDirect = 0.709875
+        near(rng["directListPrice"] as? Double ?? -1, expectedDirect, "directListPrice covers only priced proxy-billed models")
+        near(rng["coveredSpend"] as? Double ?? -1, 6.0, "coveredSpend matches exact priced proxy-billed spend")
+        near(rng["unpricedSpend"] as? Double ?? -1, 4.0, "unpricedSpend = unmapped ($2) + unattributed ($2)")
+        near(rng["coveragePct"] as? Double ?? -1, 60.0, "coveragePct = coveredSpend / spend * 100")
+        near(rng["savings"] as? Double ?? 0, expectedDirect - 6.0, "signed premium yields negative savings")
+        check((rng["savings"] as? Double ?? 0) < 0, "savings is negative when actual spend exceeds direct estimate")
+        near(rng["savingsPct"] as? Double ?? 0, (expectedDirect - 6.0) / expectedDirect * 100, "signed negative savingsPct")
+        // Unsupported local counter 'codex' and unattributed localTokens are NOT priced
+        near(rng["allDirectEstimate"] as? Double ?? -1, expectedDirect, "allDirectEstimate excludes unsupported local counters and unattributed tokens")
+        near(rng["unpricedLocalTokens"] as? Double ?? -1, 1_500_000, "unpricedLocalTokens accounts for all unpriced local tokens")
+        guard let assumptions = rng["pricingAssumptions"] as? [String: Any] else { fail("missing pricingAssumptions") }
+        check(assumptions["retailFloorApplied"] as? Bool == false, "assumptions disclose no retail floor")
+        check(assumptions["savingsPctClamped"] as? Bool == false, "assumptions disclose no 99.9 clamp")
+        check(assumptions["excludesUnsupportedLocal"] as? Bool == true, "assumptions disclose unsupported local exclusion")
+        check(assumptions["excludesUnattributedTokens"] as? Bool == true, "assumptions disclose unattributed exclusion")
+        check(assumptions["pricedModelsCount"] as? Int == 1 && assumptions["unpricedModelsCount"] as? Int == 2, "assumptions report priced vs unpriced model counts")
+
+        // Configuring a rate for totally-custom-model lifts it into coveredSpend & pricedModelsCount
+        DashboardServer.customModelRates = [
+            "totally-custom-model": DashboardServer.ModelRate(inputPerMillion: 4.0, cacheReadPerMillion: 0.4, outputPerMillion: 16.0)
+        ]
+        defer { DashboardServer.customModelRates = nil }
+        let rngCfg = app.dashboardRangeStats(.week)
+        near(rngCfg["coveredSpend"] as? Double ?? -1, 8.0, "configured custom model rate brings its $2 spend into coveredSpend")
+        near(rngCfg["coveragePct"] as? Double ?? -1, 80.0, "coveragePct rises to 80% once custom model is configured")
+        let cfgAssumptions = rngCfg["pricingAssumptions"] as? [String: Any]
+        check(cfgAssumptions?["configuredRatesCount"] as? Int == 1, "assumptions disclose configuredRatesCount")
+    }
+
+    // 2. No 99.9% clamp on high savingsPct (e.g. direct = ~$14.1975, spend = $0.001 => ~99.993%)
+    let highURL = testDir.appendingPathComponent("pricing_highpct.json")
+    let highRecord = "{\"tokens\":10000000,\"completion\":500000,\"spend\":0.001,\"requests\":100," +
+        "\"models\":[[\"claude-sonnet-4\",0.001,10000000]]}"
+    try Data("{\"\(day)\":\(highRecord)}".utf8).write(to: highURL)
+    withApp(history: "pricing_highpct.json") { app in
+        let rng = app.dashboardRangeStats(.week)
+        let pct = rng["savingsPct"] as? Double ?? 0
+        check(pct > 99.95 && pct < 100.0, "savingsPct above 99.9% is no longer clamped (\(pct))")
+    }
+
+    // 3. Measured mix from in-memory requests overrides heuristic defaults, and supported local model
+    //    contributes to allDirectEstimate without distorting proxy-billed savings.
+    let mixURL = testDir.appendingPathComponent("pricing_mix.json")
+    let mixRecord = "{\"tokens\":1000000,\"localTokens\":1000000,\"completion\":50000,\"spend\":1.0,\"requests\":100," +
+        "\"models\":[[\"claude-sonnet-4\",1.0,1000000],[\"gemini-4-hydrogen\",0.0,1000000]]}"
+    try Data("{\"\(day)\":\(mixRecord)}".utf8).write(to: mixURL)
+    withApp(history: "pricing_mix.json") { app in
+        // Replay a request today with 50% output (500k prompt, 500k completion, 0 cached)
+        let now = Date()
+        app.litellm.replay([row("mix-1", end: now.addingTimeInterval(-10), duration: 10,
+                                output: 500_000, prompt: 500_000, cached: 0, spend: 1.0,
+                                source: "Factory", model: "claude-sonnet-4")], at: now)
+        let rng = app.dashboardRangeStats(.day, now: now)
+        guard let models = rng["models"] as? [[String: Any]],
+              let sonnet = models.first(where: { ($0["name"] as? String) == "claude-sonnet-4" }),
+              let hydro = models.first(where: { ($0["name"] as? String) == "gemini-4-hydrogen" }) else {
+            fail("missing expected models in measured mix test")
+        }
+        check(sonnet["mixSource"] as? String == "measured", "sonnet uses measured request mix")
+        near(sonnet["outputRatio"] as? Double ?? -1, 0.5, "measured outputRatio = 0.5")
+        near(sonnet["cacheHit"] as? Double ?? -1, 0.0, "measured cacheHit = 0.0")
+        // 0.5 * 3.0 + 0.5 * 15.0 = 9.0 $/1M for 1M tokens = $9.00
+        near(sonnet["directEstimate"] as? Double ?? -1, 9.0, "measured mix computes exact $9.00 direct estimate")
+        near(rng["directListPrice"] as? Double ?? -1, 9.0, "directListPrice excludes $0 local gemini-4-hydrogen")
+        near(rng["coveredSpend"] as? Double ?? -1, 1.0, "coveredSpend = $1.00")
+        near(rng["savings"] as? Double ?? -1, 8.0, "savings = $8.00")
+        check((hydro["directEstimate"] as? Double ?? 0) > 0 && hydro["includedInSavings"] as? Bool == false,
+              "supported local model priced for allDirectEstimate but excluded from proxy savings")
+        check((rng["allDirectEstimate"] as? Double ?? 0) > 9.0, "allDirectEstimate includes supported local model")
+        near(rng["unpricedLocalTokens"] as? Double ?? -1, 0.0, "all local tokens were priced on supported model")
+    }
+
+    // 4. 1 Day UTC today: daily contract preserved (1 UTC day, dayCount == 1), 24 UTC hourly buckets,
+    //    explicit unallocated residual when persisted history exceeds in-memory reqs (never fake hourly spend).
+    var utcCal = Calendar(identifier: .gregorian)
+    utcCal.timeZone = TimeZone(identifier: "UTC")!
+    let fixedNow = utcCal.date(from: DateComponents(year: 2026, month: 11, day: 23, hour: 15, minute: 30))!
+    let fixedTodayStart = utcCal.startOfDay(for: fixedNow)
+    let fixedDayKey = HistoryStore.dayKey.string(from: fixedNow)
+    let hourlyURL = testDir.appendingPathComponent("pricing_hourly.json")
+    // Persisted UTC today has 1,000,000 proxy tokens, 200,000 local tokens, $5.00 spend, 10 requests.
+    let hourlyRecord = "{\"tokens\":1000000,\"localTokens\":200000,\"completion\":100000,\"spend\":5.0,\"requests\":10}"
+    try Data("{\"\(fixedDayKey)\":\(hourlyRecord)}".utf8).write(to: hourlyURL)
+    withApp(history: "pricing_hourly.json") { app in
+        // In-memory requests only cover 2 requests in UTC hour 14 ($1.25, 300k proxy tokens) and 1 yesterday UTC (must be excluded).
+        let h14 = fixedTodayStart.addingTimeInterval(14 * 3600 + 600)
+        let yesterday = fixedTodayStart.addingTimeInterval(-3600)
+        app.litellm.replay([
+            row("h14-a", end: h14, duration: 10, output: 50_000, prompt: 150_000, spend: 0.75, model: "claude-sonnet-4"),
+            row("h14-b", end: h14.addingTimeInterval(30), duration: 10, output: 20_000, prompt: 80_000, spend: 0.50, model: "claude-sonnet-4"),
+            row("yday", end: yesterday, duration: 10, output: 99_000, prompt: 100_000, spend: 9.99, model: "claude-sonnet-4"),
+        ], at: fixedNow)
+        let rng = app.dashboardRangeStats(.day, now: fixedNow)
+        guard let daily = rng["daily"] as? [[String: Any]] else { fail("1 Day missing daily") }
+        check(daily.count == 1 && (rng["dayCount"] as? Int) == 1, "1 Day preserves daily contract (1 UTC day, dayCount == 1)")
+        check(daily[0]["date"] as? String == fixedDayKey, "daily[0] is UTC today")
+        guard let hourly = rng["hourly"] as? [[String: Any]], hourly.count == 24 else { fail("1 Day missing 24 UTC hourly buckets") }
+        check(hourly[0]["date"] as? String == "00:00" && hourly[23]["date"] as? String == "23:00", "hourly spans 00:00..23:00 UTC")
+        near(hourly[14]["proxyTokens"] as? Double ?? -1, 300_000, "UTC hour 14 holds observed proxy tokens")
+        near(hourly[14]["spend"] as? Double ?? -1, 1.25, "UTC hour 14 holds observed spend")
+        near(hourly[14]["requests"] as? Double ?? -1, 2.0, "UTC hour 14 holds observed request count")
+        let totalHourlySpend = hourly.reduce(0.0) { $0 + ($1["spend"] as? Double ?? 0) }
+        near(totalHourlySpend, 1.25, "hourly buckets never fake/prorate persisted spend or include yesterday UTC")
+        guard let unalloc = rng["hourlyUnallocated"] as? [String: Any] else { fail("1 Day missing hourlyUnallocated") }
+        near(unalloc["spend"] as? Double ?? -1, 3.75, "hourlyUnallocated spend = $5.00 - $1.25 = $3.75")
+        near(unalloc["allocatedSpend"] as? Double ?? -1, 1.25, "hourlyUnallocated reports allocatedSpend")
+        near(unalloc["proxyTokens"] as? Double ?? -1, 700_000, "hourlyUnallocated proxyTokens = 700k")
+        near(unalloc["localTokens"] as? Double ?? -1, 200_000, "hourlyUnallocated localTokens = 200k")
+        near(unalloc["tokens"] as? Double ?? -1, 900_000, "hourlyUnallocated total tokens = 900k")
+        near(unalloc["requests"] as? Double ?? -1, 8.0, "hourlyUnallocated requests = 8")
+        check(unalloc["timezone"] as? String == "UTC" && unalloc["day"] as? String == fixedDayKey, "hourlyUnallocated discloses UTC day")
+    }
+}
+print("PASS: pricing math (signed premiums, coverage, measured mix, configurable rates) & 1 Day UTC hourly with residual")
 // v1.10: AntigravitySource model resolution — verified enums seed the resolver and a
 // gen_metadata row with an empty model id (f1.f19) falls back to the normalized
 // display label (f1.f21).

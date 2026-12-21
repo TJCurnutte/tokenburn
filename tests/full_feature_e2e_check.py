@@ -81,6 +81,22 @@ final class E2ERunner: NSObject, WKNavigationDelegate {
         app.openPreferences(initialTab: 1)
         app.openPreferences(initialTab: 0)
         check(true, "openPreferences(initialTab: 2/1/0) cold-opens & switches PrefsEditor without crash")
+        func cancelButton(_ view: NSView) -> NSButton? {
+            if let b = view as? NSButton, b.title == "Cancel" { return b }
+            return view.subviews.lazy.compactMap { cancelButton($0) }.first
+        }
+        for tab in [0, 1, 2] {
+            app.openPreferences(initialTab: tab)
+            autoreleasepool {
+                guard let w = NSApp.windows.first(where: { $0.title == "TokenBurn Preferences" && $0.isVisible }),
+                      let button = cancelButton(w.contentView!) else { fatalError("Missing Cancel") }
+                check(!w.isReleasedWhenClosed, "ARC owns the settings window")
+                button.performClick(nil)
+                check(!w.isVisible, "Cancel closes preferences")
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+            check(!NSApp.windows.contains { $0.title == "TokenBurn Preferences" && $0.isVisible }, "Preferences remain dismissed after teardown")
+        }
 
         // 3. SubscriptionConicDialView uses real ledger (0 when disabled, no hardcoded $430)
         let subView = SubscriptionBudgetPrefsView(frame: NSRect(x: 0, y: 0, width: 580, height: 520))
@@ -195,7 +211,12 @@ def main():
         lines = raw.splitlines()
         out_lines = []
         for ln in lines:
-            if ln.strip() == "_ = NSApplication.shared" or ln.strip().startswith("NSApp.run()"):
+            s = ln.strip()
+            # Strip the top-level entry in both forms (legacy NSApp.run and the newer
+            # app.run) so the runner below stays in charge of the event loop instead of
+            # auto-launching the full app (which crashes on UNUserNotificationCenter in
+            # a bare, unbundled harness binary).
+            if s == "_ = NSApplication.shared" or s in ("NSApp.run()", "app.run()"):
                 out_lines.append("// stripped entry: " + ln)
             else:
                 out_lines.append(ln)
@@ -208,7 +229,15 @@ def main():
         )
         env = os.environ.copy()
         env["HOME"] = str(tmp / "home")
+        # Sandbox every file-backed lookup (app-support dir incl. the single-instance
+        # flock) under the temp dir; otherwise the lock in the real application support
+        # directory makes the harness binary exit(0) before any check runs.
+        env["TOKENBURN_HOME"] = str(tmp / "home")
         Path(env["HOME"]).mkdir(parents=True, exist_ok=True)
+        for k in list(env):
+            if k.startswith(("LITELLM_", "OPENAI_API_KEY", "OPENAI_BASE_URL",
+                             "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL")):
+                env.pop(k, None)
         env.pop("TOKENBURN_THEME", None)
         env.pop("TOKENBURN_RENDER", None)
         subprocess.run([str(bin_path)], env=env, check=True, timeout=30)

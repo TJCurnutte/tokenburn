@@ -1,4 +1,12 @@
-# HANDOFF — TokenBurn v2.6.3 (2026-12-15, antigravity)
+# TokenBurn 3.1.0 · Accounting and attribution
+
+Build 37. The local SQLite ledger complements the legacy day history. Only exact shared request IDs link local and proxy observations. Counts can still overlap when the two sources lack that ID. The historical recovery window is bounded (30 days, two days per cycle, ten pages per day), subject to gateway permissions and retention. Older totals remain visible; never allocate their residual spend by token share.
+
+Use **Reconcile** to check attribution and pricing separately. The proxy's reported charge is not an invoice. A local usage record alone cannot establish a charge, even when the model has a known retail rate. Detail estimates use sampled requests, not extrapolated totals. Session costs require session metadata; routing suggestions are advisory. See `docs/meeting.md` for the gateway integration agenda.
+
+Verification: `.github/workflows/verify.yml` includes the ledger, loopback detail, period measurements, analytics, presentation, privacy, operations and surface regression checks. Run `python3 tests/full_feature_e2e_check.py` on a Mac with a desktop session for the additional WKWebView smoke test.
+
+## Previous handoff — TokenBurn v2.6.3 (2026-12-15, antigravity)
 
 **State:** SHIPPED as `v2.6.3` (build `30`):
 - **Unified LiteLLM Visual Language Across All Surfaces:**

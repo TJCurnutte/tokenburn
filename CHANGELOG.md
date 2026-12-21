@@ -2,6 +2,28 @@
 
 All notable changes to TokenBurn are documented in this file.
 
+## [3.1.0] — 2026-12-20
+
+### Added
+- **Accounting and attribution:** A local request ledger distinguishes reported charges from unpriced usage, reconciles available history and identifies residual spend. Exact shared request IDs link duplicate observations; unmatched observations are not guessed matches.
+- **Operations:** Compare models, monitor the live fleet, inspect session costs where IDs are available, review routing suggestions, check budget runway and reconcile spend. Presentation mode masks identifying labels.
+- **Model details:** Inspect reported spend, token mix and latency. Small charges retain sub-cent precision. Retail comparisons cover priced usage only and can show a premium.
+- **Gateway detail inspector (`/api/detail`):** Slide-over inspector for app, gateway, and savings cards with 3s auto-refresh, 14-day trend, first-token latency (TTFT), cache-hit percentage, live RPM/TPM, strict secret redaction before render, and click-through from the menu bar popover.
+- **LiteLLM team and per-model budgets:** Parse `team_max_budget`, `model_max_budget`, `budget_duration`, and `budget_reset_at` from `GET /key/info` and surface burn-down for teams and individual models alongside the key budget.
+- **1D hourly chart, `/api/export.json` and Copy summary:** Hourly-resolution 1D chart, one-click JSON export, and a Copy summary button for shareable usage digests.
+- **Keyboard shortcuts and Local-Only banner:** Quick keys across the dashboard and an explicit banner when running without a configured proxy.
+
+### Changed
+- **Strict surface exclusivity:** Menu Bar Pill/Popover, Floating Dynamic Island, and Expanded Dashboard are now mutually exclusive — enabling one surface cleanly dismisses the others.
+- **Tightened `.mine` proxy scope:** When Proxy Scope is Mine-only, TokenBurn passes the `/key/info` `user_id` to `/spend/logs/ui` as a server-side filter (with key-alias fallback), so scoped views only ingest logs owned by the key.
+
+### Fixed
+- **Resilient LiteLLM polling:** Honor HTTP 429 `Retry-After` with a 2–120s backoff, and invalidate the cached virtual key on 401/403 so a rotated key recovers within one poll.
+- **Routing:** Distinguish observed proxy requests, subscription mappings, local records, mixed sources and unverified history.
+- **Settings:** Cancel closes only Preferences. Deferred focus requests no longer reopen a dismissed window.
+- **Detail inspector:** Keep the drawer hidden on launch and distinguish case-sensitive model names.
+- **Island dismissal:** Escape and outside-click now dismiss the Floating Dynamic Island reliably.
+
 ## [3.0.4] — 2026-12-15
 
 ### Changed

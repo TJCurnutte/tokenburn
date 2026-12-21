@@ -44,6 +44,8 @@ enum Config {
     static let spikeAlertsKey = "spikeAlerts"
     /// Persisted popover theme (TBTheme raw value; default litellm-light).
     static let themeKey = "theme"
+    /// User-toggleable privacy presentation mode (masked aliases/models/gateways/projects).
+    static let privacyKey = "privacyMode"
     /// v2.4 prototype: LiteLLM-style double-ring card chrome + flow chip (default on; env TOKENBURN_ENHANCED=0|1 overrides).
     static let enhancedKey = "enhancedChrome"
     /// v2.4 prototype: opt-in Dynamic Island / notch pill (default off).
@@ -92,15 +94,66 @@ enum Config {
         return uid
     }
     static let defaultBaseURL = "http://localhost:4000"
-    /// Non-nil when an explicit `baseURL` override is malformed (no http/https scheme or
-    /// no host): the override is ignored and this text is shown in the menu until fixed.
+    /// True when a parsed base URL is acceptable: http/https with a host, and no
+    /// credentials (user:pass@host), query string, or fragment. Credentials would leak
+    /// into logs and error surfaces, and a query/fragment would corrupt the paths and
+    /// query items every fetch appends to this base.
+    static func isCleanBaseURL(_ comps: URLComponents) -> Bool {
+        guard let scheme = comps.scheme?.lowercased(), scheme == "http" || scheme == "https",
+              !(comps.host ?? "").isEmpty else { return false }
+        return comps.user == nil && comps.password == nil
+            && comps.query == nil && comps.fragment == nil
+    }
+    /// Non-nil when an explicit `baseURL` override is malformed (no http/https scheme,
+    /// no host, or credentials/query/fragment present): the override is ignored and this
+    /// text is shown in the menu until fixed.
     static var baseURLWarning: String? {
         let s = (defaults.string(forKey: "baseURL") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !s.isEmpty else { return nil }
-        guard let comps = URLComponents(string: s), let scheme = comps.scheme?.lowercased(),
-              scheme == "http" || scheme == "https", !(comps.host ?? "").isEmpty
-        else { return "baseURL override \"\(s)\" is not http/https — using default proxy" }
+        guard let comps = URLComponents(string: s), isCleanBaseURL(comps)
+        else { return "baseURL override \"\(s)\" is not a clean http/https URL — using default proxy" }
         return nil
+    }
+    /// Durable 429 deadline shared by every LiteLLM surface (fast poll, deep sweep,
+    /// forced refresh, key-info, history). Any 429 stamps it; every surface gates on it
+    /// until it elapses, and a forced refresh never clears it — a manual refresh cannot
+    /// outrun a server-issued rate limit. Read/written on the main queue only.
+    static var litellm429Until = Date.distantPast
+    /// Parses an HTTP Retry-After value: delta-seconds ("30") or an HTTP-date
+    /// ("Wed, 21 Oct 2026 07:28:00 GMT"). Returns the wait in seconds from `now`, or
+    /// nil when absent, unparseable, non-numeric-negative, or already in the past —
+    /// callers apply their own fallback and clamp.
+    static func parseRetryAfter(_ value: String?, now: Date) -> TimeInterval? {
+        guard let v = value?.trimmingCharacters(in: .whitespaces), !v.isEmpty else { return nil }
+        if let s = Double(v), s.isFinite, s >= 0 { return s }
+        if let d = retryAfterHTTPDate.date(from: v), d > now {
+            return ceil(d.timeIntervalSince(now))
+        }
+        return nil
+    }
+    private static let retryAfterHTTPDate: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = TimeZone(identifier: "UTC")
+        f.dateFormat = "EEE, dd MMM yyyy HH:mm:ss 'GMT'"
+        return f
+    }()
+    /// Records a 429 in the shared durable deadline and returns the wait applied
+    /// (Retry-After delta/HTTP-date, else `fallback`, clamped to [2, 120]).
+    @discardableResult
+    static func note429(_ resp: URLResponse?, fallback: TimeInterval = 10) -> TimeInterval {
+        let http = resp as? HTTPURLResponse
+        let now = Date()
+        let wait = min(120, max(2, parseRetryAfter(http?.value(forHTTPHeaderField: "Retry-After"), now: now) ?? fallback))
+        let until = now.addingTimeInterval(wait)
+        if Thread.isMainThread {
+            if until > litellm429Until { litellm429Until = until }
+        } else {
+            DispatchQueue.main.async { [until] in
+                if until > litellm429Until { litellm429Until = until }
+            }
+        }
+        return wait
     }
     private static let directProviderHosts: Set<String> = [
         "api.openai.com", "api.anthropic.com", "generativelanguage.googleapis.com",
@@ -578,10 +631,10 @@ enum Config {
         let explicit = (defaults.string(forKey: "baseURL") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         if !explicit.isEmpty {
             let trimmed = stripProxyEndpointSuffixes(explicit)
-            let comps = URLComponents(string: trimmed)
-            let ok = (comps?.scheme?.lowercased() == "http" || comps?.scheme?.lowercased() == "https")
-                     && !(comps?.host ?? "").isEmpty
-            return ok ? trimmed : defaultBaseURL
+            guard let comps = URLComponents(string: trimmed), isCleanBaseURL(comps) else {
+                return defaultBaseURL
+            }
+            return trimmed
         }
         return autoDetectedBaseURL
     }
@@ -590,7 +643,9 @@ enum Config {
     /// (whitespace trimmed, trailing slashes and /v1 endpoint suffixes stripped), or nil plus a human-readable
     /// reason. Empty input is valid and canonicalizes to "" — Config.baseURL then
     /// applies auto-discovery / built-in default. Rejects interior whitespace and control
-    /// characters; requires http/https and a non-empty host. Never logs the value.
+    /// characters; requires http/https with a non-empty host; rejects credentials
+    /// (user:pass@host), query strings and fragments — they would leak secrets to log
+    /// surfaces or corrupt the request paths built from this base. Never logs the value.
     static func validateBaseURL(_ raw: String) -> (url: String?, reason: String?) {
         let trimmedInput = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmedInput.isEmpty { return ("", nil) }
@@ -598,10 +653,21 @@ enum Config {
             return (nil, "Base URL contains whitespace or control characters")
         }
         let s = stripProxyEndpointSuffixes(trimmedInput)
-        guard let comps = URLComponents(string: s),
-              let scheme = comps.scheme?.lowercased(), scheme == "http" || scheme == "https",
+        guard let comps = URLComponents(string: s) else {
+            return (nil, "Base URL must be an http:// or https:// URL with a host")
+        }
+        guard let scheme = comps.scheme?.lowercased(), scheme == "http" || scheme == "https",
               !(comps.host ?? "").isEmpty else {
             return (nil, "Base URL must be an http:// or https:// URL with a host")
+        }
+        if comps.user != nil || comps.password != nil {
+            return (nil, "Base URL must not include user:password credentials")
+        }
+        if comps.query != nil {
+            return (nil, "Base URL must not include a query string (?…)")
+        }
+        if comps.fragment != nil {
+            return (nil, "Base URL must not include a fragment (#…)")
         }
         return (s, nil)
     }
@@ -1120,6 +1186,22 @@ func bigFmt(_ n: Double) -> String {
 
 // MARK: - Model
 
+/// Explicit billing/cost provenance for usage records and aggregates.
+enum CostSource: String, Codable, Hashable, CaseIterable {
+    case billed
+    case local
+    case subscription
+    case unknown
+    case estimated
+    case mixed
+
+    static func combine(_ sources: Set<CostSource>) -> CostSource {
+        if sources.isEmpty { return .unknown }
+        if sources.count == 1, let only = sources.first { return only }
+        return .mixed
+    }
+}
+
 struct Req: Equatable {
     let start: Date
     let end: Date
@@ -1130,6 +1212,15 @@ struct Req: Equatable {
     let spend: Double
     let source: String
     let model: String
+    /// Opaque session/task identifier from proxy metadata, if present. Populated only
+    /// by the LiteLLM ingest; always a hashed digest, never a raw value, so a field
+    /// that carries a secret can never reach the UI, history, or exports.
+    var session: String = ""
+    var id: String = ""
+    var costSource: CostSource = .unknown
+    var spendKnown: Bool = false
+    var gateway: String = "primary"
+    var sourceRequestId: String? = nil
     var total: Double { prompt + completion }
     var fresh: Double { max(prompt - cached, 0) + completion }  // uncached in + out
 
@@ -1185,6 +1276,651 @@ struct Totals {
     }
 }
 
+// MARK: - Durable Privacy-Safe Unified Usage Ledger
+
+struct LedgerEvent: Equatable {
+    let id: String
+    let channel: String          // "proxy", "antigravity", "factory_direct", "codex", "claude_code"
+    let gateway: String          // "primary", "local", or secondary gateway name
+    let scopeKey: String         // "all" or "mine:<hash>"
+    let source: String           // sanitized display source label
+    let model: String            // sanitized model label
+    let start: Date
+    let end: Date
+    let genStart: Date
+    let prompt: Double
+    let completion: Double
+    let cached: Double
+    let spend: Double?           // nil when spend is unknown / unbilled; non-nil when billed spend is known
+    let costSource: CostSource
+    let sourceRequestId: String? // optional exact upstream request ID for conservative cross-source dedup
+
+    var total: Double { prompt + completion }
+    var dayUTC: String { HistoryStore.dayKey.string(from: start) }
+}
+
+struct DayLedgerAgg: Equatable {
+    var proxyTokens: Double = 0
+    var proxyCompletion: Double = 0
+    var proxySpend: Double = 0
+    var proxyBilledRows: Int = 0
+    var proxyRequests: Double = 0
+    var localTokens: Double = 0
+    var localCompletion: Double = 0
+    var localRequests: Double = 0
+    var costSources: Set<CostSource> = []
+}
+
+struct BucketLedgerAgg: Equatable {
+    var tokens: Double = 0
+    var prompt: Double = 0
+    var completion: Double = 0
+    var cached: Double = 0
+    var billedSpend: Double = 0
+    var hasBilled: Bool = false
+    var requests: Int = 0
+    var ttftSum: Double = 0
+    var ttftCount: Int = 0
+    var costSources: Set<CostSource> = []
+
+    var costSource: CostSource { CostSource.combine(costSources) }
+}
+
+/// Durable, privacy-safe SQLite unified usage ledger.
+/// Stores only sanitized accounting metadata (stable IDs, timestamps, token counts,
+/// optional billed spend, costSource, gateway, hashed scope). Never stores prompts,
+/// completions, raw file paths, API keys, or raw user IDs.
+final class UsageLedger {
+    enum UpsertResult: Equatable {
+        case inserted(LedgerEvent)
+        case updated(old: LedgerEvent, new: LedgerEvent)
+        case superseded(by: String)
+        case unchanged
+    }
+
+    private let lock = NSLock()
+    private var db: OpaquePointer?
+    let fileURL: URL
+    private let inMemory: Bool
+
+    init(fileURL: URL = Config.appSupportDir.appendingPathComponent("TokenBurn/usage-ledger.sqlite"),
+         allowPersist: Bool = false) {
+        self.fileURL = fileURL
+        self.inMemory = !allowPersist && Config.isCLIMode
+        openAndInit()
+    }
+
+    deinit {
+        lock.lock()
+        if let db { sqlite3_close(db) }
+        db = nil
+        lock.unlock()
+    }
+
+    static func stableHash(_ raw: String) -> String {
+        let digest = SHA256.hash(data: Data(raw.utf8))
+        return digest.prefix(8).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// Redaction patterns compiled once: sanitizeLabel runs per ledger event on up to
+    /// three labels each, and per-call NSRegularExpression compilation showed up as
+    /// main-thread cost on burst ingests and backfill reconciles.
+    private static let labelRedactions: [NSRegularExpression] = [
+        "(?i)Bearer\\s+[A-Za-z0-9._\\-]+",
+        "sk-[A-Za-z0-9._\\-]{6,}",
+        "(?i)(api_key|key|token)=[^&\\s]+",
+    ].compactMap { try? NSRegularExpression(pattern: $0) }
+
+    static func sanitizeLabel(_ raw: String, maxChars: Int = 64) -> String {
+        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        for rx in labelRedactions {
+            s = rx.stringByReplacingMatches(in: s, range: NSRange(s.startIndex..., in: s), withTemplate: "***")
+        }
+        s = s.replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "\r", with: " ")
+        if s.count > maxChars { s = String(s.prefix(maxChars)) }
+        return s.isEmpty ? "unknown" : s
+    }
+
+    static func sanitizeRequestId(_ raw: String?) -> String? {
+        guard let raw else { return nil }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        return String(trimmed.prefix(128))
+    }
+
+    private func openAndInit() {
+        lock.lock()
+        defer { lock.unlock() }
+        let path: String
+        if inMemory {
+            path = ":memory:"
+        } else {
+            let dir = fileURL.deletingLastPathComponent()
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            path = fileURL.path
+        }
+        var conn: OpaquePointer?
+        guard sqlite3_open_v2(path, &conn, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX, nil) == SQLITE_OK,
+              let conn else {
+            if let conn { sqlite3_close(conn) }
+            return
+        }
+        db = conn
+        if !inMemory {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileURL.path)
+        }
+        execLocked("""
+        PRAGMA journal_mode=WAL;
+        PRAGMA synchronous=NORMAL;
+        PRAGMA busy_timeout=1500;
+        CREATE TABLE IF NOT EXISTS usage_events (
+            id TEXT PRIMARY KEY,
+            channel TEXT NOT NULL,
+            gateway TEXT NOT NULL,
+            scope_key TEXT NOT NULL,
+            source TEXT NOT NULL,
+            model TEXT NOT NULL,
+            start_ts REAL NOT NULL,
+            end_ts REAL NOT NULL,
+            gen_start_ts REAL NOT NULL,
+            day_utc TEXT NOT NULL,
+            prompt_tokens REAL NOT NULL,
+            completion_tokens REAL NOT NULL,
+            cached_tokens REAL NOT NULL,
+            total_tokens REAL NOT NULL,
+            spend REAL,
+            cost_source TEXT NOT NULL,
+            source_request_id TEXT,
+            superseded_by TEXT,
+            updated_at REAL NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_events_day ON usage_events(day_utc, gateway, superseded_by);
+        CREATE INDEX IF NOT EXISTS idx_events_end ON usage_events(end_ts DESC);
+        CREATE INDEX IF NOT EXISTS idx_events_src_req ON usage_events(source_request_id) WHERE source_request_id IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS idx_events_source ON usage_events(source, day_utc);
+        CREATE INDEX IF NOT EXISTS idx_events_model ON usage_events(model, day_utc);
+        CREATE TABLE IF NOT EXISTS reconciled_days (
+            day_utc TEXT NOT NULL,
+            gateway TEXT NOT NULL,
+            scope_key TEXT NOT NULL,
+            auth_tokens REAL NOT NULL DEFAULT 0,
+            auth_completion REAL NOT NULL DEFAULT 0,
+            auth_spend REAL NOT NULL DEFAULT 0,
+            auth_requests REAL NOT NULL DEFAULT 0,
+            backfilled_at REAL,
+            backfill_complete INTEGER NOT NULL DEFAULT 0,
+            updated_at REAL NOT NULL,
+            PRIMARY KEY (day_utc, gateway, scope_key)
+        );
+        """)
+        if !inMemory {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileURL.path)
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileURL.path + "-wal")
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileURL.path + "-shm")
+        }
+    }
+
+    private func execLocked(_ sql: String) {
+        guard let db else { return }
+        sqlite3_exec(db, sql, nil, nil, nil)
+    }
+
+    private static let sqliteTransient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+
+    private func bindText(_ stmt: OpaquePointer?, _ idx: Int32, _ value: String?) {
+        if let value {
+            sqlite3_bind_text(stmt, idx, value, -1, Self.sqliteTransient)
+        } else {
+            sqlite3_bind_null(stmt, idx)
+        }
+    }
+
+    private func colText(_ stmt: OpaquePointer?, _ idx: Int32) -> String? {
+        guard sqlite3_column_type(stmt, idx) != SQLITE_NULL,
+              let ptr = sqlite3_column_text(stmt, idx) else { return nil }
+        return String(cString: ptr)
+    }
+
+    private func colOptDouble(_ stmt: OpaquePointer?, _ idx: Int32) -> Double? {
+        guard sqlite3_column_type(stmt, idx) != SQLITE_NULL else { return nil }
+        let v = sqlite3_column_double(stmt, idx)
+        return v.isFinite ? v : nil
+    }
+
+    private func readEventRow(_ stmt: OpaquePointer?) -> LedgerEvent {
+        let id = colText(stmt, 0) ?? ""
+        let channel = colText(stmt, 1) ?? "proxy"
+        let gateway = colText(stmt, 2) ?? "primary"
+        let scopeKey = colText(stmt, 3) ?? "all"
+        let source = colText(stmt, 4) ?? "unknown"
+        let model = colText(stmt, 5) ?? "unknown"
+        let start = Date(timeIntervalSince1970: sqlite3_column_double(stmt, 6))
+        let end = Date(timeIntervalSince1970: sqlite3_column_double(stmt, 7))
+        let genStart = Date(timeIntervalSince1970: sqlite3_column_double(stmt, 8))
+        let prompt = sqlite3_column_double(stmt, 9)
+        let completion = sqlite3_column_double(stmt, 10)
+        let cached = sqlite3_column_double(stmt, 11)
+        let spend = colOptDouble(stmt, 12)
+        let cs = CostSource(rawValue: colText(stmt, 13) ?? "") ?? .unknown
+        let srcReqId = colText(stmt, 14)
+        return LedgerEvent(id: id, channel: channel, gateway: gateway, scopeKey: scopeKey,
+                           source: source, model: model, start: start, end: end, genStart: genStart,
+                           prompt: prompt, completion: completion, cached: cached,
+                           spend: spend, costSource: cs, sourceRequestId: srcReqId)
+    }
+
+    private func fetchEventLocked(id: String) -> LedgerEvent? {
+        guard let db else { return nil }
+        var stmt: OpaquePointer?
+        let sql = """
+        SELECT id, channel, gateway, scope_key, source, model, start_ts, end_ts, gen_start_ts,
+               prompt_tokens, completion_tokens, cached_tokens, spend, cost_source, source_request_id
+        FROM usage_events WHERE id = ? LIMIT 1
+        """
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return nil }
+        defer { sqlite3_finalize(stmt) }
+        bindText(stmt, 1, id)
+        if sqlite3_step(stmt) == SQLITE_ROW {
+            return readEventRow(stmt)
+        }
+        return nil
+    }
+
+    private func findProxyIdBySourceRequestIdLocked(_ reqId: String) -> String? {
+        guard let db else { return nil }
+        var stmt: OpaquePointer?
+        let sql = "SELECT id FROM usage_events WHERE channel = 'proxy' AND source_request_id = ? LIMIT 1"
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return nil }
+        defer { sqlite3_finalize(stmt) }
+        bindText(stmt, 1, reqId)
+        if sqlite3_step(stmt) == SQLITE_ROW {
+            return colText(stmt, 0)
+        }
+        return nil
+    }
+
+    private func markLocalSupersededByProxyLocked(sourceRequestId: String, proxyId: String) {
+        guard let db else { return }
+        var stmt: OpaquePointer?
+        let sql = "UPDATE usage_events SET superseded_by = ?, updated_at = ? WHERE channel != 'proxy' AND source_request_id = ? AND superseded_by IS NULL"
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return }
+        defer { sqlite3_finalize(stmt) }
+        bindText(stmt, 1, proxyId)
+        sqlite3_bind_double(stmt, 2, Date().timeIntervalSince1970)
+        bindText(stmt, 3, sourceRequestId)
+        sqlite3_step(stmt)
+    }
+
+    @discardableResult
+    func upsert(_ rawEvent: LedgerEvent) -> UpsertResult {
+        guard !rawEvent.id.isEmpty else { return .unchanged }
+        let cleanSpend: Double? = rawEvent.spend.flatMap { $0.isFinite ? $0 : nil }
+        let event = LedgerEvent(
+            id: String(rawEvent.id.prefix(192)),
+            channel: rawEvent.channel,
+            gateway: Self.sanitizeLabel(rawEvent.gateway, maxChars: 64),
+            scopeKey: String(rawEvent.scopeKey.prefix(64)),
+            source: Self.sanitizeLabel(rawEvent.source, maxChars: Config.maxSourceLabelChars),
+            model: Self.sanitizeLabel(rawEvent.model, maxChars: 128),
+            start: rawEvent.start,
+            end: rawEvent.end,
+            genStart: rawEvent.genStart,
+            prompt: max(0, rawEvent.prompt.isFinite ? rawEvent.prompt : 0),
+            completion: max(0, rawEvent.completion.isFinite ? rawEvent.completion : 0),
+            cached: max(0, rawEvent.cached.isFinite ? rawEvent.cached : 0),
+            spend: cleanSpend,
+            costSource: rawEvent.costSource,
+            sourceRequestId: Self.sanitizeRequestId(rawEvent.sourceRequestId)
+        )
+
+        lock.lock()
+        defer { lock.unlock() }
+        guard let db else { return .unchanged }
+
+        let nowTs = Date().timeIntervalSince1970
+        if let existing = fetchEventLocked(id: event.id) {
+            let endDelta = event.end.timeIntervalSince(existing.end)
+            if event.channel == "proxy" {
+                let isStale = endDelta < -1e-3 && event.total < existing.total
+                if isStale { return .unchanged }
+                let spendChanged: Bool = {
+                    switch (existing.spend, event.spend) {
+                    case (nil, nil): return false
+                    case (let a?, let b?): return abs(a - b) > 1e-12
+                    default: return true
+                    }
+                }()
+                let richer = endDelta > 1e-3 || event.total > existing.total
+                let correction = endDelta >= -1e-3 && event.total >= existing.total
+                    && (spendChanged || event.costSource != existing.costSource)
+                guard richer || correction else { return .unchanged }
+                var stmt: OpaquePointer?
+                let sql = """
+                UPDATE usage_events SET
+                    source = ?, model = ?, start_ts = ?, end_ts = ?, gen_start_ts = ?, day_utc = ?,
+                    prompt_tokens = ?, completion_tokens = ?, cached_tokens = ?, total_tokens = ?,
+                    spend = ?, cost_source = ?, source_request_id = COALESCE(?, source_request_id), updated_at = ?
+                WHERE id = ?
+                """
+                guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return .unchanged }
+                defer { sqlite3_finalize(stmt) }
+                bindText(stmt, 1, event.source)
+                bindText(stmt, 2, event.model)
+                sqlite3_bind_double(stmt, 3, event.start.timeIntervalSince1970)
+                sqlite3_bind_double(stmt, 4, event.end.timeIntervalSince1970)
+                sqlite3_bind_double(stmt, 5, event.genStart.timeIntervalSince1970)
+                bindText(stmt, 6, event.dayUTC)
+                sqlite3_bind_double(stmt, 7, event.prompt)
+                sqlite3_bind_double(stmt, 8, event.completion)
+                sqlite3_bind_double(stmt, 9, event.cached)
+                sqlite3_bind_double(stmt, 10, event.total)
+                if let sp = event.spend { sqlite3_bind_double(stmt, 11, sp) } else { sqlite3_bind_null(stmt, 11) }
+                bindText(stmt, 12, event.costSource.rawValue)
+                bindText(stmt, 13, event.sourceRequestId)
+                sqlite3_bind_double(stmt, 14, nowTs)
+                bindText(stmt, 15, event.id)
+                guard sqlite3_step(stmt) == SQLITE_DONE else { return .unchanged }
+                if let reqId = event.sourceRequestId {
+                    markLocalSupersededByProxyLocked(sourceRequestId: reqId, proxyId: event.id)
+                }
+                return .updated(old: existing, new: event)
+            } else {
+                // Non-proxy duplicate ID: only upgrade if richer snapshot (e.g., streaming message growth).
+                guard event.total > existing.total || endDelta > 1e-3 else { return .unchanged }
+                var stmt: OpaquePointer?
+                let sql = """
+                UPDATE usage_events SET
+                    end_ts = ?, prompt_tokens = ?, completion_tokens = ?, cached_tokens = ?,
+                    total_tokens = ?, updated_at = ?
+                WHERE id = ?
+                """
+                guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return .unchanged }
+                defer { sqlite3_finalize(stmt) }
+                sqlite3_bind_double(stmt, 1, max(existing.end.timeIntervalSince1970, event.end.timeIntervalSince1970))
+                sqlite3_bind_double(stmt, 2, max(existing.prompt, event.prompt))
+                sqlite3_bind_double(stmt, 3, max(existing.completion, event.completion))
+                sqlite3_bind_double(stmt, 4, max(existing.cached, event.cached))
+                sqlite3_bind_double(stmt, 5, max(existing.total, event.total))
+                sqlite3_bind_double(stmt, 6, nowTs)
+                bindText(stmt, 7, event.id)
+                guard sqlite3_step(stmt) == SQLITE_DONE else { return .unchanged }
+                return .updated(old: existing, new: event)
+            }
+        }
+
+        // Conservative cross-source dedup: ONLY on exact non-empty sourceRequestId match.
+        var supersededBy: String? = nil
+        if event.channel != "proxy", let reqId = event.sourceRequestId,
+           let proxyId = findProxyIdBySourceRequestIdLocked(reqId) {
+            supersededBy = proxyId
+        }
+
+        var stmt: OpaquePointer?
+        let sql = """
+        INSERT INTO usage_events (
+            id, channel, gateway, scope_key, source, model, start_ts, end_ts, gen_start_ts, day_utc,
+            prompt_tokens, completion_tokens, cached_tokens, total_tokens, spend, cost_source,
+            source_request_id, superseded_by, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return .unchanged }
+        defer { sqlite3_finalize(stmt) }
+        bindText(stmt, 1, event.id)
+        bindText(stmt, 2, event.channel)
+        bindText(stmt, 3, event.gateway)
+        bindText(stmt, 4, event.scopeKey)
+        bindText(stmt, 5, event.source)
+        bindText(stmt, 6, event.model)
+        sqlite3_bind_double(stmt, 7, event.start.timeIntervalSince1970)
+        sqlite3_bind_double(stmt, 8, event.end.timeIntervalSince1970)
+        sqlite3_bind_double(stmt, 9, event.genStart.timeIntervalSince1970)
+        bindText(stmt, 10, event.dayUTC)
+        sqlite3_bind_double(stmt, 11, event.prompt)
+        sqlite3_bind_double(stmt, 12, event.completion)
+        sqlite3_bind_double(stmt, 13, event.cached)
+        sqlite3_bind_double(stmt, 14, event.total)
+        if let sp = event.spend { sqlite3_bind_double(stmt, 15, sp) } else { sqlite3_bind_null(stmt, 15) }
+        bindText(stmt, 16, event.costSource.rawValue)
+        bindText(stmt, 17, event.sourceRequestId)
+        bindText(stmt, 18, supersededBy)
+        sqlite3_bind_double(stmt, 19, nowTs)
+        guard sqlite3_step(stmt) == SQLITE_DONE else { return .unchanged }
+
+        if event.channel == "proxy", let reqId = event.sourceRequestId {
+            markLocalSupersededByProxyLocked(sourceRequestId: reqId, proxyId: event.id)
+        }
+        if let sup = supersededBy {
+            return .superseded(by: sup)
+        }
+        return .inserted(event)
+    }
+
+    func recordReconciledDay(dayUTC: String, gateway: String = "primary", scopeKey: String,
+                             authTokens: Double, authCompletion: Double, authSpend: Double, authRequests: Double,
+                             backfilledAt: Date? = nil, backfillComplete: Bool? = nil) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let db else { return }
+        var stmt: OpaquePointer?
+        let sql = """
+        INSERT INTO reconciled_days (
+            day_utc, gateway, scope_key, auth_tokens, auth_completion, auth_spend, auth_requests,
+            backfilled_at, backfill_complete, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(day_utc, gateway, scope_key) DO UPDATE SET
+            auth_tokens = MAX(auth_tokens, excluded.auth_tokens),
+            auth_completion = MAX(auth_completion, excluded.auth_completion),
+            auth_spend = MAX(auth_spend, excluded.auth_spend),
+            auth_requests = MAX(auth_requests, excluded.auth_requests),
+            backfilled_at = COALESCE(excluded.backfilled_at, backfilled_at),
+            backfill_complete = CASE WHEN excluded.backfilled_at IS NOT NULL THEN excluded.backfill_complete ELSE backfill_complete END,
+            updated_at = excluded.updated_at
+        """
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return }
+        defer { sqlite3_finalize(stmt) }
+        bindText(stmt, 1, dayUTC)
+        bindText(stmt, 2, gateway)
+        bindText(stmt, 3, scopeKey)
+        sqlite3_bind_double(stmt, 4, max(0, authTokens))
+        sqlite3_bind_double(stmt, 5, max(0, authCompletion))
+        sqlite3_bind_double(stmt, 6, max(0, authSpend))
+        sqlite3_bind_double(stmt, 7, max(0, authRequests))
+        if let bf = backfilledAt { sqlite3_bind_double(stmt, 8, bf.timeIntervalSince1970) } else { sqlite3_bind_null(stmt, 8) }
+        sqlite3_bind_int(stmt, 9, (backfillComplete ?? false) ? 1 : 0)
+        sqlite3_bind_double(stmt, 10, Date().timeIntervalSince1970)
+        sqlite3_step(stmt)
+    }
+
+    func markDayBackfilled(dayUTC: String, gateway: String = "primary", scopeKey: String, complete: Bool) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let db else { return }
+        var stmt: OpaquePointer?
+        let sql = """
+        INSERT INTO reconciled_days (day_utc, gateway, scope_key, backfilled_at, backfill_complete, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?)
+        ON CONFLICT(day_utc, gateway, scope_key) DO UPDATE SET
+            backfilled_at = excluded.backfilled_at,
+            backfill_complete = MAX(backfill_complete, excluded.backfill_complete),
+            updated_at = excluded.updated_at
+        """
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return }
+        defer { sqlite3_finalize(stmt) }
+        bindText(stmt, 1, dayUTC)
+        bindText(stmt, 2, gateway)
+        bindText(stmt, 3, scopeKey)
+        let now = Date().timeIntervalSince1970
+        sqlite3_bind_double(stmt, 4, now)
+        sqlite3_bind_int(stmt, 5, complete ? 1 : 0)
+        sqlite3_bind_double(stmt, 6, now)
+        sqlite3_step(stmt)
+    }
+
+    func isDayBackfillComplete(dayUTC: String, gateway: String = "primary", scopeKey: String) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let db else { return false }
+        var stmt: OpaquePointer?
+        let sql = "SELECT backfill_complete FROM reconciled_days WHERE day_utc = ? AND gateway = ? AND scope_key = ? LIMIT 1"
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return false }
+        defer { sqlite3_finalize(stmt) }
+        bindText(stmt, 1, dayUTC)
+        bindText(stmt, 2, gateway)
+        bindText(stmt, 3, scopeKey)
+        if sqlite3_step(stmt) == SQLITE_ROW {
+            return sqlite3_column_int(stmt, 0) != 0
+        }
+        return false
+    }
+
+    func event(byId id: String) -> LedgerEvent? {
+        lock.lock()
+        defer { lock.unlock() }
+        return fetchEventLocked(id: id)
+    }
+
+    func eventCount(gateway: String? = nil, includeSuperseded: Bool = false) -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let db else { return 0 }
+        var sql = "SELECT COUNT(*) FROM usage_events WHERE 1=1"
+        if !includeSuperseded { sql += " AND superseded_by IS NULL" }
+        if gateway != nil { sql += " AND gateway = ?" }
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return 0 }
+        defer { sqlite3_finalize(stmt) }
+        if let gateway { bindText(stmt, 1, gateway) }
+        if sqlite3_step(stmt) == SQLITE_ROW {
+            return Int(sqlite3_column_int64(stmt, 0))
+        }
+        return 0
+    }
+
+    /// Aggregates active (non-superseded) events by UTC day for a range.
+    /// Includes proxy rows matching `gateway` (+ optional `scopeKey`) and local rows (`channel != 'proxy'`) when `includeLocal` is true.
+    func dayAggregates(from firstDay: String, to lastDay: String,
+                       gateway: String = "primary", scopeKey: String? = nil,
+                       includeLocal: Bool = true) -> [String: DayLedgerAgg] {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let db else { return [:] }
+        var out: [String: DayLedgerAgg] = [:]
+        var stmt: OpaquePointer?
+        let sql = """
+        SELECT day_utc, channel, gateway, scope_key, total_tokens, completion_tokens, spend, cost_source
+        FROM usage_events
+        WHERE superseded_by IS NULL AND day_utc >= ? AND day_utc <= ?
+        """
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return [:] }
+        defer { sqlite3_finalize(stmt) }
+        bindText(stmt, 1, firstDay)
+        bindText(stmt, 2, lastDay)
+        while sqlite3_step(stmt) == SQLITE_ROW {
+            let day = colText(stmt, 0) ?? ""
+            let channel = colText(stmt, 1) ?? ""
+            let gw = colText(stmt, 2) ?? ""
+            let sc = colText(stmt, 3) ?? "all"
+            let tot = sqlite3_column_double(stmt, 4)
+            let comp = sqlite3_column_double(stmt, 5)
+            let spend = colOptDouble(stmt, 6)
+            let cs = CostSource(rawValue: colText(stmt, 7) ?? "") ?? .unknown
+            if channel == "proxy" {
+                guard gw == gateway else { continue }
+                if let scopeKey, sc != scopeKey { continue }
+                var agg = out[day] ?? DayLedgerAgg()
+                agg.proxyTokens += tot
+                agg.proxyCompletion += comp
+                if let spend {
+                    agg.proxySpend += spend
+                    agg.proxyBilledRows += 1
+                }
+                agg.proxyRequests += 1
+                agg.costSources.insert(cs)
+                out[day] = agg
+            } else if includeLocal {
+                var agg = out[day] ?? DayLedgerAgg()
+                agg.localTokens += tot
+                agg.localCompletion += comp
+                agg.localRequests += 1
+                agg.costSources.insert(cs)
+                out[day] = agg
+            }
+        }
+        return out
+    }
+
+    /// Queries active events in [firstDay, lastDay] filtered by gateway/scope/local inclusion.
+    func events(from firstDay: String, to lastDay: String,
+                gateway: String = "primary", scopeKey: String? = nil,
+                includeLocal: Bool = true) -> [LedgerEvent] {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let db else { return [] }
+        var out: [LedgerEvent] = []
+        var stmt: OpaquePointer?
+        let sql = """
+        SELECT id, channel, gateway, scope_key, source, model, start_ts, end_ts, gen_start_ts,
+               prompt_tokens, completion_tokens, cached_tokens, spend, cost_source, source_request_id
+        FROM usage_events
+        WHERE superseded_by IS NULL AND day_utc >= ? AND day_utc <= ?
+        ORDER BY end_ts DESC
+        """
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return [] }
+        defer { sqlite3_finalize(stmt) }
+        bindText(stmt, 1, firstDay)
+        bindText(stmt, 2, lastDay)
+        while sqlite3_step(stmt) == SQLITE_ROW {
+            let ev = readEventRow(stmt)
+            if ev.channel == "proxy" {
+                guard ev.gateway == gateway else { continue }
+                if let scopeKey, ev.scopeKey != scopeKey { continue }
+                out.append(ev)
+            } else if includeLocal {
+                out.append(ev)
+            }
+        }
+        return out
+    }
+
+    /// Recent active events for detail drawers (newest first), optionally scoped by gateway, source matcher, or model matcher.
+    func recentEvents(gateway: String? = nil, scopeKey: String? = nil,
+                      includeLocal: Bool = true,
+                      sourceMatch: ((String) -> Bool)? = nil,
+                      modelMatch: ((String) -> Bool)? = nil,
+                      limit: Int = 250) -> [LedgerEvent] {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let db else { return [] }
+        var out: [LedgerEvent] = []
+        var stmt: OpaquePointer?
+        let sql = """
+        SELECT id, channel, gateway, scope_key, source, model, start_ts, end_ts, gen_start_ts,
+               prompt_tokens, completion_tokens, cached_tokens, spend, cost_source, source_request_id
+        FROM usage_events
+        WHERE superseded_by IS NULL
+        ORDER BY end_ts DESC
+        LIMIT ?
+        """
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return [] }
+        defer { sqlite3_finalize(stmt) }
+        sqlite3_bind_int(stmt, 1, Int32(max(limit * 8, 1000)))
+        while sqlite3_step(stmt) == SQLITE_ROW {
+            let ev = readEventRow(stmt)
+            if ev.channel == "proxy" {
+                if let gateway, ev.gateway != gateway { continue }
+                if let scopeKey, ev.scopeKey != scopeKey { continue }
+            } else if !includeLocal {
+                continue
+            }
+            if let sourceMatch, !sourceMatch(ev.source) { continue }
+            if let modelMatch, !modelMatch(ev.model) { continue }
+            out.append(ev)
+            if out.count >= limit { break }
+        }
+        return out
+    }
+}
+
 func fmt(_ n: Double) -> String {
     // Thresholds sit just below the rounding boundary of the next unit.
     switch n {
@@ -1199,18 +1935,24 @@ func fmt(_ n: Double) -> String {
     }
 }
 
-/// Adaptive money: "$1.23" at/above half a cent; below that, enough decimals to keep
-/// one significant digit (min 3, max 6 — sub-micro-dollar rates floor there). Zero
-/// renders "$0.00". Examples: $0.19/hr · $0.0043/hr · $0.0012.
+/// Adaptive money: "$1.23" at/above one cent; below that, enough decimals to keep
+/// two significant digits (min 3, max 6; positive values below $0.0000005 render
+/// "<$0.000001" instead of rounding to zero). Zero renders "$0.00"; negatives
+/// preserve their sign. Examples: $0.19/hr · $0.0085 · $0.0043/hr · <$0.000001.
 func money(_ v: Double) -> String {
+    guard v.isFinite else { return "—" }
+    if v < 0 { return "-" + money(-v) }
     guard v > 0 else { return "$0.00" }
-    if v >= 0.005 { return String(format: "$%.2f", v) }
+    if v >= 0.01 { return String(format: "$%.2f", v) }
+    if v < 0.000_000_5 { return "<$0.000001" }
     let d = max(3, min(6, Int(ceil(-log10(v))) + 1))
     return "$" + String(format: "%.\(d)f", v)
 }
 
 /// Compact spend formatter for fixed-width table cells (prevents clipping at $10k+).
 func compactMoney(_ v: Double) -> String {
+    guard v.isFinite else { return "—" }
+    if v < 0 { return "-" + compactMoney(-v) }
     switch v {
     case 999_995_000...: return String(format: "$%.2fB", v / 1_000_000_000)
     case 999_950...: return String(format: "$%.2fM", v / 1_000_000)
@@ -1291,6 +2033,13 @@ final class LiteLLMSource {
     /// launched under and skips its cleanup when a newer poll has superseded it, so a
     /// late completion can never clear the newer poll's fastBusy/fastTasks.
     private var fastGen = 0
+    /// Bumped whenever the proxy endpoint/identity changes (resetForConfigChange).
+    /// Page completions capture it at fetch start and drop their rows when it has moved
+    /// on, so a sweep from the previous gateway can never land in the new gateway's
+    /// cache, history, or ledger (cross-gateway/identity isolation across a config
+    /// switch; deep pages are not cancelled and fast completions can already be queued
+    /// on main when the reset runs, so cancellation alone cannot close the race).
+    private(set) var ingestEpoch = 0
     /// Startup ordering: let the first fast poll complete before the first deep sweep,
     /// so the hour-long page burst doesn't queue the freshness request behind itself on
     /// the proxy (LiteLLM serves DB queries back-to-back under load).
@@ -1320,11 +2069,14 @@ final class LiteLLMSource {
     /// When recovery was confirmed; the menu shows "Reconnected ✓" briefly after this.
     private(set) var recoveredAt: Date?
     var isFastPollInFlight: Bool { fastBusy }
+    var isDeepSweepInFlight: Bool { deepBusy }
+    var isKeyInfoInFlight: Bool { keyInfoBusy }
     private var lastUnconfiguredLocalProbe = Date.distantPast
     /// Whole seconds until the next fast attempt (0 once a poll may run) — feeds the
-    /// "Reconnecting · retry in Ns" menu banner.
+    /// "Reconnecting · retry in Ns" menu banner. Folds in the shared 429 deadline so a
+    /// forced refresh that clears the fast ladder still shows the server-issued wait.
     func secondsToNextAttempt(at now: Date) -> Int {
-        max(0, Int(nextFastAttempt.timeIntervalSince(now).rounded(.up)))
+        max(0, Int(max(nextFastAttempt, Config.litellm429Until).timeIntervalSince(now).rounded(.up)))
     }
     /// Set by AppDelegate: forwards each first-seen request (and positive re-snapshot
     /// deltas) to HistoryStore for the per-source daily rollup. Always called on main
@@ -1333,6 +2085,63 @@ final class LiteLLMSource {
     /// cumulative growth only) so HistoryStore can credit it without the relaunch
     /// watermark gate.
     var onCredit: ((Req, Double, Double, Bool) -> Void)?
+    /// Forwards every accepted proxy request (and spend correction) into UsageLedger.
+    var onLedgerEvent: ((LedgerEvent) -> Void)?
+    private var backfillBusy = false
+    /// Per-UTC-day backfill attempt counts. A day whose pagination exceeds
+    /// maxBackfillPagesPerDay can never complete, so without a cap it would re-fetch the
+    /// same bounded page window every cycle forever and pin a schedule slot (starving the
+    /// days behind it). After the budget is spent the day stays marked incomplete and
+    /// simply stops being scheduled.
+    private(set) var backfillDayAttempts: [String: Int] = [:]
+    static let maxBackfillDays = 30
+    static let maxBackfillDaysPerCycle = 2
+    static let maxBackfillPagesPerDay = 10
+    static let maxBackfillAttemptsPerDay = 3
+
+    static var activeScopeKey: String {
+        guard Config.ProxyScope.stored == .mine else { return "all" }
+        if let uid = Config.scopedUserID, !uid.isEmpty {
+            return "mine:u:" + UsageLedger.stableHash(uid)
+        }
+        if let alias = Config.scopedKeyAlias, !alias.isEmpty {
+            return "mine:a:" + UsageLedger.stableHash(alias)
+        }
+        return "mine:unresolved"
+    }
+
+    static func canPollProxyLogs(scope: Config.ProxyScope = Config.ProxyScope.stored,
+                                 keyInfoResolved: Bool = Config.keyInfoResolved,
+                                 scopedUserID: String? = Config.scopedUserID,
+                                 scopedKeyAlias: String? = Config.scopedKeyAlias) -> Bool {
+        if scope == .all { return true }
+        return keyInfoResolved && (scopedUserID != nil || scopedKeyAlias != nil)
+    }
+
+    static func canPollDailyActivity(scope: Config.ProxyScope = Config.ProxyScope.stored,
+                                     keyInfoResolved: Bool = Config.keyInfoResolved,
+                                     scopedUserID: String? = Config.scopedUserID) -> Bool {
+        if scope == .all { return true }
+        return keyInfoResolved && scopedUserID != nil
+    }
+
+    static func rowAllowedInScope(_ row: [String: Any],
+                                  scope: Config.ProxyScope = Config.ProxyScope.stored,
+                                  scopedUserID: String? = Config.scopedUserID,
+                                  scopedKeyAlias: String? = Config.scopedKeyAlias) -> Bool {
+        if scope == .all { return true }
+        if let uid = scopedUserID, !uid.isEmpty {
+            let rowUser = (row["user"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return rowUser == uid
+        }
+        if let reqAlias = scopedKeyAlias, !reqAlias.isEmpty {
+            let meta = row["metadata"] as? [String: Any] ?? [:]
+            let rowAlias = (meta["user_api_key_alias"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return rowAlias == reqAlias
+        }
+        return false
+    }
+
     private let query: DateFormatter = {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
@@ -1410,10 +2219,15 @@ final class LiteLLMSource {
             probeUnconfiguredLocalhostIfNeeded()
             return
         }
-        // When ProxyScope is .mine, resolve /key/info FIRST before polling /spend/logs/ui
-        // so team-wide rows are never ingested before user_id is known.
-        if Config.ProxyScope.stored == .mine && !Config.keyInfoResolved {
-            pollKeyInfo()
+        // Fail closed when ProxyScope is .mine: never poll /spend/logs/ui until /key/info
+        // has resolved a user_id or key_alias.
+        if Config.ProxyScope.stored == .mine && !Self.canPollProxyLogs() {
+            if !Config.keyInfoResolved || Date().timeIntervalSince(lastKeyInfoAttempt) > 60 {
+                pollKeyInfo()
+            }
+            if Config.keyInfoResolved {
+                deepIssue = "Mine-only scope blocked (fail-closed: /key/info has no user_id or key_alias)"
+            }
             return
         }
         pollFast()
@@ -1494,17 +2308,29 @@ final class LiteLLMSource {
         for t in fastTasks { t.cancel() }
         fastTasks = []
         fastBusy = false
+        keyInfoBusy = false
         fastErrorStreak = 0
         dbMissing = false
         nextFastAttempt = .distantPast
+        // A baseURL/key switch points every surface at a different gateway; the old
+        // endpoint's 429 window must not hold the new one hostage.
+        Config.litellm429Until = .distantPast
         reqs.removeAll()
         newestEnd = nil
         deepIssue = nil
         keyInfo = nil
+        backfillDayAttempts = [:]
+        // Invalidate every in-flight fetch: pages still in the air under the old
+        // endpoint/identity must not land in the new gateway's cache, history, or
+        // ledger (the ingestEpoch guard in the completion paths does the filtering).
+        ingestEpoch += 1
     }
 
     /// Manual refresh: clears error backoff and re-polls immediately (fast + deep),
-    /// so the bar resumes tracking even if the previous cycle stalled.
+    /// so the bar resumes tracking even if the previous cycle stalled. The shared 429
+    /// Retry-After deadline is deliberately NOT cleared: a forced refresh cannot
+    /// outrun a server-issued rate limit, so pollFast/pollDeep/pollKeyInfo simply
+    /// return until the deadline lapses.
     func forcePoll() {
         fastErrorStreak = 0
         dbMissing = false
@@ -1522,7 +2348,7 @@ final class LiteLLMSource {
             probeUnconfiguredLocalhostIfNeeded(force: true)
             return
         }
-        if Config.ProxyScope.stored == .mine && !Config.keyInfoResolved {
+        if Config.ProxyScope.stored == .mine && !Self.canPollProxyLogs() {
             pollKeyInfo(force: true)
             return
         }
@@ -1536,6 +2362,9 @@ final class LiteLLMSource {
     /// on older or non-LiteLLM gateways so core log polling is never affected.
     func pollKeyInfo(force: Bool = false) {
         if !force && keyInfoBusy { return }
+        // Same durable 429 window as the log polls: a rate-limited proxy means no
+        // /key/info chatter either, and an already-in-flight keyInfo call is unaffected.
+        guard Date() >= Config.litellm429Until else { return }
         guard let key = Config.apiKey(),
               let url = URLComponents(string: Config.baseURL + "/key/info")?.url else {
             if Config.ProxyScope.stored == .mine { Config.keyInfoResolved = true }
@@ -1544,6 +2373,7 @@ final class LiteLLMSource {
         keyInfoBusy = true
         lastKeyInfoAttempt = Date()
         let wasResolved = Config.keyInfoResolved
+        let epoch = ingestEpoch
         var r = URLRequest(url: url)
         r.timeoutInterval = 8
         r.setValue("Bearer " + key, forHTTPHeaderField: "Authorization")
@@ -1551,9 +2381,15 @@ final class LiteLLMSource {
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.keyInfoBusy = false
+                // A /key/info response from a superseded endpoint/identity must not
+                // re-resolve the old identity's user_id/alias after a config switch.
+                guard epoch == self.ingestEpoch else { return }
                 let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
                 if code == 401 || code == 403 {
                     Config.invalidateKeyCache()
+                }
+                if code == 429 {
+                    Config.note429(resp)
                 }
                 if err == nil, code == 200, let data,
                    let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
@@ -1561,10 +2397,10 @@ final class LiteLLMSource {
                 } else if code == 401 || code == 403 || code == 404 {
                     Config.keyInfoResolved = true
                 }
-                if Config.ProxyScope.stored == .mine && Config.scopedUserID == nil && Config.scopedKeyAlias == nil {
-                    self.deepIssue = "Mine-only scope unavailable (key has no user_id on /key/info)"
-                }
-                if !wasResolved && Config.ProxyScope.stored == .mine {
+                if Config.ProxyScope.stored == .mine && !Self.canPollProxyLogs() {
+                    self.deepIssue = "Mine-only scope blocked (fail-closed: /key/info has no user_id or key_alias)"
+                } else if !wasResolved && Config.ProxyScope.stored == .mine && Self.canPollProxyLogs() {
+                    self.deepIssue = nil
                     self.pollFast()
                     self.onKeyInfoResolved?()
                 }
@@ -1625,9 +2461,10 @@ final class LiteLLMSource {
     }
 
     /// Fast poll: keeps the recent window fresh with a single small page. The page is
-    /// sorted newest-first, so one fetch covers the newest ~100 requests.
+    /// sorted newest-first, so one fetch covers the newest ~100 requests. Gated by both
+    /// the fast backoff ladder and the shared 429 Retry-After deadline.
     func pollFast() {
-        guard !fastBusy, Date() >= nextFastAttempt, let key = authKey() else { return }
+        guard !fastBusy, Date() >= nextFastAttempt, Date() >= Config.litellm429Until, let key = authKey() else { return }
         fastBusy = true
         fastGen += 1
         let gen = fastGen
@@ -1734,9 +2571,10 @@ final class LiteLLMSource {
     }
 
     /// Deep sweep: catches requests that started before the fast window (long-running ones)
-    /// and keeps the hour view complete. Runs concurrently with fast polls.
+    /// and keeps the hour view complete. Runs concurrently with fast polls, but a 429
+    /// anywhere in LiteLLM holds the sweep off the proxy exactly as long as the fast poll.
     func pollDeep() {
-        guard !deepBusy, let key = authKey() else { return }
+        guard !deepBusy, Date() >= Config.litellm429Until, let key = authKey() else { return }
         deepBusy = true
         lastDeepAttempt = Date()
         if !deepSweepTraced { traceMark("first deep sweep started") }
@@ -1767,14 +2605,18 @@ final class LiteLLMSource {
     private func fetchPages(from: Date, to: Date, key: String, maxPages: Int, fast: Bool,
                             done: @escaping (String?) -> Void) {
         let reqTimeout: TimeInterval = fast ? (lastSuccess == nil ? 6 : 20) : 60
+        let epoch = ingestEpoch
         let first = fetchOne(page: 1, from: from, to: to, key: key, timeout: reqTimeout, useFastSession: fast) { [weak self] res in
             DispatchQueue.main.async {
                 guard let self else { return }
+                // A page fetched under a superseded endpoint/identity is neutral: no
+                // error into the new cycle's ladder and no rows into its cache/ledger.
+                guard epoch == self.ingestEpoch else { done(nil); return }
                 switch res {
                 case .failure(let e):
                     done(e.message)
                 case .success(let (obj, rows)):
-                    self.ingest(rows)
+                    self.ingest(rows, epoch: epoch)
                     // Harden total_pages parsing: fractional JSON numbers (NSNumber<Double>)
                     // fail an `as? Int`, silently skipping pages 2+; NaN/±inf (parseable
                     // from strings like "NaN") would trap Int() — clamp to a finite range.
@@ -1798,8 +2640,11 @@ final class LiteLLMSource {
                         cont = self.fetchOne(page: p, from: from, to: to, key: key, timeout: 60, useFastSession: fast) { r in
                             DispatchQueue.main.async {
                                 if fast, let cont { self.fastTasks.removeAll { $0 === cont } }
+                                // Superseded page: drop silently — it belongs to a
+                                // gateway/identity this source no longer owns.
+                                guard epoch == self.ingestEpoch else { group.leave(); return }
                                 switch r {
-                                case .success(let (_, rows2)): self.ingest(rows2)
+                                case .success(let (_, rows2)): self.ingest(rows2, epoch: epoch)
                                 case .failure(let e):
                                     lock.lock()
                                     failedPages += 1
@@ -1875,14 +2720,10 @@ final class LiteLLMSource {
                     DispatchQueue.main.async { [weak self] in self?.dbMissing = true }
                 }
                 else if code == 429 {
-                    let raHeader = (resp as? HTTPURLResponse)?.value(forHTTPHeaderField: "Retry-After")
-                    let waitSec = min(120, max(2, Double(raHeader ?? "") ?? 10))
-                    DispatchQueue.main.async { [weak self] in
-                        guard let self else { return }
-                        let until = Date().addingTimeInterval(waitSec)
-                        if until > self.nextFastAttempt { self.nextFastAttempt = until }
-                    }
-                    detail = "rate limited (HTTP 429) — backing off \(Int(waitSec))s"
+                    // Durable shared deadline: fast, deep, forced, key-info and history
+                    // all quiet down until the Retry-After window lapses (Config.note429).
+                    let wait = Config.note429(resp)
+                    detail = "rate limited (HTTP 429) — backing off \(Int(wait))s"
                 }
                 else if code == 404 { detail = "endpoint not found (HTTP 404) — check baseURL" }
                 else if code == 200 { detail = (data?.isEmpty == false) ? "unparseable response (HTTP 200, body not JSON)" : "empty response body (HTTP 200)" }
@@ -1925,77 +2766,306 @@ final class LiteLLMSource {
         return ""
     }
 
-    private func ingest(_ rows: [[String: Any]], now: Date = Date()) {
+    /// Session/task identifier candidates in LiteLLM proxy metadata, matched case-insensitively.
+    private static let sessionIDKeys: Set<String> = [
+        "session_id", "sessionid", "litellm_session_id", "task_id", "taskid", "x-session-id"
+    ]
+
+    /// Captures a safe opaque session/task identifier from proxy metadata if present.
+    /// Lookup order: metadata keys, then `metadata.headers`, then `request_tags`
+    /// entries of the shape `key: value` / `key=value`. Values are validated
+    /// (≤128 chars, no whitespace/control characters) and hashed before storage, so
+    /// a misused field is recorded as a digest — a raw secret can never leak into
+    /// the operations stats or the detail drawer.
+    private func sessionID(from row: [String: Any], metadata: [String: Any]) -> String {
+        func accepted(_ raw: Any?) -> String? {
+            var s: String?
+            if let str = raw as? String { s = str }
+            else if let n = raw as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID() { s = n.stringValue }
+            guard let t = s.map({ $0.trimmingCharacters(in: .whitespacesAndNewlines) }),
+                  !t.isEmpty, t.count <= 128,
+                  !t.unicodeScalars.contains(where: { $0.properties.isWhitespace || $0.value < 0x20 || $0.value == 0x7F }) else { return nil }
+            return t
+        }
+        var raw: String?
+        lookup: for key in Self.sessionIDKeys {
+            if let v = accepted(metadata[key]) { raw = v; break }
+            if let headers = metadata["headers"] as? [String: Any],
+               let hit = headers.first(where: { $0.key.lowercased() == key }),
+               let v = accepted(hit.value) { raw = v; break lookup }
+        }
+        if raw == nil, let tags = row["request_tags"] as? [Any] {
+            for tag in tags {
+                guard let s = tag as? String,
+                      let cut = s.firstIndex(where: { $0 == ":" || $0 == "=" }),
+                      Self.sessionIDKeys.contains(s[..<cut].trimmingCharacters(in: .whitespaces).lowercased()),
+                      let v = accepted(String(s[s.index(after: cut)...])) else { continue }
+                raw = v
+                break
+            }
+        }
+        guard let value = raw else { return "" }
+        let digest = SHA256.hash(data: Data(value.utf8)).prefix(8)
+        return digest.map { String(format: "%02x", $0) }.joined()
+    }
+
+    private func parseSpend(_ any: Any?) -> (value: Double, known: Bool) {
+        guard let any, !(any is NSNull) else { return (0, false) }
+        if let n = any as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID() {
+            let v = n.doubleValue
+            return v.isFinite ? (v, true) : (0, false)
+        }
+        if let s = any as? String, let v = Double(s.trimmingCharacters(in: .whitespacesAndNewlines)),
+           v.isFinite {
+            return (v, true)
+        }
+        return (0, false)
+    }
+
+    func parseRow(_ row: [String: Any], now: Date = Date(), gateway: String = "primary",
+                  scope: Config.ProxyScope = Config.ProxyScope.stored,
+                  scopedUserID: String? = Config.scopedUserID,
+                  scopedKeyAlias: String? = Config.scopedKeyAlias) -> (id: String, req: Req)? {
+        guard Self.rowAllowedInScope(row, scope: scope, scopedUserID: scopedUserID, scopedKeyAlias: scopedKeyAlias) else {
+            return nil
+        }
+        guard let id = row["request_id"] as? String, !id.isEmpty,
+              let start = date(row["startTime"]) else { return nil }
+        let prompt = max(0, num(row["prompt_tokens"]))
+        let completion = max(0, num(row["completion_tokens"]))
+        let parsedSpend = parseSpend(row["spend"])
+        let spend = parsedSpend.value
+        if (row["status"] as? String) == "failure", prompt == 0, completion == 0, spend == 0 {
+            return nil
+        }
+        let end: Date
+        if let reportedEnd = date(row["endTime"]), reportedEnd > start {
+            end = reportedEnd
+        } else {
+            end = start.addingTimeInterval(0.5)
+        }
+        guard end <= now else { return nil }
+        let firstToken = date(row["completionStartTime"]) ?? start
+        let genStart = firstToken >= start && firstToken < end ? firstToken : start
+        let meta = row["metadata"] as? [String: Any] ?? [:]
+        let usage = meta["usage_object"] as? [String: Any] ?? [:]
+        let details = usage["prompt_tokens_details"] as? [String: Any] ?? [:]
+        let alias = (meta["user_api_key_alias"] as? String) ?? ""
+        let source = Config.sourceLabel(alias: alias, ua: userAgent(row))
+        let group = (row["model_group"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        let modelName = group
+            ?? (row["model"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+            ?? "unknown"
+        let stableId = "proxy:\(gateway):\(id)"
+        let req = Req(
+            start: start, end: end, genStart: genStart,
+            prompt: prompt, completion: completion,
+            cached: max(0, num(details["cached_tokens"])), spend: spend,
+            source: source, model: modelName,
+            session: sessionID(from: row, metadata: meta),
+            id: stableId,
+            costSource: parsedSpend.known ? .billed : .unknown,
+            spendKnown: parsedSpend.known,
+            gateway: gateway,
+            sourceRequestId: id)
+        return (id, req)
+    }
+
+    private func makeLedgerEvent(from req: Req, scopeKey: String = LiteLLMSource.activeScopeKey) -> LedgerEvent {
+        LedgerEvent(
+            id: req.id,
+            channel: "proxy",
+            gateway: req.gateway,
+            scopeKey: scopeKey,
+            source: req.source,
+            model: req.model,
+            start: req.start,
+            end: req.end,
+            genStart: req.genStart,
+            prompt: req.prompt,
+            completion: req.completion,
+            cached: req.cached,
+            spend: req.spendKnown ? req.spend : nil,
+            costSource: req.costSource,
+            sourceRequestId: req.sourceRequestId
+        )
+    }
+
+    private func ingest(_ rows: [[String: Any]], now: Date = Date(), epoch: Int? = nil) {
+        // Snapshot-scope race: a page fetched under a superseded endpoint/identity
+        // (ingestEpoch already bumped by resetForConfigChange) must never credit the
+        // new gateway's cache, history, or ledger.
+        guard epoch == nil || epoch == ingestEpoch else { return }
         for row in rows {
-            if Config.ProxyScope.stored == .mine {
-                if let uid = Config.scopedUserID {
-                    let rowUser = (row["user"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                    if rowUser != uid {
-                        continue
+            guard let parsed = parseRow(row, now: now, gateway: "primary") else { continue }
+            let id = parsed.id
+            let incoming = parsed.req
+            // Pages race: keep richer snapshots, and ALWAYS apply proxy spend corrections
+            // (both upward and downward) when spend or spendKnown changes on a non-stale row.
+            if let old = reqs[id] {
+                let isStale = incoming.end < old.end && incoming.total < old.total
+                if isStale { continue }
+                let spendChanged = abs(incoming.spend - old.spend) > 1e-12
+                    || incoming.spendKnown != old.spendKnown
+                    || incoming.costSource != old.costSource
+                let richer = incoming.end > old.end || incoming.total > old.total
+                let spendCorrection = incoming.end >= old.end && incoming.total >= old.total && spendChanged
+                if richer || spendCorrection {
+                    reqs[id] = incoming
+                    if old.end == newestEnd, incoming.end < old.end {
+                        newestEnd = reqs.values.lazy.map(\.end).max()
                     }
-                } else if let reqAlias = Config.scopedKeyAlias {
-                    let meta = row["metadata"] as? [String: Any] ?? [:]
-                    let rowAlias = (meta["user_api_key_alias"] as? String) ?? ""
-                    if rowAlias != reqAlias { continue }
+                    let dTokens = max(incoming.total - old.total, 0)
+                    let dSpend = incoming.spend - old.spend
+                    onCredit?(incoming, dTokens, dSpend, true)
+                    onLedgerEvent?(makeLedgerEvent(from: incoming))
                 }
-            }
-            guard let id = row["request_id"] as? String, !id.isEmpty,
-                  let start = date(row["startTime"]) else { continue }
-            let prompt = max(0, num(row["prompt_tokens"]))
-            let completion = max(0, num(row["completion_tokens"]))
-            let spend = num(row["spend"])
-            // Auth failures with no usage shouldn't count as requests.
-            if (row["status"] as? String) == "failure", prompt == 0, completion == 0, spend == 0 {
-                continue
-            }
-            let end: Date
-            if let reportedEnd = date(row["endTime"]), reportedEnd > start {
-                end = reportedEnd
-            } else {
-                end = start.addingTimeInterval(0.5)
-            }
-            guard end <= now else { continue }  // not completed at this clock reading
-            // A missing or invalid first-token timestamp cannot erase actual output.
-            // Fall back to the full request; keep valid short generation phases intact.
-            let firstToken = date(row["completionStartTime"]) ?? start
-            let genStart = firstToken >= start && firstToken < end ? firstToken : start
-            let meta = row["metadata"] as? [String: Any] ?? [:]
-            let usage = meta["usage_object"] as? [String: Any] ?? [:]
-            let details = usage["prompt_tokens_details"] as? [String: Any] ?? [:]
-            let alias = (meta["user_api_key_alias"] as? String) ?? ""
-            let source = Config.sourceLabel(alias: alias, ua: userAgent(row))
-            let group = (row["model_group"] as? String).flatMap { $0.isEmpty ? nil : $0 }
-            // Model grouping label: model_group when present, else the row's model; an
-            // empty/missing value lands in the shared "unknown" bucket so the Models
-            // section and the daily per-model history never show a blank row label.
-            let modelName = group
-                ?? (row["model"] as? String).flatMap { $0.isEmpty ? nil : $0 }
-                ?? "unknown"
-            let incoming = Req(
-                start: start, end: end, genStart: genStart,
-                prompt: prompt, completion: completion,
-                cached: max(0, num(details["cached_tokens"])), spend: spend,
-                source: source, model: modelName)
-            // Pages race: a slow deep page can carry a copy of a row the fast poll already
-            // recorded. Copies are identical today, but last-writer-wins would regress
-            // tokens for up to one deep-sweep cycle (~120s) if LiteLLM ever rewrites a
-            // row mid-flight. Keep the richer snapshot: a later endTime or more tokens
-            // wins; an older/smaller copy of the same request never does.
-            if let old = reqs[id], old.end >= incoming.end, old.total >= incoming.total {
-                // stale or equal copy — keep what we already have
-            } else if let old = reqs[id] {
-                // Richer re-snapshot of a row LiteLLM rewrote mid-flight: store it, and
-                // credit only the growth so bySource tracks the authoritative totals.
-                reqs[id] = incoming
-                if old.end == newestEnd, incoming.end < old.end {
-                    newestEnd = reqs.values.lazy.map(\.end).max()
-                }
-                onCredit?(incoming, max(incoming.total - old.total, 0), max(incoming.spend - old.spend, 0), true)
             } else {
                 reqs[id] = incoming
                 onCredit?(incoming, incoming.total, incoming.spend, false)
+                onLedgerEvent?(makeLedgerEvent(from: incoming))
             }
-            if end > (newestEnd ?? .distantPast) { newestEnd = end }
+            if incoming.end > (newestEnd ?? .distantPast) { newestEnd = incoming.end }
+        }
+    }
+
+    /// Reconciles a batch of historical scoped spend log rows for a single UTC day into UsageLedger.
+    /// Bounded, idempotent (no double credits), preserves existing HistoryStore totals, and fails closed in .mine.
+    @discardableResult
+    func reconcileBackfillRows(_ rows: [[String: Any]], dayUTC: String, totalPages: Int,
+                               maxPages: Int = LiteLLMSource.maxBackfillPagesPerDay,
+                               failedPages: Int = 0,
+                               ledger: UsageLedger,
+                               gateway: String = "primary",
+                               scope: Config.ProxyScope = Config.ProxyScope.stored,
+                               keyInfoResolved: Bool = Config.keyInfoResolved,
+                               scopedUserID: String? = Config.scopedUserID,
+                               scopedKeyAlias: String? = Config.scopedKeyAlias,
+                               now: Date = Date()) -> Int {
+        guard Self.canPollProxyLogs(scope: scope, keyInfoResolved: keyInfoResolved,
+                                    scopedUserID: scopedUserID, scopedKeyAlias: scopedKeyAlias) else {
+            return 0
+        }
+        let scopeKey: String = {
+            guard scope == .mine else { return "all" }
+            if let uid = scopedUserID, !uid.isEmpty { return "mine:u:" + UsageLedger.stableHash(uid) }
+            if let alias = scopedKeyAlias, !alias.isEmpty { return "mine:a:" + UsageLedger.stableHash(alias) }
+            return "mine:unresolved"
+        }()
+        var applied = 0
+        for row in rows {
+            guard let parsed = parseRow(row, now: now, gateway: gateway,
+                                        scope: scope, scopedUserID: scopedUserID, scopedKeyAlias: scopedKeyAlias) else { continue }
+            let ev = makeLedgerEvent(from: parsed.req, scopeKey: scopeKey)
+            switch ledger.upsert(ev) {
+            case .inserted, .updated: applied += 1
+            case .superseded, .unchanged: break
+            }
+        }
+        let complete = (failedPages == 0 && totalPages <= maxPages)
+        ledger.markDayBackfilled(dayUTC: dayUTC, gateway: gateway, scopeKey: scopeKey, complete: complete)
+        return applied
+    }
+
+    /// Bounded historical spend-log backfill for past UTC days (at most maxBackfillDays back,
+    /// maxBackfillDaysPerCycle per 60s tick, maxBackfillPagesPerDay per day). Fail-closed in .mine.
+    func backfillHistoryIfNeeded(ledger: UsageLedger, history: HistoryStore, now: Date = Date()) {
+        guard !Config.isCLIMode, Config.hasConfiguredProxy, !backfillBusy,
+              Date() >= Config.litellm429Until,
+              Self.canPollProxyLogs(),
+              let key = Config.apiKey() else { return }
+        let candidates = backfillCandidates(history: history, ledger: ledger,
+                                            scopeKey: Self.activeScopeKey, now: now)
+        guard !candidates.isEmpty else { return }
+        backfillBusy = true
+        backfillDayQueue(candidates, index: 0, key: key, ledger: ledger)
+    }
+
+    /// Days (newest first) eligible for historical backfill this cycle: the day carries
+    /// credited history, the ledger day is not fully reconciled, and the per-day retry
+    /// budget is not spent. The retry budget keeps a day whose pagination exceeds
+    /// maxBackfillPagesPerDay — which can never complete — from re-fetching the same
+    /// bounded page window every cycle forever, or from pinning both schedule slots and
+    /// starving the older days behind it.
+    func backfillCandidates(history: HistoryStore, ledger: UsageLedger, scopeKey: String, now: Date) -> [String] {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "UTC")!
+        let today = cal.startOfDay(for: now)
+        var candidates: [String] = []
+        for offset in 1...Self.maxBackfillDays {
+            guard let dayDate = cal.date(byAdding: .day, value: -offset, to: today) else { continue }
+            let dayStr = HistoryStore.dayKey.string(from: dayDate)
+            if let rec = history.days[dayStr], (rec.tokens > 0 || rec.spend > 0),
+               (backfillDayAttempts[dayStr] ?? 0) < Self.maxBackfillAttemptsPerDay,
+               !ledger.isDayBackfillComplete(dayUTC: dayStr, gateway: "primary", scopeKey: scopeKey) {
+                candidates.append(dayStr)
+                if candidates.count >= Self.maxBackfillDaysPerCycle { break }
+            }
+        }
+        return candidates
+    }
+
+    private func backfillDayQueue(_ days: [String], index: Int, key: String, ledger: UsageLedger) {
+        guard index < days.count else { backfillBusy = false; return }
+        let dayStr = days[index]
+        backfillDayAttempts[dayStr, default: 0] += 1
+        guard let startDate = HistoryStore.dayKey.date(from: dayStr) else {
+            backfillDayQueue(days, index: index + 1, key: key, ledger: ledger)
+            return
+        }
+        // Full UTC day: rows landing in the final second must reach the ledger; an
+        // overlap with the next day's pass is harmless (stable-ID dedup in the ledger).
+        let endDate = startDate.addingTimeInterval(86400)
+        let epoch = ingestEpoch
+        fetchOne(page: 1, from: startDate, to: endDate, key: key, timeout: 45, useFastSession: false) { [weak self] res in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                switch res {
+                case .failure:
+                    self.backfillBusy = false
+                case .success(let (obj, rows1)):
+                    // Superseded mid-queue by a config switch: drop this day entirely
+                    // (the next tick reschedules it under the new endpoint/identity —
+                    // reconciling would otherwise write the old gateway's rows into the
+                    // new gateway's ledger scope).
+                    guard epoch == self.ingestEpoch else { self.backfillBusy = false; return }
+                    let tpRaw = obj["total_pages"]
+                    let tpVal = (tpRaw as? NSNumber)?.doubleValue
+                        ?? (tpRaw as? String).flatMap(Double.init) ?? 1
+                    let totalPages = max(1, Int(min(max(tpVal.isFinite ? tpVal : 0, 0), 10_000)))
+                    let cap = min(totalPages, Self.maxBackfillPagesPerDay)
+                    if cap <= 1 {
+                        self.reconcileBackfillRows(rows1, dayUTC: dayStr, totalPages: totalPages,
+                                                   maxPages: Self.maxBackfillPagesPerDay, failedPages: 0,
+                                                   ledger: ledger)
+                        self.backfillDayQueue(days, index: index + 1, key: key, ledger: ledger)
+                        return
+                    }
+                    var allRows = rows1
+                    var failed = 0
+                    let group = DispatchGroup()
+                    let lock = NSLock()
+                    for p in 2...cap {
+                        group.enter()
+                        self.fetchOne(page: p, from: startDate, to: endDate, key: key, timeout: 45, useFastSession: false) { r in
+                            lock.lock()
+                            switch r {
+                            case .success(let (_, r2)): allRows.append(contentsOf: r2)
+                            case .failure: failed += 1
+                            }
+                            lock.unlock()
+                            group.leave()
+                        }
+                    }
+                    group.notify(queue: .main) {
+                        guard epoch == self.ingestEpoch else { self.backfillBusy = false; return }
+                        self.reconcileBackfillRows(allRows, dayUTC: dayStr, totalPages: totalPages,
+                                                   maxPages: Self.maxBackfillPagesPerDay, failedPages: failed,
+                                                   ledger: ledger)
+                        self.backfillDayQueue(days, index: index + 1, key: key, ledger: ledger)
+                    }
+                }
+            }
         }
     }
 
@@ -2147,6 +3217,7 @@ final class AntigravitySource {
     /// persist re-credits the batch on the next launch — accepted (one duplicate
     /// batch) over losing history.
     var onCredit: ((Req, Double, Double, Bool) -> Void)?
+    var onLedgerEvent: ((LedgerEvent) -> Void)?
 
     /// Queue-confined: dbFileName -> max step idx credited (or decided-skipped).
     private var watermark: [String: Int64] = [:]
@@ -2273,15 +3344,23 @@ final class AntigravitySource {
                     self.queue.async { [weak self] in self?.persistWatermark() }
                 }
             }
+            let makeEvent: (Req) -> LedgerEvent = { r in
+                LedgerEvent(id: r.id, channel: "antigravity", gateway: "local", scopeKey: "all",
+                            source: r.source, model: r.model, start: r.start, end: r.end, genStart: r.genStart,
+                            prompt: r.prompt, completion: r.completion, cached: r.cached,
+                            spend: nil, costSource: .local, sourceRequestId: r.sourceRequestId)
+            }
             for r in seededReqs {
                 self.reqs.append(r)
                 if r.end > (self.newestEnd ?? .distantPast) { self.newestEnd = r.end }
+                self.onLedgerEvent?(makeEvent(r))
             }
             for r in freshReqs {
                 self.reqs.append(r)
                 self.stepCount += 1
                 if r.end > (self.newestEnd ?? .distantPast) { self.newestEnd = r.end }
                 self.onCredit?(r, r.total, 0, false)
+                self.onLedgerEvent?(makeEvent(r))
             }
             self.lastScan = Date()
             self.lastIssue = failed > 0 ? "\(failed) conversation DB(s) unreadable this scan" : nil
@@ -2404,7 +3483,9 @@ final class AntigravitySource {
             let start = Date(timeIntervalSince1970: s.start)
             let req = Req(start: start, end: start.addingTimeInterval(s.end - s.start), genStart: start,
                           prompt: s.prompt, completion: s.completion, cached: s.cached, spend: 0,
-                          source: Self.sourceName, model: model)
+                          source: Self.sourceName, model: model,
+                          id: "antigravity:\(UsageLedger.stableHash(name)):\(s.idx)",
+                          costSource: .local, spendKnown: false, gateway: "local")
             if s.idx <= from { seededReqs.append(req) } else { freshReqs.append(req) }
         }
         return .ok(reqs: freshReqs, seeded: seededReqs, maxIdx: maxIdx)
@@ -2645,6 +3726,7 @@ final class LocalAgentsSource {
     /// (local usage is not billed through the proxy) and resnapshot is always false —
     /// the persisted watermark below is this stream's dedup mechanism.
     var onCredit: ((Req, Double, Double, Bool) -> Void)?
+    var onLedgerEvent: ((LedgerEvent) -> Void)?
 
     /// CLI modes must not persist state: an uncredited scan that advanced the on-disk
     /// watermark would hide real usage from the live app.
@@ -2757,6 +3839,16 @@ final class LocalAgentsSource {
                 self.stepCount += 1
                 if r.end > (self.newestEnd ?? .distantPast) { self.newestEnd = r.end }
                 self.onCredit?(r, r.total, 0, false)
+                let channel: String = {
+                    if r.source == Self.factorySourceName { return "factory_direct" }
+                    if r.source == Self.codexSourceName { return "codex" }
+                    return "claude_code"
+                }()
+                self.onLedgerEvent?(LedgerEvent(
+                    id: r.id, channel: channel, gateway: "local", scopeKey: "all",
+                    source: r.source, model: r.model, start: r.start, end: r.end, genStart: r.genStart,
+                    prompt: r.prompt, completion: r.completion, cached: r.cached,
+                    spend: nil, costSource: .local, sourceRequestId: r.sourceRequestId))
             }
             self.lastScan = Date()
             self.lastIssue = failed > 0 ? "\(failed) local source file(s) unreadable this scan" : nil
@@ -2844,10 +3936,14 @@ final class LocalAgentsSource {
                     let span = isInitial && end.timeIntervalSince(ctime) > 60
                         ? min(6 * 3600, end.timeIntervalSince(ctime)) : 1
                     let start = end.addingTimeInterval(-span)
+                    let prevTotal = Int64((prev[0] + prev[2]).rounded())
+                    let curTotal = Int64((totalPrompt + totalComp).rounded())
+                    let stableId = "factory:\(UsageLedger.stableHash(dirName + "/" + file)):\(UsageLedger.stableHash(modelKey)):\(prevTotal):\(curTotal)"
                     fresh.append(Req(start: start, end: end, genStart: start,
                                      prompt: dp, completion: dcomp, cached: dc, spend: 0,
                                      source: Self.factorySourceName,
-                                     model: customModelNames[modelKey] ?? modelKey))
+                                     model: customModelNames[modelKey] ?? modelKey,
+                                     id: stableId, costSource: .local, spendKnown: false, gateway: "local"))
                 }
             }
         }
@@ -3015,10 +4111,12 @@ final class LocalAgentsSource {
                         watermark[rKey] = [prevIO[0] + promptTok, prevIO[1], prevIO[2] + compTok]
                     }
                 }
+                let codexStableId = "codex:\(UsageLedger.stableHash(id)):\(Int64(prev.rounded())):\(Int64(tokens.rounded()))"
                 batch.reqs.append(Req(start: start, end: end, genStart: start,
                                       prompt: promptTok, completion: compTok, cached: cachedTok, spend: 0,
                                       source: Self.codexSourceName,
-                                      model: model.isEmpty ? "codex" : model))
+                                      model: model.isEmpty ? "codex" : model,
+                                      id: codexStableId, costSource: .local, spendKnown: false, gateway: "local"))
             } else if rc == SQLITE_DONE {
                 break
             } else {
@@ -3103,7 +4201,7 @@ final class LocalAgentsSource {
                         let lineData = Data(carry[startIdx..<nl])
                         consumed += Int64(nl - startIdx + 1)
                         startIdx = carry.index(after: nl)
-                        creditClaudeLine(lineData, mtime: mtime, now: now, into: &batch)
+                        creditClaudeLine(lineData, relPath: rel, lineEndOffset: offset + consumed, mtime: mtime, now: now, into: &batch)
                     }
                     if startIdx > carry.startIndex {
                         carry.removeSubrange(carry.startIndex..<startIdx)
@@ -3116,7 +4214,8 @@ final class LocalAgentsSource {
         return batch
     }
 
-    private func creditClaudeLine(_ lineData: Data, mtime: Date, now: Date, into batch: inout ScanBatch) {
+    private func creditClaudeLine(_ lineData: Data, relPath: String = "", lineEndOffset: Int64 = 0,
+                                  mtime: Date, now: Date, into batch: inout ScanBatch) {
         guard let obj = (try? JSONSerialization.jsonObject(with: lineData)) as? [String: Any],
               (obj["type"] as? String) == "assistant",
               let msg = obj["message"] as? [String: Any],
@@ -3136,10 +4235,16 @@ final class LocalAgentsSource {
         }
         guard now.timeIntervalSince(end) <= Self.retain else { return }
         let start = end.addingTimeInterval(-1)
+        let reqId = (obj["requestId"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        let msgId = (msg["id"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        let stableId = msgId.map { "claude:msg:\($0)" }
+            ?? "claude:\(UsageLedger.stableHash(relPath)):\(lineEndOffset)"
         batch.reqs.append(Req(start: start, end: end, genStart: start,
                               prompt: prompt, completion: out, cached: cr, spend: 0,
                               source: Self.claudeSourceName,
-                              model: model.isEmpty ? "claude" : model))
+                              model: model.isEmpty ? "claude" : model,
+                              id: stableId, costSource: .local, spendKnown: false, gateway: "local",
+                              sourceRequestId: reqId ?? msgId))
     }
 
     // --- shared helpers ----------------------------------------------------------
@@ -3589,7 +4694,7 @@ final class HistoryStore {
 
     func fetchIfNeeded() {
         guard mergeDone else { return }   // applyLoaded() re-issues it after the merge
-        if Config.ProxyScope.stored == .mine && !Config.keyInfoResolved { return }
+        if !LiteLLMSource.canPollDailyActivity() { return }
         guard Date().timeIntervalSince(lastFetched ?? .distantPast) > Config.historyFetchInterval else { return }
         fetch()
     }
@@ -3605,7 +4710,9 @@ final class HistoryStore {
     private let maxFirstRunPages = 40
 
     func fetch() {
-        guard Config.hasConfiguredProxy, !busy, let key = Config.apiKey() else { return }
+        // Durable 429 deadline: a rate-limited proxy also holds the daily-history
+        // surface (the 5-min poller and forced refreshes alike) until the window lapses.
+        guard Config.hasConfiguredProxy, LiteLLMSource.canPollDailyActivity(), Date() >= Config.litellm429Until, !busy, let key = Config.apiKey() else { return }
         busy = true
         let firstRun = days.isEmpty && !firstRunPaged
         fetchHistoryPage(1, key: key) { [weak self] res in
@@ -3704,8 +4811,18 @@ final class HistoryStore {
         session.dataTask(with: r) { [weak self] data, resp, err in
             let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
             if code == 401 || code == 403 { Config.invalidateKeyCache() }
+            if code == 429 { Config.note429(resp) }
             guard err == nil, code == 200, let data else {
-                done(.failure(HistoryFailure(message: err?.localizedDescription ?? "history HTTP \(code)")))
+                let message: String
+                if code == 429, err == nil {
+                    let wait = min(120, max(2, Config.parseRetryAfter(
+                        (resp as? HTTPURLResponse)?.value(forHTTPHeaderField: "Retry-After"),
+                        now: Date()) ?? 10))
+                    message = "rate limited (HTTP 429) — backing off \(Int(wait))s"
+                } else {
+                    message = err?.localizedDescription ?? "history HTTP \(code)"
+                }
+                done(.failure(HistoryFailure(message: message)))
                 return
             }
             // Byte-identical page: skip the re-decode AND the re-merge; the caller still
@@ -3804,7 +4921,10 @@ final class HistoryStore {
     }
 
     private func fetchDay(_ day: String, allowZeroOverwrite: Bool = false) {
-        guard let key = Config.apiKey() else { return }
+        // Backfill/verify bursts can be up to 30 requests per cycle — exactly the pattern
+        // that must stop when the proxy answers 429. Gate on the shared deadline and
+        // stamp it here too so a day-429 renews every surface's quiet period.
+        guard LiteLLMSource.canPollDailyActivity(), let key = Config.apiKey(), Date() >= Config.litellm429Until else { return }
         var comps = URLComponents(string: Config.baseURL + "/user/daily/activity")
         var items = [
             URLQueryItem(name: "start_date", value: day),
@@ -3820,6 +4940,7 @@ final class HistoryStore {
         session.dataTask(with: r) { data, resp, err in
             DispatchQueue.main.async {
                 let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+                if code == 429 { Config.note429(resp) }
                 guard err == nil, code == 200, let data,
                       let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                       let results = obj["results"] as? [[String: Any]] else { return }
@@ -4020,22 +5141,31 @@ final class HistoryStore {
 
     /// Shared bySource fold for both credit paths: length-capped label, additive
     /// SourceTotals, top-8 cap re-applied.
-    private func foldSource(_ r: Req, _ tokens: Double, _ spend: Double, into rec: inout DayRec) {
+    private func foldSource(_ r: Req, _ tokens: Double, _ spend: Double, into rec: inout DayRec, allowNegativeSpend: Bool = false) {
         var by = rec.bySource ?? [:]
         let name = String(r.source.prefix(Config.maxSourceLabelChars))
         let cur = by[name] ?? SourceTotals()
-        by[name] = SourceTotals(t: cur.t + max(tokens, 0), s: cur.s + max(spend, 0))
+        let nextSpend = allowNegativeSpend ? max(0, cur.s + spend) : (cur.s + max(spend, 0))
+        by[name] = SourceTotals(t: cur.t + max(tokens, 0), s: nextSpend)
         rec.bySource = Self.capBySource(by)
     }
 
     private func creditNow(_ r: Req, _ tokens: Double, _ spend: Double, resnapshot: Bool) {
-        guard tokens.isFinite, spend.isFinite, tokens > 0 || spend > 0 else { return }
+        guard tokens.isFinite, spend.isFinite, tokens > 0 || (resnapshot ? abs(spend) > 1e-12 : spend > 0) else { return }
         let key = Self.dayKey.string(from: r.start)
         var rec = days[key] ?? DayRec()
         if let mark = rec.creditedWatermark.flatMap(Self.watermarkDate), r.start <= mark, !resnapshot {
             return   // already credited in a previous run
         }
-        foldSource(r, tokens, spend, into: &rec)
+        foldSource(r, tokens, spend, into: &rec, allowNegativeSpend: resnapshot)
+        if resnapshot && spend < 0 {
+            if let idx = rec.models.firstIndex(where: { $0.name == (r.model.isEmpty ? "unknown" : r.model) }) {
+                rec.models[idx].spend = max(0, rec.models[idx].spend + spend)
+            }
+            if rec.spend > 0 {
+                rec.spend = max(0, rec.spend + spend)
+            }
+        }
         if let mark = rec.creditedWatermark.flatMap(Self.watermarkDate), mark > r.start {
             // keep the later watermark; this fold must not lower it
         } else {
@@ -4444,9 +5574,12 @@ final class HistoryStore {
         }
         let modelCols = modelSpend.isEmpty ? [String]() :
             Array(modelSpend.sorted { $0.value > $1.value }.prefix(8).map(\.key).sorted())
+        // Privacy mode: header/comment labels mask, but per-column values stay keyed by
+        // the real model names so the numbers still line up with the history store.
+        let headerCols = Privacy.enabled ? modelCols.map { Privacy.label(.model, $0) } : modelCols
         let hasLocal = days.values.contains { $0.localTokens > 0 }
         var header = "date,tokens,completion,spend,requests" + (hasLocal ? ",local_tokens" : "")
-        for m in modelCols { header += "," + csvField(m + " spend") }
+        for m in headerCols { header += "," + csvField(m + " spend") }
         var lines = [
             "# TokenBurn daily history CSV. UTF-8 with BOM; RFC-4180 quoting; one row per UTC day, oldest first.",
             "# Columns: " + header
@@ -4833,9 +5966,10 @@ private enum TB {
         }
         window?.orderFrontRegardless()
         window?.makeKeyAndOrderFront(nil)
-        DispatchQueue.main.async {
+        DispatchQueue.main.async { [weak window] in
+            guard let window, window.isVisible, !window.isMiniaturized else { return }
             if #available(macOS 14.0, *) { NSApp.activate() }
-            window?.makeKeyAndOrderFront(nil)
+            window.makeKeyAndOrderFront(nil)
         }
     }
     static func micro(_ text: String) -> NSTextField {
@@ -7320,6 +8454,7 @@ final class PopoverController: NSObject, NSPopoverDelegate {
         app?.popoverOpen = false
         removeMonitors()
         app?.updateUITimerLeeway()
+        app?.island.resumeFromExclusiveSurface()   // popover gone → island (if enabled) returns
     }
 
     private func installMonitors() {
@@ -7435,7 +8570,16 @@ struct TeamPolicy: Codable {
 final class WorkspaceInsights {
     private(set) var options: InsightOptions?
     static var root: URL { SubscriptionLedger.supportDirURL }
+    struct GatewaySnapshot {
+        let name: String
+        let url: String
+        var status: String
+        var spend: Double?
+        var maxBudget: Double?
+        var ok: Bool
+    }
     var gateways: [String:String] = [:]
+    var gatewaySnapshots: [String:GatewaySnapshot] = [:]
     var team: [String:String] = [:]
     var status = ""
     private var lastRun = Date.distantPast
@@ -7477,6 +8621,7 @@ final class WorkspaceInsights {
         busy = true
         lastRun = now
         gateways = [:]
+        gatewaySnapshots = [:]
         if online {
             let cfg = URLSessionConfiguration.ephemeral
             cfg.timeoutIntervalForRequest = 8
@@ -7488,12 +8633,18 @@ final class WorkspaceInsights {
             }
             for gate in (opt.gateways ?? []).prefix(12) {
                 if gateways[gate.name] == nil { gateways[gate.name] = "Checking…" }
+                gatewaySnapshots[gate.name] = GatewaySnapshot(name: gate.name, url: gate.url, status: "Checking…", spend: nil, maxBudget: nil, ok: false)
+                // Gateway credential isolation: ONLY read the gateway's own TOKENBURN_GATEWAY_*
+                // variable from environment or .env — never fall back to the primary LITELLM_API_KEY.
+                let gateKey = gate.keyVariable.hasPrefix("TOKENBURN_GATEWAY_")
+                    ? (ProcessInfo.processInfo.environment[gate.keyVariable] ?? Config.envValue([gate.keyVariable], from: Config.envFile))
+                    : nil
                 guard let address = URL(string:gate.url), address.host != nil, address.user == nil,
                       address.password == nil, address.query == nil, address.fragment == nil,
                       address.scheme == "https" || (address.scheme == "http" && (address.host == "127.0.0.1" || address.host == "localhost")),
-                      let key = ProcessInfo.processInfo.environment[gate.keyVariable] ?? Config.keyFromFile(Config.envFile), !key.isEmpty,
-                      gate.keyVariable.hasPrefix("TOKENBURN_GATEWAY_") else {
+                      let key = gateKey, !key.isEmpty else {
                     gateways[gate.name] = "Unavailable · check URL and key variable"
+                    gatewaySnapshots[gate.name] = GatewaySnapshot(name: gate.name, url: gate.url, status: "Unavailable · check URL and key variable", spend: nil, maxBudget: nil, ok: false)
                     continue
                 }
                 var req = URLRequest(url:address.appendingPathComponent("key/info"))
@@ -7502,13 +8653,20 @@ final class WorkspaceInsights {
                 session.dataTask(with:req) { data,response,_ in
                     guard (response as? HTTPURLResponse)?.statusCode == 200, let data,
                           let json = try? JSONSerialization.jsonObject(with:data) as? [String:Any] else {
-                        DispatchQueue.main.async { self.gateways[gate.name] = "Unavailable · check URL and key variable" }
+                        DispatchQueue.main.async {
+                            self.gateways[gate.name] = "Unavailable · check URL and key variable"
+                            self.gatewaySnapshots[gate.name] = GatewaySnapshot(name: gate.name, url: gate.url, status: "Unavailable · check URL and key variable", spend: nil, maxBudget: nil, ok: false)
+                        }
                         return
                     }
                     let info = json["info"] as? [String:Any] ?? json
                     guard let amount = numVal(info["spend"]) else { return }
-                    let label = String(format:"$%.2f", amount) + (numVal(info["max_budget"]).map { String(format:" of $%.2f", $0) } ?? "")
-                    DispatchQueue.main.async { self.gateways[gate.name] = label }
+                    let maxB = numVal(info["max_budget"])
+                    let label = String(format:"$%.2f", amount) + (maxB.map { String(format:" of $%.2f", $0) } ?? "")
+                    DispatchQueue.main.async {
+                        self.gateways[gate.name] = label
+                        self.gatewaySnapshots[gate.name] = GatewaySnapshot(name: gate.name, url: gate.url, status: label, spend: amount, maxBudget: maxB, ok: true)
+                    }
                 }.resume()
             }
             session.finishTasksAndInvalidate()
@@ -7602,6 +8760,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let antigravity = AntigravitySource()
     let localAgents = LocalAgentsSource()
     let history: HistoryStore
+    let ledger: UsageLedger
     let notifications = SpikeNotifier()
     /// Dark obsidian popover shown from the status item (v2.0 — replaces the v1 NSMenu).
     lazy var popoverController = PopoverController(app: self)
@@ -7614,6 +8773,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if popoverOpen { litellm.wakeFastPoll() }
         }
     }
+    /// True from the moment a dashboard open/refocus is requested until its window is
+    /// actually on screen (or the 2s bind timeout gives up). While set, a late
+    /// popover-close callback (async NSPopover close animation) must not hand the screen
+    /// back to the island that the incoming dashboard is about to own.
+    var dashboardOpenPending = false
     private var lastToolTip = ""
     private var lastAXValue = ""
     /// Convenience accessor for QA fixtures.
@@ -7669,9 +8833,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     })
 
-    init(history: HistoryStore = HistoryStore()) {
+    init(history: HistoryStore = HistoryStore(), ledger: UsageLedger = UsageLedger()) {
         self.history = history
+        self.ledger = ledger
         super.init()
+        litellm.onLedgerEvent = { [weak ledger] ev in ledger?.upsert(ev) }
+        antigravity.onLedgerEvent = { [weak ledger] ev in ledger?.upsert(ev) }
+        localAgents.onLedgerEvent = { [weak ledger] ev in ledger?.upsert(ev) }
         if Config.isCLIMode {
             item.isVisible = false
         }
@@ -7757,6 +8925,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate(ignoringOtherApps: true)
         if let existing = prefsEditor {
             existing.bringToFront()
+            return
+        }
+        // Reentry: a Dock click or relaunch while the dashboard is open (e.g. it was
+        // minimized) must restore that dashboard, not spawn the island or popover over it.
+        if dashboardWindow.isOpen {
+            dashboardWindow.restoreFromDock()
             return
         }
         if island.enabled {
@@ -7875,6 +9049,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         dashboard.prefsHandler = { [weak self] tab in
             DispatchQueue.main.async { self?.openPreferences(initialTab: tab) }
         }
+        dashboard.privacyHandler = { [weak self] on in
+            DispatchQueue.main.async {
+                Privacy.set(on)
+                // Re-mask every live native surface; the dashboard page picks the new
+                // state up on its next 3s poll (its own toggle blurs stale labels
+                // meanwhile so no real name ever flashes).
+                self?.lastStatusTitle = ""
+                self?.popoverController.rebuildContent()
+                self?.island.sync()
+                self?.dashboardWindow.reloadIfOpen()
+                self?.refresh()
+            }
+        }
         dashboard.detailProvider = { [weak self] kind, name, reply in
             DispatchQueue.main.async {
                 reply(self?.dashboardDetailJSON(kind: kind, name: name) ?? "{}")
@@ -7885,10 +9072,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         dashboardWindow.onClose = { [weak self] in
             guard let self else { return }
-            if self.island.enabled {
-                self.island.sync()
-            } else {
-                self.item.isVisible = true
+            self.resumeSurfacesAfterDashboardGone()
+        }
+        dashboardWindow.onMinimize = { [weak self] in
+            DispatchQueue.main.async { self?.resumeSurfacesAfterDashboardGone() }
+        }
+        dashboardWindow.onRestore = { [weak self] in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.closePopover()
+                self.island.suspendForExclusiveSurface()
+                self.syncStatusItemVisibility()
             }
         }
         island.sync()
@@ -7902,6 +9096,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let self else { return }
             self.history.fetchIfNeeded()
             self.history.accrueModels(from: self.litellm)
+            self.litellm.backfillHistoryIfNeeded(ledger: self.ledger, history: self.history)
             self.antigravity.scanIfNeeded()
         }
         RunLoop.main.add(t3, forMode: .common)
@@ -8116,9 +9311,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let directEst = models.reduce(0.0) { acc, m in
             acc + DashboardServer.estimateDirectPrice(model: m.name, tokens: m.tokens, actualSpend: m.spend)
         }
+        // Privacy mode: display names mask after pricing math (which needs the real
+        // model id), so the estimate stays exact while every shown label is generic.
+        let shownModels: [HistoryStore.ModelTotal] = Privacy.enabled
+            ? models.map { HistoryStore.ModelTotal(name: Privacy.label(.model, $0.name), tokens: $0.tokens, spend: $0.spend) }
+            : models
         let estSavings = max(0.0, directEst - chart.rangeSpend)
         return PopoverDisplay(
-            flowApp: liveApp, flowModel: liveApp == nil ? nil : models.first?.name,
+            flowApp: liveApp, flowModel: liveApp == nil ? nil : shownModels.first?.name,
             rateText: ratePillText(rates),
             rateTooltip: "TokenBurn · LiteLLM output tok/s",
             period: summarySpan,
@@ -8127,18 +9327,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             metrics: metrics,
             chart: chart,
             rangeText: chart.summary.components(separatedBy: " · ").first ?? chart.summary,
-            detailText: rightParts.joined(separator: " · "),
-            models: models,
+            detailText: Privacy.redact(rightParts.joined(separator: " · ")),
+            models: shownModels,
             openApps: openSnap,
-            statusText: statusStripText(window),
+            statusText: Privacy.redact(statusStripText(window)),
             statusState: statusState(window),
             statusTooltip: statusTooltip(window, rates),
             spikeAlertsOn: Config.defaults.object(forKey: Config.spikeAlertsKey) == nil
                 || Config.defaults.bool(forKey: Config.spikeAlertsKey),
             launchAtLogin: SMAppService.mainApp.status == .enabled,
-            warningDeep: litellm.deepIssue,
-            warningBase: Config.baseURLWarning,
-            keyBudget: litellm.keyInfo,
+            warningDeep: litellm.deepIssue.map { Privacy.redact($0) },
+            warningBase: Config.baseURLWarning.map { Privacy.redact($0) },
+            keyBudget: litellm.keyInfo.map { info in
+                guard Privacy.enabled else { return info }
+                var kb = info
+                kb.teamId = kb.teamId.map { Privacy.label(.team, $0) }
+                kb.modelSpend = Dictionary(uniqueKeysWithValues: kb.modelSpend.map { (Privacy.label(.model, $0.key), $0.value) })
+                kb.modelMaxBudget = Dictionary(uniqueKeysWithValues: kb.modelMaxBudget.map { (Privacy.label(.model, $0.key), $0.value) })
+                return kb
+            },
             liveRPM: rates.totals.all.requests / window.span * 60,
             liveTPM: rates.totals.all.tokens / window.span * 60,
             subscriptionBudget: subSummary,
@@ -8169,7 +9376,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             parts.append("\(bigFmt(chart.rangeReqs)) reqs")
         }
         if let top = history.sourceLines(summarySpan).first(where: { $0.name != "other" }) {
-            parts.append("top: \(top.name)")
+            // Registering first lets detailText's redact swap any cached occurrence.
+            parts.append("top: \(Privacy.label(.app, top.name))")
         }
         let text = parts.joined(separator: " · ")
         summaryDetailCache = (history.historyRevision, summarySpan, text)
@@ -8324,7 +9532,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 if let t = rates.totals.groups[name] { liveTokens += t.tokens; liveOut += t.completion; liveSpend += t.spend }
                 if let st = rec?.bySource?[name] { todayTokens += st.t; todaySpend += st.s }
             }
-            out.append(["name": spec.name,
+            out.append(["name": Privacy.label(.app, spec.name),
                         "bundleID": spec.bundleID,
                         "running": isRunning,
                         "streaming": liveTokens / window.span > 0,
@@ -8333,7 +9541,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         "todayTokens": todayTokens,
                         "todaySpend": todaySpend,
                         "trackingMode": spec.mode,
-                        "linked": Array(spec.linked)])
+                        "linked": spec.linked.map { Privacy.label(.app, $0) }])
             linked.formUnion(spec.linked)
         }
         // Streaming sources with no dedicated app row (local gateways, CLI clients):
@@ -8341,7 +9549,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         for (name, totals) in rates.totals.groups.sorted(by: { $0.value.tokens > $1.value.tokens }) {
             guard totals.tokens > 0, !linked.contains(name) else { continue }
             let st = rec?.bySource?[name]
-            out.append(["name": name,
+            out.append(["name": Privacy.label(.app, name),
                         "running": false,
                         "streaming": true,
                         "tokPerSec": totals.completion / window.span,
@@ -8349,7 +9557,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         "todayTokens": st?.t ?? 0,
                         "todaySpend": st?.s ?? 0,
                         "trackingMode": "proxy",
-                        "linked": [name]])
+                        "linked": [Privacy.label(.app, name)]])
             linked.insert(name)
         }
         return out
@@ -8559,13 +9767,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let host = URLComponents(string: Config.baseURL)?.host ?? Config.baseURL
             let secs = litellm.secondsToNextAttempt(at: window.now)
             if litellm.isFastPollInFlight || secs <= 0 {
-                return "Reconnecting to \(host)…"
+                return "Reconnecting to \(Privacy.host(host))…"
             }
-            return "Reconnecting to \(host) · retry in \(secs)s"
+            return "Reconnecting to \(Privacy.host(host)) · retry in \(secs)s"
         }
         let pollAge = litellm.lastSuccess.map { max(0, Int(window.now.timeIntervalSince($0))) }
         if let error {
-            return "⚠︎ \(error)" + (pollAge.map { " · last good poll \($0)s ago" } ?? "")
+            return "⚠︎ \(Privacy.errorText(error))" + (pollAge.map { " · last good poll \($0)s ago" } ?? "")
         }
         if let recovered = litellm.recoveredAt, window.now.timeIntervalSince(recovered) < Config.recoveryNote {
             return "Reconnected ✓"
@@ -8574,7 +9782,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if isOffline(at: window.now) { return "⚠︎ waiting for proxy · last good poll \(pollAge)s ago" }
         if withHost {
             let host = URLComponents(string: Config.baseURL)?.host ?? "?"
-            return "LiteLLM · \(host) · polled \(pollAge)s ago"
+            return "LiteLLM · \(Privacy.host(host)) · polled \(pollAge)s ago"
         }
         return "LiteLLM · polled \(pollAge)s ago"
     }
@@ -8606,13 +9814,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let locals = rates.totals.groups.keys.filter { localNames.contains($0) }.sorted()
         if isLocalOnlyMode {
             var text = "Local-only mode (Antigravity, Claude Code, Codex, Factory)"
-            if !locals.isEmpty { text += " · streaming: " + locals.joined(separator: ", ") }
+            if !locals.isEmpty { text += " · streaming: " + locals.map { Privacy.label(.app, $0) }.joined(separator: ", ") }
             return text
         }
-        var text = "LiteLLM · \(Config.baseURL)"
-        if let err = litellm.lastError { text += " (\(err))" }
+        var text = "LiteLLM · \(Privacy.redact(Config.baseURL))"
+        if let err = litellm.lastError { text += " (\(Privacy.errorText(err)))" }
         if !locals.isEmpty {
-            text += " · local: " + locals.joined(separator: ", ")
+            text += " · local: " + locals.map { Privacy.label(.app, $0) }.joined(separator: ", ")
         }
         return text
     }
@@ -8679,32 +9887,53 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func openDashboardDetail(kind focusKind: String?, name focusName: String?) {
+        // Hand off exclusively: from this moment a late popover-close callback must not
+        // resurface the island that the dashboard is about to own.
+        dashboardOpenPending = true
         closePopover()
         island.suspendForExclusiveSurface()
+        // The dashboard owns the screen: the pill stands down until it closes or
+        // minimizes (see syncStatusItemVisibility).
+        syncStatusItemVisibility()
         let showTarget: (URL) -> Void = { [weak self] baseURL in
             guard let self else { return }
-            var targetURL = baseURL
-            if let kind = focusKind, let name = focusName,
-               let ek = kind.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
-               let en = name.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
-               let focused = URL(string: baseURL.absoluteString + (baseURL.query == nil ? "?" : "&") + "focusKind=\(ek)&focusName=\(en)") {
-                targetURL = focused
-            }
-            self.dashboardWindow.show(url: targetURL)
+            self.dashboardOpenPending = false
+            self.dashboardWindow.show(url: DashboardServer.focusURL(base: baseURL, focusKind: focusKind, focusName: focusName))
         }
         if let url = dashboard.url {
             showTarget(url)
             return
         }
         dashboard.start(onReady: { url in showTarget(url) })
-        // If nothing binds within 2s, surface it instead of a silent no-op.
+        // If nothing binds within 2s, surface it instead of a silent no-op — and hand the
+        // screen back to the pill/island, which the start just suspended.
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
             guard let self, self.dashboard.url == nil else { return }
             let a = NSAlert()
             a.messageText = "Dashboard did not start"
             a.informativeText = "TokenBurn could not bind a local port for the dashboard."
             a.runModal()
+            // The server may have bound while the alert was up (main-queue onReady runs
+            // during the modal loop); never yank surfaces from under a live dashboard.
+            guard self.dashboard.url == nil else { return }
+            self.dashboardOpenPending = false
+            self.resumeSurfacesAfterDashboardGone()
         }
+    }
+
+    /// Reconciles status-item visibility with the current exclusive owner: an on-screen
+    /// dashboard window or a visible Dynamic Island hides the pill; anything else
+    /// (closed/minimized dashboard, disabled island) brings it back.
+    func syncStatusItemVisibility() {
+        item.isVisible = !dashboardWindow.isOnScreen && !island.isVisible
+    }
+
+    /// The dashboard window went away on its own (user X, minimize, failed start): the
+    /// pill returns immediately and the island — when enabled — resurfaces, since
+    /// nothing else is showing.
+    func resumeSurfacesAfterDashboardGone() {
+        syncStatusItemVisibility()
+        island.resumeFromExclusiveSurface()
     }
 
     /// Status-item click: toggles the popover. When opening with stale data, kicks a
@@ -8734,17 +9963,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// even when there is no status-bar window to anchor to, the content is live).
     func openPopover(_ rates: LiveRates? = nil) {
         // Mutual exclusivity: never let NSApp.activate resurface a previously open Dashboard
-        // or show the popover while the Dynamic Island is active.
+        // or show the popover while the Dynamic Island is active. The island's enabled
+        // preference is preserved; it resurfaces when the popover closes (handleClosed).
         dashboardWindow.close()
-        if island.isVisible {
-            Config.defaults.set(false, forKey: Config.notchKey)
-            island.sync()
-        }
+        island.suspendForExclusiveSurface()
         let current = rates ?? refresh(openingPopover: true)
         popoverController.content.update(popoverDisplay(current))
         popoverController.show(from: item.button)
         if popoverController.isOpen {
             popoverOpen = true
+        } else {
+            // Nothing was anchored (headless-safe path) — hand the screen straight back.
+            island.resumeFromExclusiveSurface()
         }
     }
 
@@ -8775,6 +10005,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         dashboardWindow.close()
         closePopover()
         island.sync()
+        syncStatusItemVisibility()
         popoverController.content.islandButton?.layer?.borderColor = (on ? TB.accentBorder : TB.line).cgColor
     }
 
@@ -8786,6 +10017,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             closePopover()
         }
         island.sync()
+        syncStatusItemVisibility()
         popoverController.content.islandButton?.layer?.borderColor = (on ? TB.accentBorder : TB.line).cgColor
     }
 
@@ -12049,6 +13281,8 @@ final class PrefsEditor: NSObject, NSTextFieldDelegate, NSWindowDelegate {
                           styleMask: [.titled, .closable],
                           backing: .buffered, defer: false)
         window.title = "TokenBurn Preferences"
+        // PrefsEditor owns this window through ARC, including during performClose.
+        window.isReleasedWhenClosed = false
         window.appearance = NSAppearance(named: TB.isLight ? .aqua : .darkAqua)
         window.backgroundColor = TB.isLiteLLM ? (TB.isLight ? TB.hex(0xf6f8fc) : TB.hex(0x080809)) : TB.panel
         window.contentView = content
@@ -12389,6 +13623,7 @@ final class DashboardServer {
     var modeHandler: ((String) -> Void)?
     var themeHandler: ((TBTheme) -> Void)?
     var prefsHandler: ((Int) -> Void)?
+    var privacyHandler: ((Bool) -> Void)?
     var detailProvider: ((String, String, @escaping (String) -> Void) -> Void)?
     private let queue = DispatchQueue(label: "tokenburn.dashboard", qos: .userInitiated)
     private var listenFD: Int32 = -1
@@ -12408,6 +13643,22 @@ final class DashboardServer {
         self.csvProvider = csvProvider
     }
 
+    /// Appends focusKind/focusName to a dashboard URL as URLComponents query items, so
+    /// separators inside a value (&, =, space) are percent-encoded rather than breaking
+    /// the query string. Nil params return the base untouched.
+    static func focusURL(base: URL, focusKind: String?, focusName: String?) -> URL {
+        guard let focusKind, let focusName, var comps = URLComponents(url: base, resolvingAgainstBaseURL: false) else {
+            return base
+        }
+        comps.queryItems = (comps.queryItems ?? []) + [
+            URLQueryItem(name: "focusKind", value: focusKind),
+            URLQueryItem(name: "focusName", value: focusName),
+        ]
+        // URLSearchParams decodes a literal plus as a space.
+        comps.percentEncodedQuery = comps.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        return comps.url ?? base
+    }
+
     /// Bind loopback-only and publish `url` once ready. Safe to call repeatedly: an
     /// already-bound server reports its URL immediately; a pending bind adopts the
     /// latest `onReady`.
@@ -12415,7 +13666,9 @@ final class DashboardServer {
         queue.async { [weak self] in
             guard let self else { return }
             if let url = self.url {
-                onReady?(url)
+                // Same main-queue contract as bind(): consumers create their
+                // NSWindow/WKWebView from this callback.
+                DispatchQueue.main.async { onReady?(url) }
                 return
             }
             self.pendingReady = onReady
@@ -12465,7 +13718,10 @@ final class DashboardServer {
         installAcceptSource()
         let ready = pendingReady
         pendingReady = nil
-        if let url { ready?(url) }
+        // Ready must fire on the main queue: consumers (the dashboard window, e2e
+        // harnesses) build NSWindow/WKWebView instances there, and WebKit traps when its
+        // one-time initialization runs off-main.
+        if let url { DispatchQueue.main.async { ready?(url) } }
     }
 
     /// AF_INET/SOCK_STREAM listener on 127.0.0.1:port with SO_REUSEADDR + O_NONBLOCK.
@@ -12651,6 +13907,17 @@ final class DashboardServer {
             let tab = raw.contains("tab=2") ? 2 : raw.contains("tab=1") ? 1 : 0
             prefsHandler?(tab)
             conn.send(Data("{\"ok\":true}\n".utf8),
+                      contentType: "application/json; charset=utf-8",
+                      status: "200 OK", cacheControl: "no-store", headOnly: headOnly)
+        case let path where path.hasPrefix("/api/privacy"):
+            guard method == "POST", headers["x-tokenburn-token"] == csrfToken else {
+                conn.send(Data("Forbidden\n".utf8), contentType: "text/plain; charset=utf-8",
+                          status: "403 Forbidden", cacheControl: "no-store", headOnly: headOnly)
+                return
+            }
+            let on = raw.contains("set=on")
+            privacyHandler?(on)
+            conn.send(Data(String(format: "{\"ok\":true,\"privacy\":%@}\n", on ? "true" : "false").utf8),
                       contentType: "application/json; charset=utf-8",
                       status: "200 OK", cacheControl: "no-store", headOnly: headOnly)
         default:
@@ -12876,52 +14143,166 @@ final class DashboardServer {
         }
     }
 
-    /// Deterministic direct-provider retail estimate: blended uncached $/1M rates over
-    /// normalized model-name substrings, floored at the actual proxy spend so a
-    /// heavily output-skewed bill never reads as a negative saving versus retail.
-    /// Rates are ordered specific-first: each new rule must precede any broader rule
-    /// whose substring it contains (e.g. gpt-4o-mini before gpt-4o, gemini-4-hydrogen
-    /// before the generic gemini checks). Newer entries beyond the original Claude /
-    /// OpenAI / Gemini list are documented estimates, not pinned provider prices.
-    /// Cache-aware direct API cost estimate using realistic (input, cacheRead, output) $/1M rates.
-    /// Splits tokens by the range's actual output ratio and assumes prompt caching (85% on large
-    /// agentic contexts >=20k tok/req, 50% otherwise) so estimates reflect real direct-API billing.
-    static func estimateDirectPrice(model: String, tokens: Double, actualSpend: Double,
-                                    outputRatio: Double = 0.05, cacheHit: Double = 0.85) -> Double {
-        let m = model.lowercased()
+    struct ModelRate: Codable, Equatable {
+        let inputPerMillion: Double
+        let cacheReadPerMillion: Double
+        let outputPerMillion: Double
+
+        var isValid: Bool {
+            inputPerMillion.isFinite && inputPerMillion >= 0
+                && cacheReadPerMillion.isFinite && cacheReadPerMillion >= 0
+                && outputPerMillion.isFinite && outputPerMillion >= 0
+        }
+    }
+
+    enum RateSource: String, Equatable {
+        case configured
+        case builtin
+        case unsupported
+    }
+
+    struct RateMatch: Equatable {
+        let rate: ModelRate
+        let source: RateSource
+    }
+
+    private static let customRatesLock = NSLock()
+    private static var _customModelRates: [String: ModelRate]? = nil
+    private static var _fileRatesCache: (path: String, mtime: Date?, rates: [String: ModelRate])? = nil
+
+    /// Programmatic model-rate override map (model key -> $/1M rates). When nil,
+    /// loads from `<AppSupport>/TokenBurn/model-rates.json` if present.
+    static var customModelRates: [String: ModelRate]? {
+        get { customRatesLock.lock(); defer { customRatesLock.unlock() }; return _customModelRates }
+        set { customRatesLock.lock(); _customModelRates = newValue; customRatesLock.unlock() }
+    }
+
+    static var modelRatesFileURL: URL {
+        Config.appSupportDir
+            .appendingPathComponent("TokenBurn", isDirectory: true)
+            .appendingPathComponent("model-rates.json")
+    }
+
+    static func configuredModelRates() -> [String: ModelRate] {
+        customRatesLock.lock()
+        let explicit = _customModelRates
+        customRatesLock.unlock()
+        if let explicit { return explicit }
+        let url = modelRatesFileURL
+        guard FileManager.default.fileExists(atPath: url.path) else { return [:] }
+        let mtime = (try? FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate]) as? Date
+        customRatesLock.lock()
+        if let cached = _fileRatesCache, cached.path == url.path, cached.mtime == mtime {
+            let r = cached.rates
+            customRatesLock.unlock()
+            return r
+        }
+        customRatesLock.unlock()
+        guard let data = try? Data(contentsOf: url),
+              let decoded = try? JSONDecoder().decode([String: ModelRate].self, from: data) else {
+            return [:]
+        }
+        let valid = decoded.filter { !$0.key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && $0.value.isValid }
+        customRatesLock.lock()
+        _fileRatesCache = (url.path, mtime, valid)
+        customRatesLock.unlock()
+        return valid
+    }
+
+    private static let unsupportedLocalPrefixes = [
+        "ollama/", "ollama:", "lm-studio/", "lmstudio/", "local/", "mlx/", "llama.cpp/", "vllm-local/"
+    ]
+    private static let unsupportedCounterNames: Set<String> = [
+        "", "unknown", "local", "other", "codex", "claude", "factory", "antigravity", "cursor", "ollama", "lm-studio", "lmstudio"
+    ]
+
+    /// Resolves configured or built-in (input, cacheRead, output) $/1M rates.
+    /// Rules are ordered specific-first; unsupported local counters and unmapped models
+    /// return nil rather than inventing a fallback rate.
+    static func resolveModelRate(model: String, customRates: [String: ModelRate]? = nil) -> RateMatch? {
+        let m = model.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !m.isEmpty else { return nil }
+
+        let overrides = customRates ?? configuredModelRates()
+        if !overrides.isEmpty {
+            let normalized: [(key: String, rate: ModelRate)] = overrides.compactMap { k, v in
+                let nk = k.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                guard !nk.isEmpty, v.isValid else { return nil }
+                return (nk, v)
+            }
+            if let exact = normalized.first(where: { $0.key == m }) {
+                return RateMatch(rate: exact.rate, source: .configured)
+            }
+            let partial = normalized
+                .filter { m.contains($0.key) }
+                .sorted { a, b in a.key.count != b.key.count ? a.key.count > b.key.count : a.key < b.key }
+            if let best = partial.first {
+                return RateMatch(rate: best.rate, source: .configured)
+            }
+        }
+
+        if unsupportedCounterNames.contains(m) || unsupportedLocalPrefixes.contains(where: { m.hasPrefix($0) }) {
+            return nil
+        }
+
         let isO1 = (m == "o1" || m.hasPrefix("o1-") || m.contains("/o1"))
         let isO3Mini = m.contains("o3-mini")
         let isO3 = !isO3Mini && (m == "o3" || m.hasPrefix("o3-") || m.contains("/o3"))
         let isO4 = (m == "o4" || m.hasPrefix("o4-") || m.contains("/o4"))
-        let (inR, cacheR, outR): (Double, Double, Double)
-        if m.contains("opus") { (inR, cacheR, outR) = (15.0, 1.50, 75.0) }
-        else if m.contains("sonnet") { (inR, cacheR, outR) = (3.0, 0.30, 15.0) }
-        else if m.contains("haiku") { (inR, cacheR, outR) = (0.80, 0.08, 4.0) }
-        else if m.contains("gpt-4o-mini") { (inR, cacheR, outR) = (0.15, 0.04, 0.60) }
-        else if m.contains("gpt-4o") || m.contains("gpt-5") { (inR, cacheR, outR) = (2.50, 0.25, 10.0) }
-        else if isO3Mini || isO4 { (inR, cacheR, outR) = (1.10, 0.28, 4.40) }
-        else if isO1 || isO3 { (inR, cacheR, outR) = (10.0, 2.50, 40.0) }
-        else if m.contains("gpt-4.1") { (inR, cacheR, outR) = (2.00, 0.50, 8.0) }
-        else if m.contains("gemini-4-neon") || (m.contains("gemini") && m.contains("flash")) { (inR, cacheR, outR) = (0.30, 0.06, 1.20) }
-        else if m.contains("gemini-4-hydrogen") || m.contains("gemini-4-carbon") || (m.contains("gemini") && m.contains("pro")) { (inR, cacheR, outR) = (1.25, 0.25, 5.0) }
-        else if m.contains("glm") && m.contains("flash") { (inR, cacheR, outR) = (0.15, 0.03, 0.60) }
-        else if m.contains("glm") { (inR, cacheR, outR) = (0.60, 0.12, 2.20) }
-        else if m.contains("grok") { (inR, cacheR, outR) = (2.00, 0.50, 8.0) }
-        else if m.contains("qwen") { (inR, cacheR, outR) = (0.40, 0.08, 1.20) }
-        else if m.contains("deepseek") { (inR, cacheR, outR) = (0.27, 0.07, 1.10) }
-        else { (inR, cacheR, outR) = (1.00, 0.20, 4.0) }
-        let outShare = max(0.01, min(0.50, outputRatio))
+        let rate: ModelRate?
+        if m.contains("opus") { rate = ModelRate(inputPerMillion: 15.0, cacheReadPerMillion: 1.50, outputPerMillion: 75.0) }
+        else if m.contains("sonnet") { rate = ModelRate(inputPerMillion: 3.0, cacheReadPerMillion: 0.30, outputPerMillion: 15.0) }
+        else if m.contains("haiku") { rate = ModelRate(inputPerMillion: 0.80, cacheReadPerMillion: 0.08, outputPerMillion: 4.0) }
+        else if m.contains("gpt-4o-mini") { rate = ModelRate(inputPerMillion: 0.15, cacheReadPerMillion: 0.04, outputPerMillion: 0.60) }
+        else if m.contains("gpt-4o") || m.contains("gpt-5") { rate = ModelRate(inputPerMillion: 2.50, cacheReadPerMillion: 0.25, outputPerMillion: 10.0) }
+        else if isO3Mini || isO4 { rate = ModelRate(inputPerMillion: 1.10, cacheReadPerMillion: 0.28, outputPerMillion: 4.40) }
+        else if isO1 || isO3 { rate = ModelRate(inputPerMillion: 10.0, cacheReadPerMillion: 2.50, outputPerMillion: 40.0) }
+        else if m.contains("gpt-4.1") { rate = ModelRate(inputPerMillion: 2.00, cacheReadPerMillion: 0.50, outputPerMillion: 8.0) }
+        else if m.contains("gemini-4-neon") || (m.contains("gemini") && m.contains("flash")) { rate = ModelRate(inputPerMillion: 0.30, cacheReadPerMillion: 0.06, outputPerMillion: 1.20) }
+        else if m.contains("gemini-4-hydrogen") || m.contains("gemini-4-carbon") || (m.contains("gemini") && m.contains("pro")) { rate = ModelRate(inputPerMillion: 1.25, cacheReadPerMillion: 0.25, outputPerMillion: 5.0) }
+        else if m.contains("glm") && m.contains("flash") { rate = ModelRate(inputPerMillion: 0.15, cacheReadPerMillion: 0.03, outputPerMillion: 0.60) }
+        else if m.contains("glm") { rate = ModelRate(inputPerMillion: 0.60, cacheReadPerMillion: 0.12, outputPerMillion: 2.20) }
+        else if m.contains("grok") { rate = ModelRate(inputPerMillion: 2.00, cacheReadPerMillion: 0.50, outputPerMillion: 8.0) }
+        else if m.contains("qwen") { rate = ModelRate(inputPerMillion: 0.40, cacheReadPerMillion: 0.08, outputPerMillion: 1.20) }
+        else if m.contains("deepseek") { rate = ModelRate(inputPerMillion: 0.27, cacheReadPerMillion: 0.07, outputPerMillion: 1.10) }
+        else { rate = nil }
+        return rate.map { RateMatch(rate: $0, source: .builtin) }
+    }
+
+    /// Cache-aware direct API cost estimate using configured or built-in $/1M rates.
+    /// Never floors at actual spend (so proxy premiums surface as negative savings)
+    /// and returns nil for unsupported local counters or unmapped models.
+    static func estimateDirectPriceDetailed(model: String, tokens: Double,
+                                            outputRatio: Double = 0.05, cacheHit: Double = 0.85,
+                                            customRates: [String: ModelRate]? = nil) -> (estimate: Double, match: RateMatch)? {
+        guard tokens.isFinite, tokens > 0, let match = resolveModelRate(model: model, customRates: customRates) else {
+            return nil
+        }
+        let outShare = max(0.0, min(1.0, outputRatio.isFinite ? outputRatio : 0.05))
         let inShare = 1.0 - outShare
-        let blended = inShare * ((1.0 - cacheHit) * inR + cacheHit * cacheR) + outShare * outR
-        return max(max(0, actualSpend), tokens / 1_000_000.0 * blended)
+        let hit = max(0.0, min(1.0, cacheHit.isFinite ? cacheHit : 0.85))
+        let r = match.rate
+        let blended = inShare * ((1.0 - hit) * r.inputPerMillion + hit * r.cacheReadPerMillion) + outShare * r.outputPerMillion
+        return (tokens / 1_000_000.0 * blended, match)
+    }
+
+    static func estimateDirectPrice(model: String, tokens: Double, actualSpend: Double = 0,
+                                    outputRatio: Double = 0.05, cacheHit: Double = 0.85,
+                                    customRates: [String: ModelRate]? = nil) -> Double {
+        _ = actualSpend
+        return estimateDirectPriceDetailed(model: model, tokens: tokens, outputRatio: outputRatio, cacheHit: cacheHit, customRates: customRates)?.estimate ?? 0.0
     }
 
     static func page(for theme: TBTheme) -> String {
+        let base: String
         switch theme {
-        case .ember: return dashboardHTML
-        case .litellm: return dashboardHTMLLiteLLM
-        case .litellmLight: return dashboardHTMLLiteLLMLight
+        case .ember: base = dashboardHTML
+        case .litellm: base = dashboardHTMLLiteLLM
+        case .litellmLight: base = dashboardHTMLLiteLLMLight
         }
+        // The current privacy state is baked into the served markup so the very first
+        // paint is already masked — no flash of unmasked identities on refresh.
+        return base.replacingOccurrences(of: "__TB_PRIVACY__", with: Privacy.enabled ? "1" : "0")
     }
 
     /// LiteLLM Dark variant of the dashboard page: neutral dark slate + LiteLLM Blue,
@@ -12978,7 +14359,7 @@ final class DashboardServer {
     /// verbatim (no Swift interpolation rules apply).
     static let dashboardHTML: String = #"""
     <!DOCTYPE html>
-    <html lang="en">
+    <html lang="en" data-tb-privacy="__TB_PRIVACY__">
     <head>
     <meta charset="utf-8"/>
     <meta name="viewport" content="width=device-width, initial-scale=1"/>
@@ -13035,6 +14416,7 @@ final class DashboardServer {
       border-radius: 9px; padding: 7px 10px; font: inherit; font-size: 12px; font-weight: 600; cursor: pointer;
     }
     .side-btn:hover { filter: brightness(0.96); }
+    #privacybtn.on { border-color: var(--amber); color: var(--amber); }
     main { padding: 26px 28px 36px; min-width: 0; max-width: 1220px; }
     .head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 20px; }
     .head h1 { margin: 0; font-size: 28px; font-weight: 720; letter-spacing: -0.045em; line-height: 1.1; }
@@ -13090,6 +14472,12 @@ final class DashboardServer {
     td { padding: 8px 6px; border-bottom: 1px solid var(--line); font-size: 13px; }
     tr:last-child td { border-bottom: 0; }
     .sav-pos { color: var(--emerald); font-weight: 600; }
+    .sav-neg { color: var(--rose); font-weight: 600; }
+    .prov-tag { display: inline-block; font-size: 10px; font-weight: 600; padding: 1px 5px; border-radius: 5px; margin-left: 5px; vertical-align: middle; background: var(--panel2); border: 1px solid var(--line); color: var(--muted); }
+    .prov-est { color: var(--amber); border-color: color-mix(in srgb, var(--amber) 35%, transparent); }
+    .prov-muted { color: var(--muted); }
+    .cov-banner { font-size: 12px; color: var(--muted); background: var(--panel2); border: 1px solid var(--line); border-radius: 9px; padding: 8px 11px; margin-bottom: 12px; }
+    .drawer-kpi .sub { font-size: 11px; color: var(--muted); margin-top: 2px; }
     .dial { width: 176px; aspect-ratio: 1; margin: 14px auto; border-radius: 100%; display: grid; place-items: center; }
     .dial > div { background: var(--panel); width: 152px; aspect-ratio: 1; border-radius: 100%; display: grid; align-content: center; text-align: center; gap: 3px; }
     .dial strong { font-size: 28px; letter-spacing: -0.04em; }
@@ -13141,7 +14529,7 @@ final class DashboardServer {
     <body>
     <div class="shell">
       <aside>
-        <div class="brand"><img src="/api/icon?id=tokenburn" alt="">TokenBurn<small>3.0</small></div>
+        <div class="brand"><img src="/api/icon?id=tokenburn" alt="">TokenBurn<small>3.1</small></div>
         <div class="gw-pill"><span class="dot"></span><span id="gwlabel">LiteLLM</span></div>
         <div class="navsec">Monitor</div>
         <nav class="side" id="sidenav">
@@ -13149,6 +14537,13 @@ final class DashboardServer {
           <button data-v="sessions">Live sessions</button>
           <button data-v="budgets">Budgets</button>
           <button data-v="intelligence">Intelligence</button>
+          <div class="navsec">Operations</div>
+          <button data-v="fleet">Live fleet</button>
+          <button data-v="opscost">Session cost</button>
+          <button data-v="modelcmp">Model compare</button>
+          <button data-v="recon">Reconcile</button>
+          <button data-v="routingrec">Routing</button>
+          <button data-v="runway">Runway</button>
           <div class="navsec">Manage</div>
           <button data-v="gateways">Gateways</button>
           <button data-v="routing">Routing</button>
@@ -13158,6 +14553,7 @@ final class DashboardServer {
         <div class="spacer"></div>
         <button class="side-btn" id="islandbtn" type="button">Dynamic Island</button>
         <button class="side-btn" id="pillbtn" type="button">Menu Bar Pill</button>
+        <button class="side-btn" id="privacybtn" type="button" title="Mask aliases, models, gateways and projects on screen, in copies and in exports">Privacy mask: off</button>
         <div class="seg" id="themeseg">
           <button data-t="litellm-light">Light</button>
           <button data-t="litellm">Dark</button>
@@ -13207,7 +14603,14 @@ final class DashboardServer {
         return String(Math.round(n));
       };
       var money = function (v) {
-        if (!isFinite(v) || v <= 0) return '$0.00';
+        if (v == null || !isFinite(v)) return '—';
+        if (v < 0) return '-' + money(-v);
+        if (v === 0) return '$0.00';
+        if (v < 0.0000005) return '<$0.000001';
+        if (v < 0.01) {
+          var d = Math.max(3, Math.min(6, Math.ceil(-Math.log10(v)) + 1));
+          return '$' + v.toFixed(d);
+        }
         if (v >= 1000) return '$' + v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
         return '$' + v.toFixed(2);
       };
@@ -13217,8 +14620,128 @@ final class DashboardServer {
         return n < 10 ? n.toFixed(1) : String(Math.round(n));
       };
       var dayLabel = function (iso) {
-        return new Date(iso.slice(0, 10) + 'T00:00:00Z').toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+        if (!iso) return '';
+        var s = String(iso).trim();
+        if (/^\d{1,2}:\d{2}$/.test(s)) return s;
+        var hm = s.match(/^\d{4}-\d{2}-\d{2}[T ](\d{2}:\d{2})/);
+        if (hm) {
+          if (/[Zz]|[+-]\d{2}:?\d{2}$/.test(s)) {
+            var dt = new Date(s);
+            if (!isNaN(dt.getTime())) return dt.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: false });
+          }
+          return hm[1];
+        }
+        if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
+          var d = new Date(s + 'T00:00:00Z');
+          if (!isNaN(d.getTime())) return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+        }
+        var parsed = new Date(s);
+        if (!isNaN(parsed.getTime())) return parsed.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+        return s;
       };
+      var VALID_COST_SOURCES = { billed: 1, local: 1, subscription: 1, unknown: 1, estimated: 1, mixed: 1 };
+      function openAppInfo(name) {
+        var target = String(name || '').toLowerCase();
+        var apps = (data && data.openApps) || [];
+        for (var i = 0; i < apps.length; i++) {
+          if (String(apps[i].name || '').toLowerCase() === target) return apps[i];
+        }
+        return null;
+      }
+      function inferCostSource(item, ctx) {
+        var raw = item && item.costSource;
+        if (raw && VALID_COST_SOURCES[raw]) return raw;
+        ctx = ctx || {};
+        var spend = item && item.spend != null ? Number(item.spend) : 0;
+        var tokens = item && item.tokens != null ? Number(item.tokens) : 0;
+        var tm = String(ctx.trackingMode || '').toLowerCase();
+        var nm = String(ctx.name || (item && item.name) || '').toLowerCase();
+        if (!tm && nm && ctx.kind !== 'model' && ctx.kind !== 'gateway') {
+          var oa = openAppInfo(nm);
+          if (oa && oa.trackingMode) tm = String(oa.trackingMode).toLowerCase();
+        }
+        var isLocalDb = tm === 'local-db' || tm === 'log' || nm.indexOf('antigravity') >= 0;
+        var isLocal = tm === 'local' || nm.indexOf('(local)') >= 0;
+        if (spend > 0) {
+          if (isLocalDb || isLocal || (item && (item.localTokens || 0) > 0)) return 'mixed';
+          return 'billed';
+        }
+        if (ctx.fallbackSource && VALID_COST_SOURCES[ctx.fallbackSource]) return ctx.fallbackSource;
+        if (isLocalDb) return 'unknown';
+        if (isLocal) return 'local';
+        if (ctx.kind === 'gateway') return tokens > 0 ? 'unknown' : 'billed';
+        if (data && data.live && data.live.localOnly && ctx.kind === 'model') return 'local';
+        if (tokens > 0) return 'unknown';
+        if (tm && tm !== 'proxy') return 'unknown';
+        return ctx.kind === 'model' ? 'unknown' : 'billed';
+      }
+      function spendParts(spend, cs, tokens) {
+        var hasSpend = spend != null && isFinite(spend) && spend > 0;
+        if (cs === 'billed') {
+          return { text: money(spend || 0), tag: '', title: 'Billed spend', muted: false, unknown: false, estimated: false };
+        }
+        if (cs === 'estimated') {
+          return hasSpend
+            ? { text: '~' + money(spend), tag: 'est.', title: 'Estimated spend (not billed)', muted: false, unknown: false, estimated: true }
+            : { text: '—', tag: 'est.', title: 'No estimated spend', muted: true, unknown: true, estimated: true };
+        }
+        if (cs === 'local') {
+          return hasSpend
+            ? { text: money(spend), tag: 'local', title: 'Local + billed spend', muted: false, unknown: false, estimated: false }
+            : { text: 'local', tag: '', title: 'Local model/runtime (unmetered)', muted: true, unknown: true, estimated: false };
+        }
+        if (cs === 'subscription') {
+          return hasSpend
+            ? { text: money(spend), tag: 'plan', title: 'Subscription plan + metered spend', muted: false, unknown: false, estimated: false }
+            : { text: 'plan', tag: '', title: 'Covered by subscription plan (not API-billed)', muted: true, unknown: true, estimated: false };
+        }
+        if (cs === 'mixed') {
+          return hasSpend
+            ? { text: money(spend), tag: 'partial', title: 'Billed portion only; also includes unbilled/local usage', muted: false, unknown: false, estimated: false }
+            : { text: '—', tag: 'mixed', title: 'Mixed sources; no billed spend reported', muted: true, unknown: true, estimated: false };
+        }
+        return hasSpend
+          ? { text: money(spend), tag: 'partial', title: 'Partial spend reported', muted: false, unknown: false, estimated: false }
+          : { text: '—', tag: '', title: (tokens > 0 ? 'Cost not reported for this source' : 'No billed spend tracked'), muted: true, unknown: true, estimated: false };
+      }
+      function fmtSpendHTML(spend, cs, tokens) {
+        var p = spendParts(spend, cs, tokens);
+        var cls = p.muted ? ' class="prov-muted"' : '';
+        var tag = p.tag ? '<span class="prov-tag' + (p.estimated ? ' prov-est' : '') + '">' + esc(p.tag) + '</span>' : '';
+        return '<span' + cls + ' title="' + esc(p.title) + '">' + esc(p.text) + '</span>' + tag;
+      }
+      function fmtSpendPlain(spend, cs, tokens) {
+        var p = spendParts(spend, cs, tokens);
+        return p.tag ? (p.text + ' (' + p.tag + ')') : p.text;
+      }
+      // Savings comparability tracks pricing coverage: coveredSpend is the billed spend
+      // on models with a direct rate (backend includedInSavings). unmatchedSpend measures
+      // a different thing — app-level attribution residual — and must not gate savings.
+      function savingsMeta(obj) {
+        var totalSpend = (obj && obj.spend) || 0;
+        var coveredSpend = (obj && obj.coveredSpend != null && isFinite(obj.coveredSpend))
+          ? Math.max(0, Math.min(Number(obj.coveredSpend), Math.max(0, totalSpend)))
+          : (obj && obj.models || []).reduce(function (s, m) {
+              var cs = inferCostSource(m, { kind: 'model' });
+              var comparable = (cs === 'billed' || cs === 'mixed') && (m.spend || 0) > 0 && (m.directEstimate || 0) > 0;
+              return s + (comparable ? (m.spend || 0) : 0);
+            }, 0);
+        var unpricedSpend = Math.max(0, totalSpend - coveredSpend);
+        var coveragePct = (obj && obj.coveragePct != null && isFinite(obj.coveragePct))
+          ? Math.max(0, Math.min(100, obj.coveragePct))
+          : (totalSpend > 0 ? Math.min(100, coveredSpend / totalSpend * 100) : (coveredSpend > 0 ? 100 : 0));
+        var directEst = (obj && obj.directListPrice) || 0;
+        var hasComparison = directEst > 0 && coveredSpend > 0;
+        var isPartial = totalSpend > 0 && (unpricedSpend > 0.0000005 || coveragePct < 99.5);
+        return {
+          totalSpend: totalSpend,
+          coveredSpend: coveredSpend,
+          unpricedSpend: unpricedSpend,
+          coveragePct: coveragePct,
+          hasComparison: hasComparison,
+          isPartial: isPartial
+        };
+      }
       function iconSrc(name, bid, id) {
         var rev = (data && data.iconRevision) || 1;
         if (id) return '/api/icon?id=' + encodeURIComponent(id) + '&v=' + encodeURIComponent(rev);
@@ -13226,6 +14749,34 @@ final class DashboardServer {
       }
       var data = null, view = 'overview', period = '1 Week', mode = 'combined', curBuckets = [], appSort = { key: 'tokens', desc: true }, modelSort = { key: 'tokens', desc: true }, appQuery = '', modelQuery = '', logoQuery = '';
       function range() { return (data && data.ranges && data.ranges[period]) || { tokens: 0, proxyTokens: 0, localTokens: 0, spend: 0, requests: 0, directListPrice: 0, savings: 0, savingsPct: 0, apps: [], models: [], daily: [] }; }
+      // 1 Day carries UTC hourly buckets plus an unallocated residual; every other
+      // period falls back to daily buckets.
+      function chartBuckets(rng) {
+        if (rng && rng.hourly && rng.hourly.length) return rng.hourly;
+        return (rng && rng.daily) || [];
+      }
+      function hourlyUnallocNote(rng) {
+        if (!rng || !rng.hourly || !rng.hourly.length) return '';
+        var u = rng.hourlyUnallocated;
+        if (!u || !isFinite(u.tokens) && !isFinite(u.spend)) return '';
+        if (!((u.spend || 0) > 0.0000005) && !((u.tokens || 0) > 0.5)) return '';
+        return '<span class="prov-tag prov-est" title="Usage the local ledger could not pin to a UTC hour; excluded from hourly buckets, still counted in the period totals">unallocated ' + esc(money(u.spend || 0)) + ' · ' + esc(fmtTok(u.tokens || 0)) + ' tok</span>';
+      }
+      var RATE_SOURCE_LABELS = { configured: 'custom rate', builtin: 'list rate', unsupported: 'unpriced' };
+      var MIX_SOURCE_LABELS = { measured: 'measured mix', range_output_assumed_cache: 'estimated mix', assumed: 'assumed mix' };
+      function modelProvBadge(m) {
+        if (!m) return '';
+        var rate = RATE_SOURCE_LABELS[m.rateSource];
+        var mix = MIX_SOURCE_LABELS[m.mixSource];
+        if (!rate && !mix) return '';
+        var text = [];
+        if (rate) text.push(rate);
+        if (mix) text.push(mix);
+        var title = [];
+        if (rate) title.push('Pricing: ' + (m.rateSource === 'configured' ? 'user-configured rates' : m.rateSource === 'builtin' ? 'built-in list prices' : 'no rate available'));
+        if (mix) title.push('Token mix: ' + (m.mixSource === 'measured' ? 'measured from requests' : m.mixSource === 'range_output_assumed_cache' ? 'output share measured, cache hit assumed' : 'assumed defaults'));
+        return '<span class="prov-tag' + (m.priced === false ? ' prov-est' : '') + '" title="' + esc(title.join(' · ')) + '">' + esc(text.join(' · ')) + '</span>';
+      }
       function postAPI(url) { fetch(url, { method: 'POST', headers: { 'X-TokenBurn-Token': CSRF } }); }
       function applyThemeCSS(t) {
         var st = $('runtime-theme'); if (!st) return;
@@ -13312,11 +14863,42 @@ final class DashboardServer {
         if (data.live && data.live.localOnly) {
           html += '<section class="card" style="padding:12px 16px;display:flex;align-items:center;gap:12px"><span class="pill-tag live">Local-only mode</span><span class="grow" style="font-size:12.5px;color:var(--muted)">Tracking local harnesses (Claude Code, Codex, Factory, Antigravity, Ollama). Connect a LiteLLM proxy for spend &amp; team budgets.</span><button class="btn primary" id="connectgwbtn">Connect LiteLLM</button></section>';
         }
+        var sm = savingsMeta(rng);
+        var rngCs = rng.costSource && VALID_COST_SOURCES[rng.costSource] ? rng.costSource : null;
+        var billedVal = money(rng.spend || 0), billedNote = 'Billed by proxy', billedStyle = '';
+        if (rngCs === 'estimated') {
+          billedVal = (rng.spend || 0) > 0 ? '~' + money(rng.spend) : '—';
+          billedNote = 'Estimated (not billed)';
+        } else if (rngCs === 'local' && !(rng.spend > 0)) {
+          billedVal = 'local'; billedNote = 'Local runtime (unmetered)'; billedStyle = ' style="color:var(--muted)"';
+        } else if (rngCs === 'subscription' && !(rng.spend > 0)) {
+          billedVal = 'plan'; billedNote = 'Covered by subscription'; billedStyle = ' style="color:var(--muted)"';
+        } else if (rngCs === 'unknown' && !(rng.spend > 0)) {
+          billedVal = '—'; billedNote = 'Cost not reported'; billedStyle = ' style="color:var(--muted)"';
+        } else if (!(rng.spend > 0) && (rng.tokens || 0) > 0 && ((data.live && data.live.localOnly) || !(rng.proxyTokens > 0))) {
+          billedVal = '—'; billedNote = 'No metered proxy spend'; billedStyle = ' style="color:var(--muted)"';
+        } else if ((rng.spend || 0) > 0 && ((rng.localTokens || 0) > 0 || rngCs === 'mixed')) {
+          billedNote = 'Billed by proxy · excludes unbilled';
+        } else if (!(rng.spend > 0) && !(rng.tokens > 0)) {
+          billedVal = '$0.00'; billedNote = 'No usage in period';
+        }
+        if ((rng.unpricedSpend || 0) > 0.0000005) billedNote += ' · ' + money(rng.unpricedSpend) + ' unpriced';
+        var directVal = sm.hasComparison ? ('~' + money(rng.directListPrice)) : '—';
+        var directStyle = sm.hasComparison ? '' : ' style="color:var(--muted)"';
+        var directNote = sm.hasComparison
+          ? (sm.isPartial ? ('Est. on ' + sm.coveragePct.toFixed(0) + '% of billed spend' + ((sm.unpricedSpend || 0) > 0.0000005 ? ' · ' + money(sm.unpricedSpend) + ' unpriced' : '')) : 'Cache-aware list-price est.')
+          : 'No comparable billed usage';
+        var savNeg = (rng.savings || 0) < 0;
+        var savVal = sm.hasComparison ? ((savNeg ? '' : '~') + money(rng.savings)) : '—';
+        var savStyle = !sm.hasComparison ? ' style="color:var(--muted)"' : (savNeg ? ' style="color:var(--rose)"' : '');
+        var savNote = !sm.hasComparison
+          ? 'No comparable billed usage'
+          : ((savNeg ? Math.abs(rng.savingsPct || 0).toFixed(1) + '% above direct' : (rng.savingsPct || 0).toFixed(1) + '% below direct') + (sm.isPartial ? ' · ' + sm.coveragePct.toFixed(0) + '% covered' : ''));
         html += '<section class="card kpis" id="kpis">' +
           '<div class="kpi"><div class="label">Tokens burned</div><div class="value">' + fmtTok(rng.tokens) + '</div><div class="note">' + fmtTok(rng.localTokens) + ' local · ' + fmtTok(rng.completion) + ' out</div></div>' +
-          '<div class="kpi"><div class="label">LiteLLM spend</div><div class="value">' + money(rng.spend) + '</div><div class="note">Billed by proxy</div></div>' +
-          '<div class="kpi"><div class="label">Direct API est.</div><div class="value">' + money(rng.directListPrice) + '</div><div class="note">Cache-aware estimate</div></div>' +
-          '<div class="kpi clickable" data-dk="savings" data-dn="' + esc(period) + '" title="Click for per-model savings breakdown"><div class="label">Est. savings ›</div><div class="value">' + money(rng.savings) + '</div><div class="note">' + (rng.savingsPct || 0).toFixed(1) + '% below direct</div></div>';
+          '<div class="kpi"><div class="label">Billed spend</div><div class="value"' + billedStyle + '>' + esc(billedVal) + '</div><div class="note">' + esc(billedNote) + '</div></div>' +
+          '<div class="kpi"><div class="label">Direct API est.</div><div class="value"' + directStyle + '>' + esc(directVal) + '</div><div class="note">' + esc(directNote) + '</div></div>' +
+          '<div class="kpi clickable" data-dk="savings" data-dn="' + esc(period) + '" title="Click for per-model savings breakdown"><div class="label">Est. savings ›</div><div class="value"' + savStyle + '>' + esc(savVal) + '</div><div class="note">' + esc(savNote) + '</div></div>';
         var kb = data.keyBudget, sub = data.subscriptions;
         if (kb && (kb.maxBudget > 0 || kb.teamMaxBudget > 0)) {
           var resetTxt = '';
@@ -13339,18 +14921,21 @@ final class DashboardServer {
           html += '<div id="substrip"><strong>Monthly AI ' + money(sub.mtdTotalUSD) + (sub.monthlyCapUSD > 0 ? ' / ' + money(sub.monthlyCapUSD) : '') + '</strong>' +
             (sub.monthlyCapUSD > 0 ? '<div class="bar"><i style="width:' + spct + '%"></i></div>' : '') +
             '<span>' + money(sub.monthlySubsUSD) + '/mo subs + ' + money(sub.mtdAPISpendUSD) + ' MTD API</span>' +
-            (data.insights && isFinite(data.insights.forecast) ? '<span style="' + (sub.monthlyCapUSD > 0 && data.insights.forecast > sub.monthlyCapUSD ? 'color:var(--amber);font-weight:600' : '') + '">· projects ' + money(data.insights.forecast) + '/mo</span>' : '') +
-            (rng.allDirectEstimate > 0 ? '<span class="roi-pos">' + period + ' API-equiv ' + money(rng.allDirectEstimate) + '</span>' : '') + '</div>';
+            (data.insights && isFinite(data.insights.forecast) ? '<span style="' + (sub.monthlyCapUSD > 0 && data.insights.forecast > sub.monthlyCapUSD ? 'color:var(--amber);font-weight:600' : '') + '">· projects ~' + money(data.insights.forecast) + '/mo est.</span>' : '') +
+            (rng.allDirectEstimate > 0 ? '<span class="roi-pos">' + period + ' API-equiv ~' + money(rng.allDirectEstimate) + '</span>' : '') + '</div>';
         }
         html += '</section>';
 
+        var chartBk = chartBuckets(rng);
+        var hourlyChart = chartBk.length && rng.hourly && rng.hourly.length;
         html += '<section class="card"><div class="cardhead"><h2>Usage</h2><div class="legend">' +
           (mode === 'localproxy' ? '<span><span class="sw" style="background:var(--from)"></span>Proxy</span><span><span class="sw" style="background:#34d399"></span>Local</span>' : mode === 'combined' ? '<span><span class="sw" style="background:var(--from)"></span>Tokens</span><span><span class="sw" style="background:#fb7185"></span>Spend $</span>' : '') +
+          (hourlyChart ? '<span class="prov-muted">UTC hours</span>' : '') + hourlyUnallocNote(rng) +
           '</div><div class="spacer"></div><div class="seg" id="modes">' +
           '<button data-m="combined" class="' + (mode === 'combined' ? 'on' : '') + '">Combined</button>' +
           '<button data-m="tokens" class="' + (mode === 'tokens' ? 'on' : '') + '">Tokens</button>' +
           '<button data-m="localproxy" class="' + (mode === 'localproxy' ? 'on' : '') + '">Local vs Proxy</button>' +
-          '<button data-m="spend" class="' + (mode === 'spend' ? 'on' : '') + '">Spend</button></div></div><div id="chart">' + renderChartSVG(rng.daily || []) + '</div></section>';
+          '<button data-m="spend" class="' + (mode === 'spend' ? 'on' : '') + '">Spend</button></div></div><div id="chart">' + renderChartSVG(chartBk) + '</div></section>';
 
         var liveRows = (data.openApps || []).filter(function (a) { return a.running || a.streaming || (a.todayTokens || 0) > 0; }).slice(0, 4).map(function (a) {
           return '<div class="row clickable" data-dk="app" data-dn="' + esc(a.name) + '"><span class="appbadge ' + (a.streaming ? 'streaming' : '') + '"><span class="disc"><img src="' + esc(iconSrc(a.name, a.bundleID)) + '" alt=""></span></span><div class="grow"><b>' + esc(a.name) + '</b><br><small style="color:var(--muted)">' + esc(a.trackingMode || 'proxy') + '</small></div><b>' + (a.streaming ? fmtRate(a.tokPerSec) + ' tok/s' : fmtTok(a.todayTokens || 0)) + '</b><span class="chev">›</span></div>';
@@ -13384,9 +14969,15 @@ final class DashboardServer {
         var models = mRows.map(function (m) {
           var cap = mCaps[m.name];
           var capNote = cap > 0 ? '<br><small style="color:var(--muted)">cap ' + money(mSpends[m.name] || m.spend) + ' / ' + money(cap) + '</small>' : '';
-          return '<tr><td><div style="display:flex;align-items:center;gap:8px"><span class="appbadge"><span class="disc"><img src="' + esc(iconSrc(m.name)) + '" alt=""></span></span><div><b>' + esc(m.name) + '</b>' + capNote + '</div></div></td><td class="num">' + fmtTok(m.tokens) + '</td><td class="num">' + money(m.directEstimate) + '</td><td class="num">' + (m.spend > 0 ? money(m.spend) : 'local') + '</td><td class="num sav-pos">' + money(m.savings) + '</td></tr>';
+          var mCs = inferCostSource(m, { kind: 'model' });
+          var mComparable = (mCs === 'billed' || mCs === 'mixed') && (m.spend || 0) > 0 && (m.directEstimate || 0) > 0;
+          var mSavCell = mComparable
+            ? '<span class="' + ((m.savings || 0) < 0 ? 'sav-neg' : 'sav-pos') + '">' + ((m.savings || 0) < 0 ? '' : '~') + money(m.savings) + '</span>'
+            : '<span class="prov-muted">—</span>';
+          var mDirCell = (m.directEstimate || 0) > 0 ? ('~' + money(m.directEstimate)) : '<span class="prov-muted">—</span>';
+          return '<tr class="clickable" data-dk="model" data-dn="' + esc(m.name) + '"><td><div style="display:flex;align-items:center;gap:8px"><span class="appbadge"><span class="disc"><img src="' + esc(iconSrc(m.name)) + '" alt=""></span></span><div><b>' + esc(m.name) + '</b>' + modelProvBadge(m) + capNote + '</div></div></td><td class="num">' + fmtTok(m.tokens) + '</td><td class="num">' + mDirCell + '</td><td class="num">' + fmtSpendHTML(m.spend, mCs, m.tokens) + '</td><td class="num">' + mSavCell + '<span class="chev">›</span></td></tr>';
         }).join('') || '<tr><td colspan="5" class="empty">No model data yet</td></tr>';
-        html += '<section class="card"><div class="cardhead"><h2>Top models</h2><div class="spacer"></div><input class="search" id="modelsearch" placeholder="Search models" value="' + esc(modelQuery) + '"/></div><table><thead><tr><th data-ms="name" style="cursor:pointer">Model</th><th class="num" data-ms="tokens" style="cursor:pointer">Tokens</th><th class="num" data-ms="directEstimate" style="cursor:pointer">Direct est.</th><th class="num" data-ms="spend" style="cursor:pointer">Actual</th><th class="num" data-ms="savings" style="cursor:pointer">Savings</th></tr></thead><tbody>' + models + '</tbody></table></section>';
+        html += '<section class="card"><div class="cardhead"><h2>Top models</h2><div class="spacer"></div><input class="search" id="modelsearch" placeholder="Search models" value="' + esc(modelQuery) + '"/></div><table><thead><tr><th data-ms="name" style="cursor:pointer">Model</th><th class="num" data-ms="tokens" style="cursor:pointer">Tokens</th><th class="num" data-ms="directEstimate" style="cursor:pointer">Direct est.</th><th class="num" data-ms="spend" style="cursor:pointer">Spend</th><th class="num" data-ms="savings" style="cursor:pointer">Est. savings</th></tr></thead><tbody>' + models + '</tbody></table></section>';
         return html;
       }
 
@@ -13405,12 +14996,337 @@ final class DashboardServer {
           '<div>' + rows + '</div></div></section>';
       }
 
+      // ---- Operations (P2): reconciliation, live fleet, model comparison, routing advisor, runway ----
+      var opsSessionSort = { key: 'spend', desc: true }, opsModelSort = { key: 'spend', desc: true }, opsQuery = { sessions: '', models: '' };
+      function opsFeed() { return (data && data.operations) || null; }
+      function opsFresh() {
+        var od = opsFeed();
+        if (!od || !od.lastSuccessEpoch) return { ok: false, age: -1, label: 'no feed' };
+        var age = Math.max(0, Math.round(Date.now() / 1000 - od.lastSuccessEpoch));
+        var label = age < 60 ? age + 's ago' : (age < 3600 ? Math.round(age / 60) + 'm ago' : (age / 3600).toFixed(1) + 'h ago');
+        return { ok: age < 180, age: age, label: label };
+      }
+      function opsSorted(rows, sort) {
+        return (rows || []).slice().sort(function (a, b) {
+          if (sort.key === 'name') {
+            var an = String(a.name || '').toLowerCase(), bn = String(b.name || '').toLowerCase();
+            return sort.desc ? (an > bn ? -1 : 1) : (an < bn ? -1 : 1);
+          }
+          return sort.desc ? (b[sort.key] || 0) - (a[sort.key] || 0) : (a[sort.key] || 0) - (b[sort.key] || 0);
+        });
+      }
+      function opsDot(level) { return level === 'alert' ? '#fb7185' : level === 'warn' ? 'var(--amber)' : 'var(--emerald)'; }
+      function opsSignalRows(items, emptyText) {
+        return (items && items.length ? items : []).map(function (s) {
+          return '<div class="row"><span class="dot" style="background:' + opsDot(s[0]) + '"></span><span class="grow">' + s[1] + '</span><span style="color:var(--muted);font-size:11px">' + esc(String(s[0]).toUpperCase()) + '</span></div>';
+        }).join('') || '<div class="empty">' + esc(emptyText) + '</div>';
+      }
+      function opsChart(daily, attrPct) {
+        if (!daily || !daily.length) return '<div class="empty">No daily data yet</div>';
+        curBuckets = daily;
+        var W = 860, H = 190, padL = 50, padR = 20, padT = 18, padB = 26;
+        var iw = W - padL - padR, ih = H - padT - padB, n = daily.length, slot = iw / n;
+        var vals = daily.map(function (d) { return d.spend || 0; });
+        var maxV = Math.max.apply(null, vals.concat([0.0001]));
+        var cx = function (i) { return n === 1 ? padL + iw / 2 : padL + i * slot + slot / 2; };
+        var s = ['<svg viewBox="0 0 ' + W + ' ' + H + '">'];
+        for (var g = 0; g <= 3; g++) {
+          var y = padT + ih * (1 - g / 3);
+          s.push('<line x1="' + padL + '" y1="' + y + '" x2="' + (W - padR) + '" y2="' + y + '" stroke="var(--line)" stroke-dasharray="3 4"/>');
+          s.push('<text x="' + (padL - 8) + '" y="' + (y + 4) + '" fill="var(--muted)" font-size="11" text-anchor="end">' + money(maxV * g / 3) + '</text>');
+        }
+        function trace(arr, col) {
+          var pts = arr.map(function (v, i) { return [cx(i), padT + ih - v / maxV * ih]; });
+          if (pts.length === 1) { s.push('<circle cx="' + pts[0][0].toFixed(1) + '" cy="' + pts[0][1].toFixed(1) + '" r="4" fill="' + col + '"/>'); return; }
+          var d = 'M' + pts.map(function (p) { return p[0].toFixed(1) + ' ' + p[1].toFixed(1); }).join(' L');
+          s.push('<path d="' + d + '" fill="none" stroke="' + col + '" stroke-width="2.2" stroke-linecap="round"/>');
+        }
+        trace(vals, '#fb7185');
+        trace(daily.map(function (d) { return (d.spend || 0) * attrPct; }), 'var(--emerald)');
+        var step = Math.max(1, Math.ceil(n / 7));
+        for (var i = 0; i < n; i += step) {
+          var lab = String(daily[i].date || '');
+          s.push('<text x="' + cx(i).toFixed(1) + '" y="' + (H - 6) + '" fill="var(--muted)" font-size="11" text-anchor="middle">' + esc(lab.indexOf('-') < 0 ? lab : dayLabel(lab)) + '</text>');
+        }
+        for (var j = 0; j < n; j++) s.push('<rect data-i="' + j + '" x="' + (padL + j * slot).toFixed(1) + '" y="' + padT + '" width="' + slot.toFixed(1) + '" height="' + ih + '" fill="transparent"/>');
+        s.push('</svg>');
+        return s.join('');
+      }
+      function reconFlags(rng, ctx) {
+        var f = [], fresh = opsFresh(), od = opsFeed();
+        ['apps', 'models'].forEach(function (key) {
+          var rows = rng[key] || [];
+          var delta = rows.reduce(function (s, r) { return s + (r.tokens || 0); }, 0) - rng.tokens;
+          if (Math.abs(delta) > 0.5) f.push(['alert', key + ': ' + fmtTok(Math.abs(delta)) + (delta > 0 ? ' excess' : ' missing') + ' tokens vs daily totals']);
+        });
+        if (rng.spend > 0 && ctx.residual > Math.max(0.005, rng.spend * 0.05)) f.push(['alert', 'Residual spend ' + money(ctx.residual) + ' (' + ctx.residualPct.toFixed(1) + '% of period) is not attributed to any model']);
+        if ((rng.unmatchedSpend || 0) > 0.0001) f.push(['warn', 'Unmatched spend ' + money(rng.unmatchedSpend) + ' in ' + esc(period) + ' is not tied to an app or model']);
+        if (rng.spend > 0 && ctx.coverage < 95) f.push(['warn', 'Attribution coverage ' + ctx.coverage.toFixed(1) + '% — ' + money(Math.max(0, rng.spend - ctx.attributedSpend)) + ' unexplained']);
+        if ((ctx.unpricedSpend || 0) > 0.0001) f.push(['warn', 'Pricing coverage ' + ctx.pricingCoverage.toFixed(1) + '% — ' + money(ctx.unpricedSpend) + ' on models without rates is excluded from savings']);
+        if (!od) f.push(['warn', 'Operations feed not connected yet — session cost and latency views are waiting on the proxy']);
+        else if (!fresh.ok) f.push(['warn', 'Operations feed stale (' + fresh.label + ')']);
+        if (rng.tokens > 0 && (rng.proxyTokens || 0) === 0) f.push(['info', 'Period is local-only — reconciliation covers proxy spend']);
+        if (!f.length) f.push(['ok', 'All measured spend reconciles against attributed models']);
+        return f;
+      }
+      function renderRecon(rng) {
+        var fresh = opsFresh(), od = opsFeed();
+        var attributedSpend = 0;
+        (rng.models || []).forEach(function (m) { if (!m.isResidual && m.name !== 'other') attributedSpend += m.spend || 0; });
+        var appsSpend = 0;
+        (rng.apps || []).forEach(function (a) { appsSpend += a.spend || 0; });
+        var residual = Math.max(0, rng.spend - attributedSpend);
+        var unmatched = rng.unmatchedSpend || 0;
+        var residualPct = rng.spend > 0 ? residual / rng.spend * 100 : 0;
+        var attrPct = rng.spend > 0 ? Math.max(0, Math.min(1, attributedSpend / rng.spend)) : 0;
+        // Attribution quality (app residual) and pricing coverage (savings comparability)
+        // are distinct measures; keep them separate rather than reusing rng.coveragePct,
+        // which is pricing coverage only.
+        var coverage = rng.spend > 0
+          ? Math.max(0, Math.min(100, (rng.spend - unmatched) / rng.spend * 100))
+          : 100;
+        var coveredSpend = rng.coveredSpend || 0;
+        var pricingCoverage = (rng.coveragePct != null && isFinite(rng.coveragePct))
+          ? Math.max(0, Math.min(100, rng.coveragePct))
+          : (rng.spend > 0 ? Math.min(100, coveredSpend / rng.spend * 100) : (coveredSpend > 0 ? 100 : 0));
+        var unpriced = rng.unpricedSpend != null ? Math.max(0, rng.unpricedSpend) : Math.max(0, rng.spend - coveredSpend);
+        var qCol = coverage >= 98 ? 'var(--emerald)' : coverage >= 90 ? 'var(--amber)' : '#fb7185';
+        var qLbl = coverage >= 98 ? 'good coverage' : coverage >= 90 ? 'fair coverage' : 'poor coverage';
+        var pCol = pricingCoverage >= 98 ? 'var(--emerald)' : pricingCoverage >= 90 ? 'var(--amber)' : '#fb7185';
+        var html = '<section class="card kpis">' +
+          '<div class="kpi"><div class="label">Proxy spend · ' + esc(period) + '</div><div class="value">' + money(rng.spend) + '</div><div class="note">' + fmtTok(rng.requests || 0) + ' requests · ' + fmtTok(rng.proxyTokens || 0) + ' proxy tok</div></div>' +
+          '<div class="kpi"><div class="label">Attributed to models</div><div class="value">' + money(attributedSpend) + '</div><div class="note">' + (rng.spend > 0 ? (attrPct * 100).toFixed(1) + '% of spend' : 'no proxy spend') + '</div></div>' +
+          '<div class="kpi"><div class="label">Residual (unattributed)</div><div class="value" style="color:' + (residual > 0.0001 ? 'var(--amber)' : 'var(--emerald)') + '">' + money(residual) + '</div><div class="note">' + residualPct.toFixed(1) + '% of period spend</div></div>' +
+          '<div class="kpi"><div class="label">App residual (unmatched)</div><div class="value" style="color:' + (unmatched > 0.0001 ? 'var(--amber)' : 'inherit') + '">' + money(unmatched) + '</div><div class="note">spend not tied to an app or model</div></div>' +
+          '<div class="kpi"><div class="label">Attribution quality</div><div class="value" style="color:' + qCol + '">' + coverage.toFixed(1) + '%</div><div class="note">' + qLbl + '</div></div>' +
+          '<div class="kpi"><div class="label">Pricing coverage</div><div class="value" style="color:' + pCol + '">' + pricingCoverage.toFixed(1) + '%</div><div class="note">' + (unpriced > 0.0000005 ? money(unpriced) + ' unpriced' : 'all measured spend priced') + '</div></div>' +
+          '<div class="kpi"><div class="label">Feed freshness</div><div class="value" style="font-size:22px">' + esc(fresh.label) + '</div><div class="note">' + (fresh.ok ? 'operations live' : (od ? 'may lag' : 'waiting for proxy feed')) + '</div></div></section>';
+        html += '<section class="card"><div class="cardhead"><h2>Auto flags</h2></div>' + opsSignalRows(reconFlags(rng, { residual: residual, residualPct: residualPct, coverage: coverage, attributedSpend: attributedSpend, pricingCoverage: pricingCoverage, unpricedSpend: unpriced }), 'No flags') + '</section>';
+        html += '<section class="card"><div class="cardhead"><h2>Residual over time</h2><div class="legend"><span><span class="sw" style="background:#fb7185"></span>Spend</span><span><span class="sw" style="background:var(--emerald)"></span>Attributed (est.)</span>' + (rng.hourly && rng.hourly.length ? '<span class="prov-muted">UTC hours</span>' : '') + hourlyUnallocNote(rng) + '</div></div>' + opsChart(chartBuckets(rng), attrPct) + '</section>';
+        var pa = rng.pricingAssumptions || {};
+        var paRows = [];
+        var basis = { measured_requests: 'measured requests', measured_range: 'measured range output ratio', assumed_default: 'assumed default (5% output)' };
+        var cacheBasis = { measured_requests: 'measured requests', mixed: 'partially measured', assumed_heuristic: 'assumed heuristic (50/85%)' };
+        paRows.push(['Output ratio basis', basis[pa.outputRatioSource] || 'assumed']);
+        paRows.push(['Cache-hit basis', cacheBasis[pa.cacheHitSource] || 'assumed']);
+        paRows.push(['Models measured / priced / unpriced', (pa.measuredModelsCount || 0) + ' / ' + (pa.pricedModelsCount || 0) + ' / ' + (pa.unpricedModelsCount || 0)]);
+        paRows.push(['Savings floor & clamp', 'none applied — signed premiums preserved']);
+        html += '<section class="card"><div class="cardhead"><h2>Estimate basis</h2></div>' + paRows.map(function (kv) {
+          return '<div class="row"><span class="grow" style="color:var(--muted)">' + esc(kv[0]) + '</span><span>' + esc(kv[1]) + '</span></div>';
+        }).join('') + '</section>';
+        var appRows = opsSorted(rng.apps || [], { key: 'spend', desc: true }).slice(0, 6);
+        var modelRows = opsSorted(rng.models || [], { key: 'spend', desc: true }).slice(0, 6);
+        var appResid = Math.max(0, rng.spend - appsSpend);
+        var share = function (v) { return rng.spend > 0 ? (v / rng.spend * 100).toFixed(1) + '%' : '—'; };
+        html += '<div class="pair"><section class="card"><div class="cardhead"><h2>App residual</h2></div>' +
+          (appRows.length ? '<table><thead><tr><th>App</th><th class="num">Tokens</th><th class="num">Spend</th><th class="num">Share</th></tr></thead><tbody>' +
+            appRows.map(function (a) {
+              return '<tr><td><div style="display:flex;align-items:center;gap:8px"><span class="appbadge"><span class="disc"><img src="' + esc(iconSrc(a.name)) + '" alt=""></span></span><b>' + esc(a.name) + '</b></div></td><td class="num">' + fmtTok(a.tokens) + '</td><td class="num">' + money(a.spend) + '</td><td class="num">' + share(a.spend) + '</td></tr>';
+            }).join('') +
+            '<tr><td style="color:var(--muted)">All apps</td><td></td><td class="num">' + money(appsSpend) + '</td><td class="num">' + share(appsSpend) + '</td></tr>' +
+            '<tr><td style="color:' + (appResid > 0.0001 ? 'var(--amber)' : 'var(--emerald)') + '"><b>Residual</b></td><td></td><td class="num"><b>' + money(appResid) + '</b></td><td class="num">' + share(appResid) + '</td></tr></tbody></table>'
+            : '<div class="empty">No app data for ' + esc(period) + '</div>') + '</section>' +
+          '<section class="card"><div class="cardhead"><h2>Model residual</h2></div>' +
+          (modelRows.length ? '<table><thead><tr><th>Model</th><th class="num">Tokens</th><th class="num">Spend</th><th class="num">Share</th></tr></thead><tbody>' +
+            modelRows.map(function (m) {
+              return '<tr><td><div style="display:flex;align-items:center;gap:8px"><span class="appbadge"><span class="disc"><img src="' + esc(iconSrc(m.name)) + '" alt=""></span></span><b>' + esc(m.name) + '</b></div></td><td class="num">' + fmtTok(m.tokens) + '</td><td class="num">' + money(m.spend) + '</td><td class="num">' + share(m.spend) + '</td></tr>';
+            }).join('') +
+            '<tr><td style="color:var(--muted)">Attributed total</td><td></td><td class="num">' + money(attributedSpend) + '</td><td class="num">' + share(attributedSpend) + '</td></tr>' +
+            '<tr><td style="color:' + (residual > 0.0001 ? 'var(--amber)' : 'var(--emerald)') + '"><b>Residual</b></td><td></td><td class="num"><b>' + money(residual) + '</b></td><td class="num">' + share(residual) + '</td></tr></tbody></table>'
+            : '<div class="empty">No model data for ' + esc(period) + '</div>') + '</section></div>';
+        return html;
+      }
+      function renderOpsCost() {
+        var od = opsFeed();
+        var sessions = (od && od.sessions) || [];
+        var totSpend = 0, totTok = 0, totReq = 0;
+        sessions.forEach(function (s) { totSpend += s.spend || 0; totTok += s.tokens || 0; totReq += s.requests || 0; });
+        var rows = opsSorted(sessions, opsSessionSort).filter(function (s) {
+          return !opsQuery.sessions || String(s.name || '').toLowerCase().indexOf(opsQuery.sessions.toLowerCase()) >= 0;
+        });
+        var top = opsSorted(sessions, { key: 'spend', desc: true })[0] || null;
+        var html = '<section class="card kpis">' +
+          '<div class="kpi"><div class="label">Sessions tracked</div><div class="value">' + sessions.length + '</div><div class="note">recent proxy window</div></div>' +
+          '<div class="kpi"><div class="label">Session spend</div><div class="value">' + money(totSpend) + '</div><div class="note">' + fmtTok(totReq) + ' requests</div></div>' +
+          '<div class="kpi"><div class="label">Session tokens</div><div class="value">' + fmtTok(totTok) + '</div><div class="note">avg ' + money(totReq > 0 ? totSpend / totReq : 0) + ' per request</div></div>' +
+          '<div class="kpi"><div class="label">Top session</div><div class="value" style="font-size:20px">' + esc(top ? String(top.name) : '—') + '</div><div class="note">' + (top ? money(top.spend || 0) + ' · ' + fmtTok(top.tokens || 0) + ' tok' : 'no sessions yet') + '</div></div></section>';
+        html += '<section class="card"><div class="cardhead"><h2>Session cost</h2><div class="spacer"></div><input class="search" id="opsesssearch" placeholder="Filter sessions" value="' + esc(opsQuery.sessions) + '"/></div>' +
+          (rows.length ? '<table><thead><tr><th data-ocss="name" style="cursor:pointer">Session</th><th class="num" data-ocss="requests" style="cursor:pointer">Requests</th><th class="num" data-ocss="tokens" style="cursor:pointer">Tokens</th><th class="num" data-ocss="spend" style="cursor:pointer">Spend</th><th class="num">$ / request</th><th style="width:20%">Share of spend</th></tr></thead><tbody>' +
+            rows.map(function (s) {
+              var per = (s.requests || 0) > 0 ? (s.spend || 0) / s.requests : 0;
+              var sh = totSpend > 0 ? (s.spend || 0) / totSpend * 100 : 0;
+              return '<tr><td><b>' + esc(s.name) + '</b></td><td class="num">' + fmtTok(s.requests || 0) + '</td><td class="num">' + fmtTok(s.tokens || 0) + '</td><td class="num">' + money(s.spend || 0) + '</td><td class="num">' + (per > 0 ? money(per) : '—') + '</td><td><div style="display:flex;align-items:center;gap:8px"><div class="bar"><i style="width:' + Math.max(2, sh).toFixed(1) + '%"></i></div><span style="color:var(--muted);font-size:11.5px;min-width:40px;text-align:right">' + sh.toFixed(1) + '%</span></div></td></tr>';
+            }).join('') + '</tbody></table>'
+            : '<div class="empty">' + (od ? 'No sessions in the recent window yet' : 'Operations feed not connected yet — waiting for the proxy') + '</div>') + '</section>';
+        return html;
+      }
+      function renderFleet() {
+        var live = data.live || {}, lim = data.keyBudget || {};
+        var apps = (data.liveApps || []).slice().sort(function (a, b) { return (b.tokPerSec || 0) - (a.tokPerSec || 0); });
+        var totTps = apps.reduce(function (s, a) { return s + (a.tokPerSec || 0); }, 0);
+        var streaming = apps.filter(function (a) { return (a.tokPerSec || 0) > 0; });
+        var rpmOver = (lim.rpmLimit || 0) > 0 && (live.rpm || 0) > lim.rpmLimit;
+        var tpmOver = (lim.tpmLimit || 0) > 0 && (live.tpm || 0) > lim.tpmLimit;
+        var spike = (live.perHour || 0) > 0 && (live.fivePerHour || 0) > live.perHour * 2;
+        var html = '<section class="card kpis">' +
+          '<div class="kpi"><div class="label">Fleet throughput</div><div class="value">' + fmtRate(live.tokPerSec || 0) + '</div><div class="note">tok/s · ' + streaming.length + ' streaming app' + (streaming.length === 1 ? '' : 's') + '</div></div>' +
+          '<div class="kpi"><div class="label">Requests / min</div><div class="value" style="color:' + (rpmOver ? '#fb7185' : 'inherit') + '">' + fmtRate(live.rpm || 0) + '</div><div class="note">' + (rpmOver ? 'OVER key RPM limit ' + lim.rpmLimit : ((lim.rpmLimit || 0) > 0 ? 'key limit ' + lim.rpmLimit : 'no key RPM limit set')) + '</div></div>' +
+          '<div class="kpi"><div class="label">Tokens / min</div><div class="value" style="color:' + (tpmOver ? '#fb7185' : 'inherit') + '">' + fmtTok(live.tpm || 0) + '</div><div class="note">' + (tpmOver ? 'OVER key TPM limit ' + fmtTok(lim.tpmLimit) : ((lim.tpmLimit || 0) > 0 ? 'key limit ' + fmtTok(lim.tpmLimit) : 'no key TPM limit set')) + '</div></div>' +
+          '<div class="kpi"><div class="label">Burn rate</div><div class="value" style="color:' + (spike ? 'var(--amber)' : 'inherit') + '">' + money(live.perHour || 0) + '</div><div class="note">per hour' + (spike ? ' · 5-min spike ' + money(live.fivePerHour) + '/hr' : '') + '</div></div></section>';
+        var sig = [];
+        if (rpmOver) sig.push(['alert', 'Requests/min ' + Math.round(live.rpm) + ' exceeds the key RPM limit of ' + lim.rpmLimit]);
+        if (tpmOver) sig.push(['alert', 'Tokens/min ' + fmtTok(live.tpm) + ' exceeds the key TPM limit of ' + fmtTok(lim.tpmLimit)]);
+        if (live.proxyOffline) sig.push(['alert', 'Proxy offline — live rates are stale and requests may be failing']);
+        if (spike) sig.push(['warn', 'Spend spiking: last 5 minutes run ' + money(live.fivePerHour) + '/hr vs ' + money(live.perHour) + '/hr average']);
+        streaming.forEach(function (a) {
+          var sh = totTps > 0 ? (a.tokPerSec || 0) / totTps * 100 : 0;
+          if (sh > 60) sig.push(['warn', esc(a.name) + ' is driving ' + sh.toFixed(0) + '% of live fleet throughput']);
+          else if ((a.tokPerSec || 0) > 20000) sig.push(['warn', esc(a.name) + ' sustaining ' + fmtRate(a.tokPerSec) + ' tok/s']);
+        });
+        if (live.offline) sig.push(['info', 'Fleet quiet — no live burn detected anywhere']);
+        html += '<section class="card"><div class="cardhead"><h2>Runaway signals</h2></div>' + opsSignalRows(sig, 'No runaway signals right now') + '</section>';
+        html += '<section class="card"><div class="cardhead"><h2>Fleet (' + apps.length + ')</h2></div>' +
+          (apps.length ? '<table><thead><tr><th>App</th><th class="num">Live rate</th><th class="num">Tokens (window)</th><th class="num">Spend (window)</th><th style="width:22%">Share of throughput</th></tr></thead><tbody>' +
+            apps.map(function (a) {
+              var tps = a.tokPerSec || 0, sh = totTps > 0 ? tps / totTps * 100 : 0;
+              return '<tr><td><div style="display:flex;align-items:center;gap:8px"><span class="appbadge ' + (tps > 0 ? 'streaming' : '') + '"><span class="disc"><img src="' + esc(iconSrc(a.name)) + '" alt=""></span></span><b>' + esc(a.name) + '</b></div></td><td class="num" style="color:' + (tps > 0 ? 'var(--emerald)' : 'var(--muted)') + '">' + (tps > 0 ? fmtRate(tps) + ' tok/s' : 'idle') + '</td><td class="num">' + fmtTok(a.tokens || 0) + '</td><td class="num">' + money(a.spend || 0) + '</td><td><div style="display:flex;align-items:center;gap:8px"><div class="bar"><i style="width:' + Math.max(2, sh).toFixed(1) + '%"></i></div><span style="color:var(--muted);font-size:11.5px;min-width:40px;text-align:right">' + sh.toFixed(1) + '%</span></div></td></tr>';
+            }).join('') + '</tbody></table>' : '<div class="empty">No apps in the live window</div>') + '</section>';
+        return html;
+      }
+      function renderModelCmp(rng) {
+        var od = opsFeed();
+        var hasLat = !!(od && od.models && od.models.length);
+        var src = hasLat ? od.models : (rng.models || []);
+        var rows = opsSorted((src || []).map(function (m) {
+          var tok = m.tokens || 0, sp = m.spend || 0;
+          return { name: m.name, tokens: tok, spend: sp, requests: m.requests || 0, avgLatency: m.avgLatency || 0, p95Latency: m.p95Latency || 0, tokPerSec: m.tokPerSec || 0, cachePct: m.cachePct || 0, perM: tok > 0 ? sp / tok * 1e6 : 0 };
+        }), opsModelSort).filter(function (m) {
+          return !opsQuery.models || String(m.name || '').toLowerCase().indexOf(opsQuery.models.toLowerCase()) >= 0;
+        });
+        var totTok = 0, totSpend = 0, cacheTok = 0;
+        (src || []).forEach(function (m) { totTok += m.tokens || 0; totSpend += m.spend || 0; cacheTok += (m.tokens || 0) * (m.cachePct || 0) / 100; });
+        var fastest = rows.filter(function (m) { return m.tokPerSec > 0; }).sort(function (a, b) { return b.tokPerSec - a.tokPerSec; })[0] || null;
+        var cheapest = rows.filter(function (m) { return m.perM > 0; }).sort(function (a, b) { return a.perM - b.perM; })[0] || null;
+        var html = '<section class="card kpis">' +
+          '<div class="kpi"><div class="label">Models compared</div><div class="value">' + (src || []).length + '</div><div class="note">' + (hasLat ? 'operations feed' : 'period rollup — latency needs the feed') + '</div></div>' +
+          '<div class="kpi"><div class="label">Fastest</div><div class="value" style="font-size:18px">' + (fastest ? esc(fastest.name) : '—') + '</div><div class="note">' + (fastest ? fmtRate(fastest.tokPerSec) + ' tok/s' : 'no throughput data') + '</div></div>' +
+          '<div class="kpi"><div class="label">Cheapest / 1M tok</div><div class="value" style="font-size:18px">' + (cheapest ? esc(cheapest.name) : '—') + '</div><div class="note">' + (cheapest ? money(cheapest.perM) : 'no priced usage') + '</div></div>' +
+          '<div class="kpi"><div class="label">Cache hit share</div><div class="value">' + (totTok > 0 ? (cacheTok / totTok * 100).toFixed(1) + '%' : '—') + '</div><div class="note">' + fmtTok(cacheTok) + ' cache-served tok</div></div></section>';
+        html += '<section class="card"><div class="cardhead"><h2>Model comparison</h2><div class="spacer"></div><input class="search" id="opsmodsearch" placeholder="Filter models" value="' + esc(opsQuery.models) + '"/></div>' +
+          (rows.length ? '<table><thead><tr><th data-ocsm="name" style="cursor:pointer">Model</th><th class="num" data-ocsm="tokens" style="cursor:pointer">Tokens</th><th class="num" data-ocsm="spend" style="cursor:pointer">Spend</th><th class="num" data-ocsm="perM" style="cursor:pointer">$ / 1M tok</th><th class="num" data-ocsm="requests" style="cursor:pointer">Reqs</th><th class="num" data-ocsm="avgLatency" style="cursor:pointer">Avg latency</th><th class="num" data-ocsm="p95Latency" style="cursor:pointer">p95</th><th class="num" data-ocsm="tokPerSec" style="cursor:pointer">Tok/s</th><th class="num" data-ocsm="cachePct" style="cursor:pointer">Cache</th></tr></thead><tbody>' +
+            rows.map(function (m) {
+              return '<tr><td><b>' + esc(m.name) + '</b></td><td class="num">' + fmtTok(m.tokens) + '</td><td class="num">' + money(m.spend) + '</td><td class="num">' + (m.perM > 0 ? money(m.perM) : '—') + '</td><td class="num">' + fmtTok(m.requests) + '</td><td class="num">' + (hasLat && m.avgLatency > 0 ? m.avgLatency.toFixed(0) + ' ms' : '—') + '</td><td class="num">' + (hasLat && m.p95Latency > 0 ? m.p95Latency.toFixed(0) + ' ms' : '—') + '</td><td class="num">' + (m.tokPerSec > 0 ? fmtRate(m.tokPerSec) : '—') + '</td><td class="num">' + (hasLat && (m.cachePct || 0) > 0 ? m.cachePct.toFixed(0) + '%' : '—') + '</td></tr>';
+            }).join('') + '</tbody></table>'
+            : '<div class="empty">' + (od ? 'No models in the operations window yet' : 'Operations feed not connected yet — showing period rollups') + '</div>') + '</section>';
+        return html;
+      }
+      function renderRoutingRec(rng) {
+        var od = opsFeed();
+        var src = (od && od.models && od.models.length) ? od.models : (rng.models || []);
+        var priced = (src || []).map(function (m) {
+          var tok = m.tokens || 0, sp = m.spend || 0;
+          return { name: m.name, tokens: tok, spend: sp, perM: tok > 0 ? sp / tok * 1e6 : 0 };
+        }).filter(function (m) { return m.perM > 0; }).sort(function (a, b) { return b.perM - a.perM; });
+        var floorM = priced.slice().sort(function (a, b) { return a.perM - b.perM; })[0] || null;
+        var totTok = priced.reduce(function (s, m) { return s + m.tokens; }, 0);
+        var recs = [];
+        if (floorM) {
+          priced.forEach(function (m) {
+            if (m === floorM || floorM.perM <= 0) return;
+            var ratio = m.perM / floorM.perM;
+            if (ratio < 1.5) return;
+            if (m.tokens < totTok * 0.02 && m.spend < 0.5) return;
+            var saving = m.tokens * 0.3 * (m.perM - floorM.perM) / 1e6;
+            recs.push({ name: m.name, perM: m.perM, ratio: ratio, share: totTok > 0 ? m.tokens / totTok * 100 : 0, saving: saving, floor: floorM.name, floorPerM: floorM.perM });
+          });
+        }
+        var html = '<section class="card" style="padding:12px 16px;display:flex;align-items:center;gap:12px"><span class="pill-tag">Advisory only</span><span class="grow" style="font-size:12.5px;color:var(--muted)">Cautious suggestions from measured cost per 1M tokens. Verify output quality on real tasks before shifting any traffic.</span></section>';
+        if (recs.length) {
+          html += recs.map(function (r) {
+            return '<section class="card"><div class="cardhead"><h2>' + esc(r.name) + '</h2><div class="spacer"></div><span class="pill-tag">shift ≤ 30%</span></div>' +
+              '<div class="row"><span class="grow">Current blended cost</span><b>' + money(r.perM) + ' / 1M tok</b></div>' +
+              '<div class="row"><span class="grow">Cheapest measured alternative</span><b>' + esc(r.floor) + ' · ' + money(r.floorPerM) + ' / 1M tok</b></div>' +
+              '<div class="row"><span class="grow">Period traffic share</span><b>' + r.share.toFixed(1) + '%</b></div>' +
+              '<div class="row"><span class="grow">Potential saving if 30% shifts</span><b style="color:var(--emerald)">' + money(r.saving) + '</b></div>' +
+              '<div class="row" style="color:var(--muted);font-size:12px">Saving scales with the share actually rerouted; capability gaps are not modeled — start with a small canary share.</div></section>';
+          }).join('');
+        } else {
+          html += '<section class="card"><div class="empty">' + (priced.length < 2 ? (priced.length ? 'Only one priced model measured — need at least two to compare routes' : 'No priced model usage measured yet') : 'No model is priced ≥ 1.5× the cheapest measured route — no change suggested') + '</div></section>';
+        }
+        return html;
+      }
+      function renderRunway(rng) {
+        var kb = data.keyBudget || null, sub = data.subscriptions || null;
+        var burnDay = (rng.dayCount || 0) > 0 ? (rng.spend || 0) / rng.dayCount : 0;
+        var html = '';
+        if (!kb || ((kb.maxBudget || 0) <= 0 && (kb.teamMaxBudget || 0) <= 0)) {
+          html += '<section class="card"><div class="cardhead"><h2>Runway</h2></div><div class="empty">No key or team budget configured. Set a monthly budget in Preferences to compute runway.</div></section>';
+        } else {
+          var keyPct = kb.maxBudget > 0 ? Math.min(999, kb.spend / kb.maxBudget * 100) : 0;
+          var keyRem = kb.maxBudget > 0 ? Math.max(0, kb.maxBudget - kb.spend) : 0;
+          var keyRun = kb.maxBudget > 0 && burnDay > 0 ? keyRem / burnDay : -1;
+          var runTxt = function (d) { return d < 0 ? 'no burn measured yet' : (d < 1 ? 'under a day' : (d < 45 ? d.toFixed(1) + ' days' : Math.round(d / 30.4) + ' mo')); };
+          var resetTxt = '';
+          if (kb.resetAtEpoch) {
+            var hrs = Math.max(0, (kb.resetAtEpoch * 1000 - Date.now()) / 3600000);
+            resetTxt = hrs >= 1 ? (' · resets in ' + (hrs >= 24 ? Math.round(hrs / 24) + 'd' : Math.round(hrs) + 'h')) : ' · resetting now';
+          }
+          var keyCol = keyPct >= 100 ? '#fb7185' : keyPct >= 80 ? 'var(--amber)' : 'inherit';
+          html += '<section class="card kpis">' +
+            '<div class="kpi"><div class="label">Key budget used</div><div class="value" style="color:' + keyCol + '">' + (kb.maxBudget > 0 ? keyPct.toFixed(1) + '%' : '—') + '</div><div class="note">' + money(kb.spend) + (kb.maxBudget > 0 ? ' of ' + money(kb.maxBudget) : '') + resetTxt + '</div></div>' +
+            '<div class="kpi"><div class="label">Key runway</div><div class="value" style="color:' + (keyRun >= 0 && keyRun < 7 ? '#fb7185' : keyRun >= 0 && keyRun < 14 ? 'var(--amber)' : 'inherit') + '">' + (kb.maxBudget > 0 ? runTxt(keyRun) : '—') + '</div><div class="note">at ' + money(burnDay) + '/day (' + esc(period) + ' burn)</div></div>' +
+            '<div class="kpi"><div class="label">Rate limits</div><div class="value" style="font-size:20px">' + ((kb.rpmLimit || 0) > 0 ? kb.rpmLimit + ' RPM' : '—') + '</div><div class="note">' + ((kb.tpmLimit || 0) > 0 ? fmtTok(kb.tpmLimit) + ' TPM' : 'no TPM limit') + '</div></div>' +
+            '<div class="kpi"><div class="label">Period burn</div><div class="value">' + money(rng.spend) + '</div><div class="note">' + (rng.dayCount || 1) + ' day window · ' + money(burnDay) + '/day</div></div></section>';
+          if (kb.maxBudget > 0 && burnDay > 0 && keyRun >= 0 && keyRun < 7) {
+            html += '<section class="card" style="padding:12px 16px"><span class="dot" style="background:#fb7185"></span> <b>Key budget exhausts in ' + runTxt(keyRun) + '</b> <span style="color:var(--muted)">at the current ' + esc(period) + ' burn of ' + money(burnDay) + '/day.</span></section>';
+          } else if (kb.maxBudget > 0 && burnDay > 0 && keyRun >= 0 && keyRun < 14) {
+            html += '<section class="card" style="padding:12px 16px"><span class="dot" style="background:var(--amber)"></span> <b>Key budget runs out in ' + runTxt(keyRun) + '</b> <span style="color:var(--muted)">— consider trimming use or raising the cap.</span></section>';
+          }
+          if (kb.teamMaxBudget > 0) {
+            var tsp = kb.teamSpend || 0, tpct = Math.min(999, tsp / kb.teamMaxBudget * 100), trem = Math.max(0, kb.teamMaxBudget - tsp), trun = burnDay > 0 ? trem / burnDay : -1;
+            html += '<section class="card"><div class="cardhead"><h2>Team budget' + (kb.teamId ? ' · ' + esc(kb.teamId) : '') + '</h2></div>' +
+              '<div class="row"><span class="grow">Team spend</span><b>' + money(tsp) + ' / ' + money(kb.teamMaxBudget) + '</b></div>' +
+              '<div class="bar" style="margin:8px 0 10px;height:7px"><i style="width:' + Math.min(100, tpct).toFixed(1) + '%' + (tpct >= 100 ? ';background:#fb7185' : '') + '"></i></div>' +
+              '<div class="row"><span class="grow">Team runway (period burn est.)</span><b>' + runTxt(trun) + '</b></div></section>';
+          }
+          if (sub && sub.enabled) {
+            var mtd = sub.mtdTotalUSD || 0, cap = sub.monthlyCapUSD || 0;
+            var fc = data.insights && isFinite(data.insights.forecast) ? data.insights.forecast : 0;
+            html += '<section class="card"><div class="cardhead"><h2>Monthly outlook</h2></div>' +
+              '<div class="row"><span class="grow">Month to date</span><b>' + money(mtd) + (cap > 0 ? ' / ' + money(cap) : '') + '</b></div>' +
+              (cap > 0 ? '<div class="bar" style="margin:8px 0 10px;height:7px"><i style="width:' + Math.min(100, mtd / cap * 100).toFixed(1) + '%' + (mtd >= cap ? ';background:#fb7185' : '') + '"></i></div>' : '') +
+              (fc > 0 ? '<div class="row"><span class="grow">Projected month-end</span><b style="color:' + (cap > 0 && fc > cap ? '#fb7185' : 'inherit') + '">' + money(fc) + (cap > 0 && fc > cap ? ' — over cap by ' + money(fc - cap) : '') + '</b></div>' : '') +
+              '</section>';
+          }
+        }
+        return html;
+      }
+      // Delegated handlers for operations views (sort headers, filter inputs), registered once.
+      function opsClickHandler(ev) {
+        var th = ev.target && ev.target.closest ? ev.target.closest('th[data-ocss],th[data-ocsm]') : null;
+        if (!th) return;
+        var isSession = th.hasAttribute('data-ocss');
+        var st = isSession ? opsSessionSort : opsModelSort;
+        var key = th.getAttribute(isSession ? 'data-ocss' : 'data-ocsm');
+        if (st.key === key) st.desc = !st.desc; else { st.key = key; st.desc = true; }
+        render();
+      }
+      function opsInputHandler(ev) {
+        var el = ev.target;
+        if (el && el.id === 'opsesssearch') { opsQuery.sessions = el.value; render(); }
+        else if (el && el.id === 'opsmodsearch') { opsQuery.models = el.value; render(); }
+      }
+      document.addEventListener('click', opsClickHandler);
+      document.addEventListener('input', opsInputHandler);
+
       function render() {
         if (!data) return;
+        var freshBody = $('viewbody');
+        if (freshBody) freshBody.style.filter = '';   // masked poll landed; drop the privacy blur
         var live = data.live || {}, rng = range();
         $('pill').textContent = live.offline ? 'offline' : (fmtRate(live.tokPerSec) + ' tok/s' + (live.perHour > 0 ? ' · ' + money(live.perHour) + '/hr' : ''));
         renderOpenApps(data.openApps || []);
-        var titles = { overview: 'Overview', sessions: 'Live sessions', budgets: 'Budgets', intelligence: 'Intelligence', gateways: 'Gateways', routing: 'Routing', logos: 'App logos', prefs: 'Preferences' };
+        var titles = { overview: 'Overview', sessions: 'Live sessions', budgets: 'Budgets', intelligence: 'Intelligence', gateways: 'Gateways', routing: 'Routing', logos: 'App logos', prefs: 'Preferences', fleet: 'Live fleet', opscost: 'Session cost', modelcmp: 'Model compare', recon: 'Reconciliation', routingrec: 'Routing advisor', runway: 'Runway' };
         $('pagetitle').textContent = titles[view] || 'Overview';
         var body = '';
         if (view === 'overview') body = renderOverview(rng);
@@ -13420,7 +15336,7 @@ final class DashboardServer {
           (data.liveApps || []).forEach(function (la) { liveMap[String(la.name || '').toLowerCase()] = la.tokPerSec || 0; });
           var projMap = (data.insights && data.insights.projects) || {};
           var aRows = (rng.apps || []).map(function (a) {
-            return { name: a.name, tokens: a.tokens || 0, spend: a.spend || 0, sharePct: a.sharePct, liveTps: liveMap[String(a.name || '').toLowerCase()] || 0, project: projMap[a.name] || '' };
+            return { name: a.name, tokens: a.tokens || 0, spend: a.spend || 0, costSource: a.costSource, sharePct: a.sharePct, liveTps: liveMap[String(a.name || '').toLowerCase()] || 0, project: projMap[a.name] || '' };
           }).filter(function (a) {
             return !appQuery || String(a.name || '').toLowerCase().indexOf(appQuery.toLowerCase()) >= 0 || String(a.project || '').toLowerCase().indexOf(appQuery.toLowerCase()) >= 0;
           }).sort(function (a, b) {
@@ -13431,23 +15347,42 @@ final class DashboardServer {
             return appSort.desc ? (b[appSort.key] || 0) - (a[appSort.key] || 0) : (a[appSort.key] || 0) - (b[appSort.key] || 0);
           });
           var totAppTok = Math.max(1, aRows.reduce(function (s, a) { return s + (a.tokens || 0); }, 0));
-          body = '<section class="card"><div class="cardhead"><h2>Applications</h2><div class="spacer"></div><input class="search" id="appsearch" placeholder="Search apps or projects" value="' + esc(appQuery) + '"/></div>' + (aRows.length ? ('<table><thead><tr><th data-as="name" style="cursor:pointer">Application</th><th>Project</th><th class="num" data-as="liveTps" style="cursor:pointer">Live</th><th class="num" data-as="tokens" style="cursor:pointer">Usage</th><th class="num" data-as="spend" style="cursor:pointer">Actual</th><th style="width:22%">Share</th></tr></thead><tbody>' + aRows.map(function (a) {
+          body = '<section class="card"><div class="cardhead"><h2>Applications</h2><div class="spacer"></div><input class="search" id="appsearch" placeholder="Search apps or projects" value="' + esc(appQuery) + '"/></div>' + (aRows.length ? ('<table><thead><tr><th data-as="name" style="cursor:pointer">Application</th><th>Project</th><th class="num" data-as="liveTps" style="cursor:pointer">Live</th><th class="num" data-as="tokens" style="cursor:pointer">Usage</th><th class="num" data-as="spend" style="cursor:pointer">Spend</th><th style="width:22%">Share</th></tr></thead><tbody>' + aRows.map(function (a) {
             var pct = a.sharePct != null ? a.sharePct : (a.tokens || 0) / totAppTok * 100;
-            return '<tr class="clickable" data-dk="app" data-dn="' + esc(a.name) + '"><td><div style="display:flex;align-items:center;gap:8px"><span class="appbadge ' + (a.liveTps > 0 ? 'streaming' : '') + '"><span class="disc"><img src="' + esc(iconSrc(a.name)) + '" alt=""></span></span><b>' + esc(a.name) + '</b></div></td><td style="color:var(--muted);font-size:12px">' + esc(a.project || '—') + '</td><td class="num" style="color:' + (a.liveTps > 0 ? 'var(--emerald)' : 'var(--muted)') + '">' + (a.liveTps > 0 ? fmtRate(a.liveTps) + ' tok/s' : '—') + '</td><td class="num">' + fmtTok(a.tokens) + '</td><td class="num">' + money(a.spend) + '</td><td><div style="display:flex;align-items:center;gap:8px"><div class="bar"><i style="width:' + Math.max(2, pct).toFixed(1) + '%"></i></div><span style="color:var(--muted);font-size:11.5px;min-width:40px;text-align:right">' + pct.toFixed(1) + '%</span><span class="chev">›</span></div></td></tr>';
+            var aCs = inferCostSource(a, { kind: 'app', name: a.name });
+            return '<tr class="clickable" data-dk="app" data-dn="' + esc(a.name) + '"><td><div style="display:flex;align-items:center;gap:8px"><span class="appbadge ' + (a.liveTps > 0 ? 'streaming' : '') + '"><span class="disc"><img src="' + esc(iconSrc(a.name)) + '" alt=""></span></span><b>' + esc(a.name) + '</b></div></td><td style="color:var(--muted);font-size:12px">' + esc(a.project || '—') + '</td><td class="num" style="color:' + (a.liveTps > 0 ? 'var(--emerald)' : 'var(--muted)') + '">' + (a.liveTps > 0 ? fmtRate(a.liveTps) + ' tok/s' : '—') + '</td><td class="num">' + fmtTok(a.tokens) + '</td><td class="num">' + fmtSpendHTML(a.spend, aCs, a.tokens) + '</td><td><div style="display:flex;align-items:center;gap:8px"><div class="bar"><i style="width:' + Math.max(2, pct).toFixed(1) + '%"></i></div><span style="color:var(--muted);font-size:11.5px;min-width:40px;text-align:right">' + pct.toFixed(1) + '%</span><span class="chev">›</span></div></td></tr>';
           }).join('') + '</tbody></table>') : '<div class="empty">No application data yet</div>') + '</section>';
         } else if (view === 'intelligence') {
           var ins = data.insights || {};
           var items = [];
-          if (isFinite(ins.forecast)) items.push(['Month-end estimate', money(ins.forecast) + (ins.elapsed ? ' · ' + ins.elapsed + ' UTC days' : '')]);
+          if (isFinite(ins.forecast)) items.push(['Month-end estimate', '~' + money(ins.forecast) + (ins.elapsed ? ' · ' + ins.elapsed + ' UTC days' : '')]);
           (ins.warnings || []).forEach(function (w) { items.push(['Runaway alert', w]); });
           (ins.reviews || []).forEach(function (r) { items.push(['Plan review', r]); });
           var projs = {};
           (rng.apps || []).forEach(function (a) {
             var p = (ins.projects && Object.prototype.hasOwnProperty.call(ins.projects, a.name)) ? ins.projects[a.name] : 'Unassigned';
-            if (!projs[p]) projs[p] = { tokens: 0, spend: 0 };
-            projs[p].tokens += (a.tokens || 0); projs[p].spend += (a.spend || 0);
+            if (!projs[p]) projs[p] = { tokens: 0, spend: 0, hasBilled: false, hasEst: false, hasLocal: false, hasSub: false, hasUnknown: false };
+            var acs = inferCostSource(a, { kind: 'app', name: a.name });
+            projs[p].tokens += (a.tokens || 0);
+            projs[p].spend += (a.spend || 0);
+            if (acs === 'billed' && (a.spend || 0) > 0) projs[p].hasBilled = true;
+            else if (acs === 'estimated') projs[p].hasEst = true;
+            else if (acs === 'local') projs[p].hasLocal = true;
+            else if (acs === 'subscription') projs[p].hasSub = true;
+            else if (acs === 'mixed') { projs[p].hasBilled = true; projs[p].hasUnknown = true; }
+            else if ((a.tokens || 0) > 0 || acs === 'unknown') projs[p].hasUnknown = true;
           });
-          Object.keys(projs).forEach(function (p) { items.push(['Project · ' + p, fmtTok(projs[p].tokens) + ' tok · ' + money(projs[p].spend)]); });
+          Object.keys(projs).forEach(function (p) {
+            var pr = projs[p], spTxt;
+            if (pr.hasBilled && (pr.hasUnknown || pr.hasLocal || pr.hasSub)) spTxt = money(pr.spend) + ' billed + unbilled';
+            else if (pr.hasBilled) spTxt = money(pr.spend);
+            else if (pr.hasEst) spTxt = '~' + money(pr.spend) + ' est.';
+            else if (pr.hasLocal && !pr.hasUnknown && !pr.hasSub) spTxt = 'local';
+            else if (pr.hasSub && !pr.hasUnknown && !pr.hasLocal) spTxt = 'plan';
+            else if (pr.tokens > 0 || pr.hasUnknown) spTxt = 'unbilled';
+            else spTxt = '$0.00';
+            items.push(['Project · ' + p, fmtTok(pr.tokens) + ' tok · ' + spTxt]);
+          });
           Object.keys(ins.team || {}).forEach(function (k) { items.push(['Workspace · ' + k, ins.team[k]]); });
           if (ins.status) items.push(['Reports', ins.status]);
           body = '<section class="card"><div class="cardhead"><h2>Intelligence</h2></div>' + (items.map(function (x) {
@@ -13459,8 +15394,10 @@ final class DashboardServer {
             '<div class="row clickable" data-dk="gateway" data-dn="Primary LiteLLM"><b class="grow">Primary LiteLLM</b><span>' + esc(live.statusText || 'Connected') + '</span><span class="chev">›</span></div>' +
             gws.map(function (g) { return '<div class="row clickable" data-dk="gateway" data-dn="' + esc(g[0]) + '"><b class="grow">' + esc(g[0]) + '</b><span>' + esc(g[1]) + '</span><span class="chev">›</span></div>'; }).join('') + '</section>';
         } else if (view === 'routing') {
-          body = (rng.apps || []).slice(0, 6).map(function (a) {
-            return '<div class="card clickable" data-dk="app" data-dn="' + esc(a.name) + '"><div class="route"><span class="appbadge"><span class="disc"><img src="' + esc(iconSrc(a.name)) + '" alt=""></span></span><b>' + esc(a.name) + '</b><span class="wire"></span><span>LiteLLM</span><span class="wire"></span><b>' + fmtTok(a.tokens) + '</b><span class="chev">›</span></div></div>';
+          body = (rng.apps || []).map(function (a) {
+            var route = a.route === 'proxy' ? 'LiteLLM' : a.route === 'subscription' ? 'Subscription' :
+              a.route === 'local' ? 'Local record' : a.route === 'mixed' ? 'Mixed' : 'Unverified';
+            return '<div class="card clickable" data-dk="app" data-dn="' + esc(a.name) + '"><div class="route"><span class="appbadge"><span class="disc"><img src="' + esc(iconSrc(a.name)) + '" alt=""></span></span><b>' + esc(a.name) + '</b><span class="wire"></span><span>' + route + '</span><span class="wire"></span><b>' + fmtTok(a.tokens) + '</b><span class="chev">›</span></div></div>';
           }).join('') || '<div class="card"><div class="empty">No active routes</div></div>';
         } else if (view === 'logos') {
           var cat = (data.iconCatalog && data.iconCatalog.length) ? data.iconCatalog : ['antigravity', 'factory', 'grokbot', 'codex', 'claude', 'cursor', 'hermes', 'gemini', 'ollama', 'openai', 'anthropic', 'openrouter'].map(function (id) { return { id: id, name: id }; });
@@ -13468,6 +15405,18 @@ final class DashboardServer {
           body = '<section class="card"><div class="cardhead"><h2>App logos (' + cat.length + ')</h2><div class="spacer"></div><input class="search" id="logosearch" placeholder="Filter logos" value="' + esc(logoQuery) + '"/><button class="btn primary" id="editlogosbtn">Customize in Preferences…</button></div><div class="logogrid">' +
             fcat.map(function (c) { return '<div class="logocard"><div class="appbadge"><div class="disc"><img src="' + esc(iconSrc('', '', c.id)) + '" alt=""></div></div><div>' + esc(c.name || c.id) + '</div></div>'; }).join('') +
             '</div></section>';
+        } else if (view === 'fleet') {
+          body = renderFleet();
+        } else if (view === 'opscost') {
+          body = renderOpsCost();
+        } else if (view === 'modelcmp') {
+          body = renderModelCmp(rng);
+        } else if (view === 'recon') {
+          body = renderRecon(rng);
+        } else if (view === 'routingrec') {
+          body = renderRoutingRec(rng);
+        } else if (view === 'runway') {
+          body = renderRunway(rng);
         } else {
           body = '<section class="card"><div class="cardhead"><h2>Preferences</h2></div><div class="row"><span class="grow">Native Settings &amp; API Key</span><button class="btn primary" id="openprefsbtn">Open Preferences (⌘,)</button></div></section>';
         }
@@ -13544,6 +15493,33 @@ final class DashboardServer {
       $('islandbtn').onclick = function () { postAPI('/api/mode?set=island'); };
       $('pillbtn').onclick = function () { postAPI('/api/mode?set=pill'); };
       $('browserbtn').onclick = function () { postAPI('/api/mode?set=browser'); };
+      var PRIVACY = document.documentElement.getAttribute('data-tb-privacy') === '1';
+      function applyPrivacyUI() {
+        var b = $('privacybtn');
+        if (b) {
+          b.textContent = 'Privacy mask: ' + (PRIVACY ? 'on' : 'off');
+          b.classList.toggle('on', PRIVACY);
+        }
+        document.documentElement.setAttribute('data-tb-privacy', PRIVACY ? '1' : '0');
+      }
+      applyPrivacyUI();
+      $('privacybtn').onclick = function () {
+        var turningOn = !PRIVACY;
+        fetch('/api/privacy?set=' + (turningOn ? 'on' : 'off'), { method: 'POST', headers: { 'X-TokenBurn-Token': CSRF } })
+          .then(function (r) { return r.ok ? r.json() : null; })
+          .then(function (j) {
+            if (!j || !j.ok) return;
+            PRIVACY = turningOn;
+            applyPrivacyUI();
+            // The stats payloads are masked server-side, but the cached snapshot in
+            // this tab still holds real labels: blur identity-bearing regions until
+            // the next masked poll replaces them, so no real names ever flash.
+            var vb = $('viewbody');
+            if (vb) vb.style.filter = 'blur(9px)';
+            if (!drawerEl.hidden) drawerEl.style.filter = 'blur(9px)';
+            poll(true);
+          });
+      };
 
       var drawerBackdrop = document.createElement('div');
       drawerBackdrop.className = 'drawer-backdrop';
@@ -13554,8 +15530,10 @@ final class DashboardServer {
       document.body.appendChild(drawerBackdrop);
       document.body.appendChild(drawerEl);
 
-      var drawerTimer = null, drawerState = null;
+      var drawerTimer = null, drawerState = null, detailReqSeq = 0, detailAbort = null;
       function closeDetail() {
+        detailReqSeq++;
+        if (detailAbort) { try { detailAbort.abort(); } catch (e) {} detailAbort = null; }
         drawerBackdrop.hidden = true;
         drawerEl.hidden = true;
         drawerState = null;
@@ -13577,11 +15555,16 @@ final class DashboardServer {
       var csBtn = $('copysumbtn');
       if (csBtn) csBtn.onclick = function () {
         if (!data) return;
-        var rng = range(), lv = data.live || {};
+        var rng = range(), lv = data.live || {}, sm = savingsMeta(rng);
+        var spendLine = (rng.spend > 0 || !(rng.tokens > 0)) ? money(rng.spend || 0) : 'unbilled';
+        var dirLine = sm.hasComparison ? ('~' + money(rng.directListPrice)) : 'n/a';
+        var savLine = sm.hasComparison
+          ? (((rng.savings || 0) < 0 ? '' : '~') + money(rng.savings) + ' (' + (rng.savingsPct || 0).toFixed(1) + '%' + (sm.isPartial ? ', ' + sm.coveragePct.toFixed(0) + '% covered' : '') + ')')
+          : 'n/a';
         var md = '**TokenBurn (' + period + ')**\n' +
           '- Tokens: ' + fmtTok(rng.tokens) + ' (' + fmtTok(rng.localTokens) + ' local)\n' +
-          '- LiteLLM Spend: ' + money(rng.spend) + ' (Direct API est. ' + money(rng.directListPrice) + ')\n' +
-          '- Est. Savings: ' + money(rng.savings) + ' (' + (rng.savingsPct || 0).toFixed(1) + '%)\n' +
+          '- Billed Spend: ' + spendLine + ' (Direct API est. ' + dirLine + ')\n' +
+          '- Est. Savings: ' + savLine + '\n' +
           '- Gateway: ' + (lv.statusText || 'Connected');
         if (navigator.clipboard && navigator.clipboard.writeText) {
           navigator.clipboard.writeText(md).then(function () {
@@ -13598,43 +15581,98 @@ final class DashboardServer {
         return (sec / 3600).toFixed(1) + 'h ago';
       }
 
-      function renderMiniTrend(daily) {
+      function renderMiniTrend(daily, ctx) {
         if (!daily || !daily.length) return '';
         var maxV = Math.max.apply(null, daily.map(function (d) { return d.tokens || 0; }).concat([1]));
         var W = 480, H = 76, bw = W / daily.length;
         var bars = daily.map(function (d, i) {
           var h = Math.max(2, (d.tokens || 0) / maxV * (H - 14));
           var x = (i * bw + 2).toFixed(1), y = (H - h - 2).toFixed(1), w = Math.max(4, bw - 4).toFixed(1);
-          return '<rect x="' + x + '" y="' + y + '" width="' + w + '" height="' + h.toFixed(1) + '" rx="3" fill="var(--from)" opacity="' + ((d.tokens || 0) > 0 ? '0.85' : '0.18') + '"><title>' + esc(d.date) + ': ' + fmtTok(d.tokens) + ' tok · ' + money(d.spend) + '</title></rect>';
+          var bCs = inferCostSource(d, ctx || {});
+          return '<rect x="' + x + '" y="' + y + '" width="' + w + '" height="' + h.toFixed(1) + '" rx="3" fill="var(--from)" opacity="' + ((d.tokens || 0) > 0 ? '0.85' : '0.18') + '"><title>' + esc(d.date) + ': ' + fmtTok(d.tokens) + ' tok · ' + esc(fmtSpendPlain(d.spend, bCs, d.tokens)) + '</title></rect>';
         }).join('');
-        return '<svg viewBox="0 0 ' + W + ' ' + H + '" style="width:100%;height:76px;display:block">' + bars + '</svg>';
+        var maxS = 0;
+        daily.forEach(function (d) { if ((d.spend || 0) > maxS) maxS = d.spend || 0; });
+        var spendLine = '';
+        if (maxS > 0) {
+          var spts = daily.map(function (d, i) {
+            return (i * bw + bw / 2).toFixed(1) + ',' + (H - 4 - (d.spend || 0) / maxS * (H - 12)).toFixed(1);
+          });
+          spendLine = '<polyline points="' + spts.join(' ') + '" fill="none" stroke="#fb7185" stroke-width="1.6" opacity="0.9" stroke-linejoin="round"/>';
+        }
+        return '<svg viewBox="0 0 ' + W + ' ' + H + '" style="width:100%;height:76px;display:block">' + bars + spendLine + '</svg>';
+      }
+
+      // Isolated P1 analytics renderer for the detail drawer; renderDetail appends
+      // its output. Kept self-contained so drawer edits elsewhere stay conflict-free.
+      function renderAnalytics(a) {
+        if (!a) return '';
+        var totals = [['Input', a.input || 0], ['Output', a.output || 0], ['Cached', a.cached || 0], ['Uncached', a.uncached || 0]]
+          .map(function (kv) { return '<div class="period-box"><small>' + esc(kv[0]) + '</small><b>' + fmtTok(kv[1]) + '</b></div>'; }).join('');
+        var last = a.lastSuccessEpoch > 0 ? fmtAge(Math.max(0, (Date.now() - a.lastSuccessEpoch * 1000) / 1000)) : '';
+        var facts = [
+          ['Avg latency', a.avgLatency > 0 ? a.avgLatency.toFixed(2) + 's' : '—'],
+          ['p95 latency', a.p95Latency > 0 ? a.p95Latency.toFixed(2) + 's' : '—'],
+          ['Cost / M tok', a.costPerMillion > 0 ? money(a.costPerMillion) : '—'],
+          ['Provider', a.provider || '—'],
+          ['Gateway', a.gateway || '—']
+        ];
+        if (last) facts.push(['Last poll', last]);
+        if (a.subscriptionCost != null) facts.push(['Subscription (monthly)', money(a.subscriptionCost)]);
+        return '<div class="drawer-sec"><h3>Usage analytics</h3>' +
+          '<div class="period-grid">' + totals + '</div>' +
+          '<table><tbody>' + facts.map(function (kv) {
+            return '<tr><td style="color:var(--muted)">' + esc(kv[0]) + '</td><td class="num">' + esc(kv[1]) + '</td></tr>';
+          }).join('') + '</tbody></table>' +
+          (a.hourly && a.hourly.length ? '<div style="margin-top:10px">' + renderMiniTrend(a.hourly) + '</div>' : '') +
+          '</div>';
       }
 
       function renderDetail(d) {
+        drawerEl.style.filter = '';   // fresh masked detail landed; drop the privacy blur
         if (d.kind === 'savings') {
-          var shtml = '<div class="drawer-head"><div class="grow"><h2 class="drawer-title">' + esc(d.name) + '</h2><div class="drawer-sub">Cache-aware retail API estimate vs actual LiteLLM proxy spend</div></div><button class="drawer-close" id="drawerclose" title="Close">×</button></div>' +
+          var sm = savingsMeta(d);
+          var savNeg = (d.savings || 0) < 0;
+          var covBanner = sm.isPartial
+            ? '<div class="cov-banner">Partial comparison: covers <b>' + sm.coveragePct.toFixed(1) + '%</b> of billed spend (' + money(sm.coveredSpend) + ' priced · ' + money(sm.unpricedSpend) + ' unpriced excluded from savings).</div>'
+            : '';
+          var shtml = '<div class="drawer-head"><div class="grow"><h2 class="drawer-title">' + esc(d.name) + '</h2><div class="drawer-sub">Cache-aware retail API estimate vs covered billed proxy spend</div></div><button class="drawer-close" id="drawerclose" title="Close">×</button></div>' +
+            covBanner +
             '<div class="drawer-kpis">' +
-            '<div class="drawer-kpi"><div class="label">Direct API est.</div><div class="val">' + money(d.directListPrice) + '</div></div>' +
-            '<div class="drawer-kpi"><div class="label">Actual spend</div><div class="val" style="color:var(--amber)">' + money(d.spend) + '</div></div>' +
-            '<div class="drawer-kpi"><div class="label">Est. savings</div><div class="val" style="color:var(--emerald)">' + money(d.savings) + '</div></div>' +
-            '<div class="drawer-kpi"><div class="label">Savings %</div><div class="val" style="color:var(--emerald)">' + (d.savingsPct || 0).toFixed(1) + '%</div></div>' +
-            '</div><div class="drawer-sec"><h3>Per-model savings</h3><table><thead><tr><th>Model</th><th class="num">Direct est.</th><th class="num">Actual</th><th class="num">Savings</th></tr></thead><tbody>' +
+            '<div class="drawer-kpi"><div class="label">Direct API est.</div><div class="val"' + (sm.hasComparison ? '' : ' style="color:var(--muted)"') + '>' + (sm.hasComparison ? '~' + money(d.directListPrice) : '—') + '</div></div>' +
+            '<div class="drawer-kpi"><div class="label">' + (sm.isPartial ? 'Covered billed spend' : 'Billed spend') + '</div><div class="val" style="color:var(--amber)">' + (sm.coveredSpend > 0 || sm.totalSpend === 0 ? money(sm.coveredSpend) : '—') + '</div>' + (sm.isPartial ? '<div class="sub">of ' + money(sm.totalSpend) + ' total billed</div>' : '') + '</div>' +
+            '<div class="drawer-kpi"><div class="label">Est. savings</div><div class="val" style="color:' + (!sm.hasComparison ? 'var(--muted)' : (savNeg ? 'var(--rose)' : 'var(--emerald)')) + '">' + (sm.hasComparison ? ((savNeg ? '' : '~') + money(d.savings)) : '—') + '</div></div>' +
+            '<div class="drawer-kpi"><div class="label">Savings %</div><div class="val" style="color:' + (!sm.hasComparison ? 'var(--muted)' : (savNeg ? 'var(--rose)' : 'var(--emerald)')) + '">' + (sm.hasComparison ? (d.savingsPct || 0).toFixed(1) + '%' : '—') + '</div>' + (sm.isPartial ? '<div class="sub">' + sm.coveragePct.toFixed(0) + '% coverage</div>' : '') + '</div>' +
+            '</div><div class="drawer-sec"><h3>Per-model savings</h3><table><thead><tr><th>Model</th><th class="num">Direct est.</th><th class="num">Spend</th><th class="num">Est. savings</th></tr></thead><tbody>' +
             (d.models || []).slice(0, 12).map(function (m) {
-              return '<tr><td><b>' + esc(m.name) + '</b></td><td class="num">' + money(m.directEstimate) + '</td><td class="num">' + (m.spend > 0 ? money(m.spend) : 'local') + '</td><td class="num sav-pos">' + money(m.savings) + '</td></tr>';
+              var mCs = inferCostSource(m, { kind: 'model' });
+              var mComparable = (mCs === 'billed' || mCs === 'mixed') && (m.spend || 0) > 0 && (m.directEstimate || 0) > 0;
+              var mDir = (m.directEstimate || 0) > 0 ? ('~' + money(m.directEstimate)) : '<span class="prov-muted">—</span>';
+              var mSav = mComparable
+                ? '<span class="' + ((m.savings || 0) < 0 ? 'sav-neg' : 'sav-pos') + '">' + ((m.savings || 0) < 0 ? '' : '~') + money(m.savings) + '</span>'
+                : '<span class="prov-muted">—</span>';
+              return '<tr class="clickable" data-dk="model" data-dn="' + esc(m.name) + '"><td><b>' + esc(m.name) + '</b>' + modelProvBadge(m) + '</td><td class="num">' + mDir + '</td><td class="num">' + fmtSpendHTML(m.spend, mCs, m.tokens) + '</td><td class="num">' + mSav + '<span class="chev">›</span></td></tr>';
             }).join('') + '</tbody></table></div>';
           drawerEl.innerHTML = shtml;
           var scb = $('drawerclose'); if (scb) scb.onclick = closeDetail;
           return;
         }
         var isGw = d.kind === 'gateway';
+        var isModel = d.kind === 'model';
         var live = d.live || {};
+        var detailCtx = { kind: d.kind, name: d.name, trackingMode: live.trackingMode, fallbackSource: d.costSource };
+        var provLabels = { billed: 'Billed', local: 'Local', subscription: 'Subscription', estimated: 'Estimated', mixed: 'Mixed', unknown: 'Unbilled' };
         var statusBadge = isGw
           ? '<span class="pill-tag ' + (d.offline ? '' : 'live') + '">' + esc(d.statusText || (d.offline ? 'Offline' : 'Connected')) + '</span>'
-          : (live.streaming ? '<span class="pill-tag live">Streaming · ' + fmtRate(live.tokPerSec) + ' tok/s</span>'
-            : (live.running ? '<span class="pill-tag">Running</span>' : '<span class="pill-tag">Idle</span>'));
+          : isModel
+            ? '<span class="pill-tag">' + esc((d.costSource && provLabels[d.costSource]) || 'Model') + '</span>'
+            : (live.streaming ? '<span class="pill-tag live">Streaming · ' + fmtRate(live.tokPerSec) + ' tok/s</span>'
+              : (live.running ? '<span class="pill-tag">Running</span>' : '<span class="pill-tag">Idle</span>'));
         var subLine = isGw
           ? (d.endpoint || 'LiteLLM Proxy') + (d.lastSuccessAgoSec != null ? ' · last poll ' + fmtAge(d.lastSuccessAgoSec) : '')
-          : ('Tracking: ' + (live.trackingMode || 'proxy') + (d.project ? ' · Project: ' + d.project : ''));
+          : isModel
+            ? ('Model' + (d.provider ? ' · ' + d.provider : '') + (d.costSource ? ' · ' + (provLabels[d.costSource] || d.costSource) : ''))
+            : ('Tracking: ' + (live.trackingMode || d.costSource || 'unverified') + (d.project ? ' · Project: ' + d.project : ''));
         var html = '<div class="drawer-head">' +
           '<span class="appbadge ' + (live.streaming ? 'streaming' : '') + '"><span class="disc"><img src="' + esc(iconSrc(isGw ? 'litellm' : d.name, live.bundleID)) + '" alt=""></span></span>' +
           '<div class="grow"><h2 class="drawer-title">' + esc(d.name) + '</h2><div class="drawer-sub">' + esc(subLine) + '</div></div>' +
@@ -13643,9 +15681,22 @@ final class DashboardServer {
 
         var periods = d.periods || [];
         var p1d = periods[0] || { tokens: 0, spend: 0 }, p7d = periods[1] || { tokens: 0, spend: 0 };
+        var p7dCs = inferCostSource(p7d, detailCtx);
+        var p7dParts = spendParts(p7d.spend, p7dCs, p7d.tokens);
+        var p7dSub = '';
+        if (p7dCs === 'unknown') p7dSub = live.trackingMode ? ('Not reported (' + live.trackingMode + ')') : 'Cost not reported';
+        else if (p7dCs === 'local') p7dSub = 'Local record · charge not reported';
+        else if (p7dCs === 'subscription') p7dSub = 'Covered by subscription';
+        else if (p7dCs === 'estimated') p7dSub = 'Estimated (not billed)';
+        else if (p7dCs === 'mixed') p7dSub = 'Billed portion · excludes unbilled';
+        if ((p7d.directEstimate || 0) > 0) {
+          p7dSub = (p7dSub ? p7dSub + ' · ' : '') + '~' + money(p7d.directEstimate) + ' direct est.' +
+            (p7d.coveragePct != null && isFinite(p7d.coveragePct) && p7d.coveragePct < 99.5 ? ' (' + p7d.coveragePct.toFixed(0) + '% covered)' : '');
+        }
+        if (p7d.estimatedTokens > 0) p7dSub += ' · sample: ' + fmtTok(p7d.estimatedTokens) + ' tokens';
         html += '<div class="drawer-kpis">' +
-          '<div class="drawer-kpi"><div class="label">' + (isGw ? 'Proxy 24h tokens' : 'Today tokens') + '</div><div class="val">' + fmtTok(isGw ? p1d.tokens : (live.todayTokens || p1d.tokens)) + '</div></div>' +
-          '<div class="drawer-kpi"><div class="label">7-day spend</div><div class="val" style="color:var(--amber)">' + money(p7d.spend) + '</div></div>' +
+          '<div class="drawer-kpi"><div class="label">' + (isGw ? 'Proxy 24h tokens' : (isModel ? '24h tokens' : 'Today tokens')) + '</div><div class="val">' + fmtTok((isGw || isModel) ? p1d.tokens : (live.todayTokens || p1d.tokens)) + '</div></div>' +
+          '<div class="drawer-kpi"><div class="label">7-day spend</div><div class="val" style="color:' + (p7dParts.muted ? 'var(--muted)' : 'var(--amber)') + '">' + esc(p7dParts.text) + '</div>' + (p7dSub ? '<div class="sub">' + esc(p7dSub) + '</div>' : '') + '</div>' +
           '<div class="drawer-kpi"><div class="label">Avg TTFT (recent)</div><div class="val">' + (d.avgTtftSec > 0 ? d.avgTtftSec.toFixed(2) + 's' : '—') + '</div></div>' +
           '<div class="drawer-kpi"><div class="label">Prompt cache hit</div><div class="val" style="color:var(--emerald)">' + (d.cacheHitPct > 0 ? d.cacheHitPct.toFixed(1) + '%' : '—') + '</div></div>' +
           '</div>';
@@ -13674,12 +15725,19 @@ final class DashboardServer {
         if (periods.length) {
           html += '<div class="drawer-sec"><h3>Period breakdown</h3><div class="period-grid">' +
             periods.map(function (p) {
-              return '<div class="period-box"><small>' + esc(p.label) + '</small><b>' + fmtTok(p.tokens) + '</b><small>' + money(p.spend) + '</small></div>';
+              var pCs = inferCostSource(p, detailCtx);
+              var extra = [];
+              if ((p.directEstimate || 0) > 0) extra.push('~' + money(p.directEstimate) + ' direct est.');
+              if (p.observedTokens > 0) extra.push('Sample: ' + fmtTok(p.observedTokens) + ' tokens');
+              if (p.coveragePct != null && isFinite(p.coveragePct) && p.coveragePct < 99.5) extra.push(p.coveragePct.toFixed(0) + '% covered');
+              if ((p.unattributedTokens || 0) > 0.5) extra.push(fmtTok(p.unattributedTokens) + ' unattributed');
+              return '<div class="period-box"><small>' + esc(p.label) + '</small><b>' + fmtTok(p.tokens) + '</b><small>' + fmtSpendHTML(p.spend, pCs, p.tokens) + '</small>' + (extra.length ? '<small class="prov-muted" style="margin-top:2px">' + esc(extra.join(' · ')) + '</small>' : '') + '</div>';
             }).join('') + '</div></div>';
         }
 
-        if (d.daily && d.daily.length) {
-          html += '<div class="drawer-sec"><h3>14-day trend</h3>' + renderMiniTrend(d.daily) + '</div>';
+        var trendBk = (d.hourly && d.hourly.length) ? d.hourly : (d.daily || []);
+        if (trendBk.length) {
+          html += '<div class="drawer-sec"><h3>' + (d.hourly && d.hourly.length ? '24-hour trend (UTC) — tokens & spend' : '14-day trend — tokens & spend') + '</h3>' + renderMiniTrend(trendBk, detailCtx) + '</div>';
         }
 
         if (isGw && d.routedApps && d.routedApps.length) {
@@ -13688,34 +15746,60 @@ final class DashboardServer {
           }).join('') + '</div>';
         }
 
+        if (isModel && d.apps && d.apps.length) {
+          html += '<div class="drawer-sec"><h3>Applications</h3>' + d.apps.map(function (a) {
+            var aCs = inferCostSource(a, { kind: 'app', name: a.name });
+            return '<div class="row clickable" data-dk="app" data-dn="' + esc(a.name) + '"><span class="appbadge"><span class="disc"><img src="' + esc(iconSrc(a.name)) + '" alt=""></span></span><b class="grow">' + esc(a.name) + '</b><span>' + fmtTok(a.tokens || 0) + ' · ' + fmtSpendHTML(a.spend, aCs, a.tokens) + '</span><span class="chev">›</span></div>';
+          }).join('') + '</div>';
+        }
+
         var models = d.models || [];
         if (models.length) {
           html += '<div class="drawer-sec"><h3>Models (recent ' + (d.recentRequestCount || 0) + ' reqs)</h3><table><thead><tr><th>Model</th><th class="num">Tokens</th><th class="num">TTFT</th><th class="num">Cache</th><th class="num">Spend</th></tr></thead><tbody>' +
             models.map(function (m) {
-              return '<tr><td><b>' + esc(m.name) + '</b></td><td class="num">' + fmtTok(m.tokens) + '</td><td class="num" style="color:var(--muted)">' + (m.avgTtftSec > 0 ? m.avgTtftSec.toFixed(1) + 's' : '—') + '</td><td class="num">' + (m.cachePct > 0 ? m.cachePct.toFixed(0) + '%' : '—') + '</td><td class="num">' + (m.spend > 0 ? money(m.spend) : 'local') + '</td></tr>';
+              var mCs = inferCostSource(m, { kind: 'model', trackingMode: live.trackingMode, fallbackSource: d.costSource });
+              return '<tr class="clickable" data-dk="model" data-dn="' + esc(m.name) + '"><td><b>' + esc(m.name) + '</b></td><td class="num">' + fmtTok(m.tokens) + '</td><td class="num" style="color:var(--muted)">' + (m.avgTtftSec > 0 ? m.avgTtftSec.toFixed(1) + 's' : '—') + '</td><td class="num">' + (m.cachePct > 0 ? m.cachePct.toFixed(0) + '%' : '—') + '</td><td class="num">' + fmtSpendHTML(m.spend, mCs, m.tokens) + '<span class="chev">›</span></td></tr>';
             }).join('') + '</tbody></table></div>';
         }
 
         var recent = d.recent || [];
         html += '<div class="drawer-sec"><h3>Recent requests</h3>' + (recent.length
-          ? '<table><thead><tr><th>Time</th><th>' + (isGw ? 'Harness / Model' : 'Model') + '</th><th class="num">Tokens</th><th class="num">TTFT</th><th class="num">Cache</th><th class="num">Cost</th></tr></thead><tbody>' +
+          ? '<table><thead><tr><th>Time</th><th>' + (isGw ? 'Harness / Model' : (isModel ? 'Harness' : 'Model')) + '</th><th class="num">Tokens</th><th class="num">TTFT</th><th class="num">Cache</th><th class="num">Cost</th></tr></thead><tbody>' +
             recent.slice(0, 15).map(function (r) {
               var dt = new Date(r.ts * 1000);
               var ts = dt.toTimeString().slice(0, 8);
-              var label = isGw ? (esc(r.source) + ' · ' + esc(r.model)) : esc(r.model);
-              return '<tr><td style="color:var(--muted);font-size:11.5px">' + ts + '</td><td style="font-size:12px;max-width:170px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="' + label + '">' + label + '</td><td class="num">' + fmtTok(r.tokens) + '</td><td class="num" style="color:var(--muted)">' + (r.ttftSec > 0 ? r.ttftSec.toFixed(1) + 's' : '—') + '</td><td class="num" style="color:var(--emerald)">' + (r.cachePct > 0 ? r.cachePct.toFixed(0) + '%' : '—') + '</td><td class="num">' + (r.spend > 0 ? money(r.spend) : '—') + '</td></tr>';
+              var label = isGw ? (esc(r.source) + ' · ' + esc(r.model)) : (isModel ? esc(r.source || '—') : esc(r.model));
+              var rCs = inferCostSource(r, detailCtx);
+              return '<tr><td style="color:var(--muted);font-size:11.5px">' + ts + '</td><td style="font-size:12px;max-width:170px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="' + label + '">' + label + '</td><td class="num">' + fmtTok(r.tokens) + '</td><td class="num" style="color:var(--muted)">' + (r.ttftSec > 0 ? r.ttftSec.toFixed(1) + 's' : '—') + '</td><td class="num" style="color:var(--emerald)">' + (r.cachePct > 0 ? r.cachePct.toFixed(0) + '%' : '—') + '</td><td class="num">' + fmtSpendHTML(r.spend, rCs, r.tokens) + '</td></tr>';
             }).join('') + '</tbody></table>'
           : '<div class="empty">No recent in-window requests recorded yet.</div>') + '</div>';
+
+        html += renderAnalytics(d.analytics);
 
         drawerEl.innerHTML = html;
         var cb = $('drawerclose'); if (cb) cb.onclick = closeDetail;
       }
 
       function fetchDetail(kind, name, silent) {
-        fetch('/api/detail?kind=' + encodeURIComponent(kind) + '&name=' + encodeURIComponent(name), { cache: 'no-store' })
-          .then(function (r) { return r.json(); })
-          .then(renderDetail)
-          .catch(function () {
+        var seq = ++detailReqSeq;
+        if (detailAbort) { try { detailAbort.abort(); } catch (e) {} detailAbort = null; }
+        var opts = { cache: 'no-store' };
+        if (typeof AbortController !== 'undefined') {
+          detailAbort = new AbortController();
+          opts.signal = detailAbort.signal;
+        }
+        fetch('/api/detail?kind=' + encodeURIComponent(kind) + '&name=' + encodeURIComponent(name), opts)
+          .then(function (r) {
+            if (!r.ok) throw new Error('HTTP ' + r.status);
+            return r.json();
+          })
+          .then(function (payload) {
+            if (seq !== detailReqSeq || !drawerState || drawerEl.hidden || drawerState.kind !== kind || drawerState.name !== name) return;
+            renderDetail(payload);
+          })
+          .catch(function (err) {
+            if (err && err.name === 'AbortError') return;
+            if (seq !== detailReqSeq || !drawerState || drawerEl.hidden || drawerState.kind !== kind || drawerState.name !== name) return;
             if (!silent) {
               drawerEl.innerHTML = '<div class="drawer-head"><h2 class="drawer-title">' + esc(name) + '</h2><button class="drawer-close" id="drawerclose">×</button></div><div class="empty">Could not load details.</div>';
               var cb2 = $('drawerclose'); if (cb2) cb2.onclick = closeDetail;
@@ -13724,6 +15808,7 @@ final class DashboardServer {
       }
 
       function openDetail(kind, name) {
+        detailReqSeq++;
         drawerBackdrop.hidden = false;
         drawerEl.hidden = false;
         drawerState = { kind: kind, name: name };
@@ -13754,19 +15839,23 @@ final class DashboardServer {
         if (!hit || !curBuckets.length) { tip.style.display = 'none'; return; }
         var b = curBuckets[Number(hit.getAttribute('data-i'))];
         if (!b) { tip.style.display = 'none'; return; }
-        tip.innerHTML = '<b>' + esc(b.date) + '</b><br>' + fmtTok(b.tokens) + ' tok · ' + money(b.spend);
+        var bCs = b.costSource && VALID_COST_SOURCES[b.costSource] ? b.costSource
+          : ((b.spend || 0) > 0 ? 'billed' : ((b.tokens || 0) > 0 && (b.localTokens || 0) >= (b.tokens || 0) ? 'local' : ((b.tokens || 0) > 0 ? 'unknown' : 'billed')));
+        tip.innerHTML = '<b>' + esc(dayLabel(b.date)) + '</b><br>' + fmtTok(b.tokens) + ' tok · ' + esc(fmtSpendPlain(b.spend, bCs, b.tokens));
         tip.style.display = 'block';
         tip.style.left = Math.min(window.innerWidth - 180, ev.clientX + 12) + 'px';
         tip.style.top = Math.max(8, ev.clientY - 54) + 'px';
       });
 
-      var lastStatsText = '';
+      var lastStatsText = '', statsReqSeq = 0;
       function poll(initial) {
         if (!initial && document.hidden) return;
+        var seq = ++statsReqSeq;
         fetch('/api/stats', { cache: 'no-store' }).then(function (r) {
           if (!r.ok) throw new Error('HTTP ' + r.status);
           return r.text();
         }).then(function (txt) {
+          if (seq !== statsReqSeq) return;
           if (!initial && txt === lastStatsText) return;
           lastStatsText = txt;
           data = JSON.parse(txt);
@@ -13780,6 +15869,301 @@ final class DashboardServer {
     </body>
     </html>
     """#
+}
+
+// MARK: - Request analytics (operations rollups + P1 detail metrics)
+
+extension AppDelegate {
+    private struct OpRollup {
+        var tokens = 0.0, spend = 0.0, prompt = 0.0, cached = 0.0
+        var completion = 0.0, genSec = 0.0, durSec = 0.0
+        var requests = 0
+        var durations: [Double] = []
+
+        mutating func add(_ r: Req) {
+            tokens += r.total
+            spend += r.spend
+            prompt += r.prompt
+            cached += r.cached
+            completion += r.completion
+            let dur = max(0, r.end.timeIntervalSince(r.start))
+            genSec += max(0, r.end.timeIntervalSince(r.genStart))
+            durSec += dur
+            requests += 1
+            durations.append(dur)
+        }
+    }
+
+    /// Per-session and per-model rollups over the live recent window. Proxy-scope
+    /// filtering already happened at ingest, so this only ever aggregates LiteLLM
+    /// requests. Sessions are the opaque hashed identifiers captured from proxy
+    /// metadata; rows without one are excluded from the session rollup.
+    func operationsStats(window: RateWindow) -> [String: Any] {
+        let from = window.end.addingTimeInterval(-window.span)
+        var bySession: [String: OpRollup] = [:]
+        var byModel: [String: OpRollup] = [:]
+        for r in litellm.reqs.values where r.end >= from && r.end <= window.end {
+            if !r.session.isEmpty { bySession[r.session, default: OpRollup()].add(r) }
+            byModel[r.model, default: OpRollup()].add(r)
+        }
+        let sessions: [[String: Any]] = bySession
+            .sorted { $0.value.tokens > $1.value.tokens }
+            .prefix(12)
+            .map { ["name": Privacy.label(.session, $0.key), "tokens": $0.value.tokens, "spend": $0.value.spend, "requests": $0.value.requests] }
+        let models: [[String: Any]] = byModel
+            .sorted { $0.value.tokens > $1.value.tokens }
+            .prefix(12)
+            .map { m, v in
+                [
+                    "name": Privacy.label(.model, m),
+                    "tokens": v.tokens,
+                    "spend": v.spend,
+                    "requests": v.requests,
+                    "avgLatency": v.requests > 0 ? v.durSec / Double(v.requests) : 0,
+                    "p95Latency": tbPercentile(v.durations),
+                    "tokPerSec": v.genSec > 0 ? v.completion / v.genSec : 0,
+                    "cachePct": v.prompt > 0 ? v.cached / v.prompt * 100 : 0
+                ]
+            }
+        var payload: [String: Any] = ["sessions": sessions, "models": models]
+        if let ls = litellm.lastSuccess { payload["lastSuccessEpoch"] = ls.timeIntervalSince1970 }
+        return payload
+    }
+
+    /// P1 metrics for the detail drawer: usage totals, latency spread, unit cost,
+    /// routing context, hourly trend, and the monthly subscription cost — the latter
+    /// only when the plan config maps this exact name to exactly one plan whose
+    /// `source` matches verbatim and an active ledger subscription carries that
+    /// plan's name verbatim.
+    func detailAnalytics(kind: String, name: String, matchedReqs: [Req], isGateway: Bool, now: Date) -> [String: Any] {
+        var input = 0.0, output = 0.0, cached = 0.0, spend = 0.0
+        var durations: [Double] = []
+        for r in matchedReqs {
+            input += r.prompt
+            output += r.completion
+            cached += r.cached
+            spend += r.spend
+            durations.append(max(0, r.end.timeIntervalSince(r.start)))
+        }
+        let totalTokens = input + output
+        var payload: [String: Any] = [
+            "input": input,
+            "output": output,
+            "cached": cached,
+            "uncached": max(0, input - cached),
+            "avgLatency": durations.isEmpty ? 0 : durations.reduce(0, +) / Double(durations.count),
+            "p95Latency": tbPercentile(durations),
+            "costPerMillion": totalTokens > 0 ? spend / totalTokens * 1_000_000 : 0,
+            "provider": topProvider(of: matchedReqs)
+        ]
+        let hasPrimary = matchedReqs.contains { $0.gateway == "primary" && $0.costSource != .local }
+        if isGateway {
+            payload["gateway"] = Privacy.label(.gateway, name)
+        } else if hasPrimary {
+            payload["gateway"] = "LiteLLM"
+        } else {
+            payload["gateway"] = ""
+        }
+        if (isGateway ? isPrimaryGatewayName(name) : hasPrimary), let ls = litellm.lastSuccess {
+            payload["lastSuccessEpoch"] = ls.timeIntervalSince1970
+        }
+        payload["hourly"] = hourlyTrend(matchedReqs, now: now)
+        if let sub = subscriptionCost(for: name) { payload["subscriptionCost"] = sub }
+        return payload
+    }
+
+    /// Provider namespace of the heaviest model in the set ("anthropic/claude-…" →
+    /// "anthropic"); empty when no model carries a namespaced id.
+    private func topProvider(of reqs: [Req]) -> String {
+        var byTokens: [String: Double] = [:]
+        for r in reqs { byTokens[r.model, default: 0] += r.total }
+        guard let top = byTokens.max(by: { $0.value < $1.value })?.key, top.contains("/") else { return "" }
+        return String(top[..<top.firstIndex(of: "/")!])
+    }
+
+    /// 24 hourly buckets ending at the current hour, in the dashboard's hourly
+    /// convention ("HH:00" label, local calendar).
+    private func hourlyTrend(_ reqs: [Req], now: Date) -> [[String: Any]] {
+        let curHourStart = Calendar.current.dateInterval(of: .hour, for: now)?.start ?? now
+        let df = DateFormatter()
+        df.dateFormat = "HH:00"
+        var out: [[String: Any]] = []
+        for offset in stride(from: 23, through: 0, by: -1) {
+            let hStart = curHourStart.addingTimeInterval(Double(-offset) * 3600)
+            let hEnd = hStart.addingTimeInterval(3600)
+            var tok = 0.0, sp = 0.0
+            for r in reqs where r.end >= hStart && r.end < hEnd {
+                tok += r.total
+                sp += r.spend
+            }
+            out.append(["date": df.string(from: hStart), "tokens": tok, "spend": sp])
+        }
+        return out
+    }
+
+    private func subscriptionCost(for name: String) -> Double? {
+        let plans = insights.options?.plans ?? [:]
+        let keys = plans.filter { $0.value.source == name }.map(\.key)
+        guard keys.count == 1 else { return nil }
+        return SubscriptionLedger.shared.activeEntries().first { $0.name == keys[0] }?.monthlyUSD
+    }
+}
+
+/// Nearest-rank percentile over per-request durations; empty input yields 0.
+/// Distinctive name so concurrent in-file helpers can never collide.
+private func tbPercentile(_ durations: [Double], _ p: Double = 0.95) -> Double {
+    guard !durations.isEmpty else { return 0 }
+    let sorted = durations.sorted()
+    let idx = min(sorted.count - 1, max(0, Int(ceil(p * Double(sorted.count))) - 1))
+    return sorted[idx]
+}
+
+// MARK: - Privacy presentation mode
+
+/// Presentation privacy mode ("Privacy mask") replaces identifying values — client
+/// aliases, model names, gateway names and endpoints, projects, plan names, team ids
+/// and error text — with stable generic labels at every presentation boundary
+/// (dashboard payloads, popover, Dynamic Island, copy, exports). Stored history and
+/// internal lookups keep real identities; only what leaves the app is masked. Labels
+/// are deterministic per value and persisted so they survive relaunches and stay
+/// consistent across surfaces and sessions.
+enum Privacy {
+    /// Identity namespace. The same real value masks under one label per kind so
+    /// cross-surface joins keep matching after masking: stats rows ↔ drill-down,
+    /// model tables ↔ per-model budget keys, app rows ↔ per-app project tags.
+    enum Kind: String {
+        case app, model, gateway, project, plan, team, session
+        var labelWord: String {
+            switch self {
+            case .app: return "App"
+            case .model: return "Model"
+            case .gateway: return "Gateway"
+            case .project: return "Project"
+            case .plan: return "Plan"
+            case .team: return "Team"
+            case .session: return "Session"
+            }
+        }
+    }
+
+    static let defaultsKey = Config.privacyKey
+    private static let labelsKey = "privacyLabels"
+    private static let lock = NSLock()
+    private static var cachedLabels: [String: String]?
+
+    static var enabled: Bool { Config.defaults.bool(forKey: defaultsKey) }
+    static func set(_ on: Bool) { Config.defaults.set(on, forKey: defaultsKey) }
+
+    /// "Kind|real" -> masked label; persisted in defaults so labels survive relaunch.
+    private static var labels: [String: String] {
+        if let cached = cachedLabels { return cached }
+        let stored = Config.defaults.dictionary(forKey: labelsKey) as? [String: String] ?? [:]
+        cachedLabels = stored
+        return stored
+    }
+    private static func saveLabels(_ map: [String: String]) {
+        cachedLabels = map
+        Config.defaults.set(map, forKey: labelsKey)
+    }
+
+    private static func fnv1a(_ s: String) -> Int {
+        var hash: UInt64 = 2_166_136_261
+        for byte in s.utf8 {
+            hash ^= UInt64(byte)
+            hash = (hash &* 0x00_00_01_00_00_00_01_B3) & 0xFFFF_FFFF
+        }
+        return Int(hash)
+    }
+
+    /// Bijective base-26 tag: 0→A … 25→Z, 26→AA … (never empty, never zero-padded).
+    private static func letters(_ n: Int) -> String {
+        var value = max(0, n), out = ""
+        repeat {
+            out = String(UnicodeScalar(UInt8(65 + value % 26))) + out
+            value = value / 26 - 1
+        } while value >= 0
+        return out
+    }
+
+    /// Stable masked label for a real value, memoized in defaults. Deterministic from
+    /// a hash of the keyed value, with probing only on the rare collision, so the
+    /// same real value lands on the same label everywhere without order dependence.
+    /// A disabled mode passes the real value through, so call sites never need a
+    /// separate guard.
+    static func label(_ kind: Kind, _ real: String) -> String {
+        guard enabled else { return real }
+        let trimmed = real.trimmingCharacters(in: .whitespacesAndNewlines)
+        let key = kind.rawValue + "|" + (trimmed.isEmpty ? real : trimmed)
+        lock.lock(); defer { lock.unlock() }
+        var map = labels
+        if let existing = map[key] { return existing }
+        var candidate = fnv1a(key)
+        for _ in 0..<(26 * 26) {
+            let word = kind.labelWord + " " + letters(candidate % (26 * 26))
+            if !map.values.contains(word) {
+                map[key] = word
+                saveLabels(map)
+                return word
+            }
+            candidate += 1
+        }
+        let fallback = kind.labelWord + " " + String(map.count)
+        map[key] = fallback
+        saveLabels(map)
+        return fallback
+    }
+
+    /// Reverse-resolve a masked label back to the real value so a drill-down fetch
+    /// keyed by a masked display name still matches the stored source. Real names
+    /// pass through untouched (the map only stores masked labels).
+    static func realValue(for kind: Kind, label masked: String) -> String? {
+        lock.lock(); defer { lock.unlock() }
+        let prefix = kind.rawValue + "|"
+        for (key, value) in labels where key.hasPrefix(prefix) && value == masked {
+            return String(key.dropFirst(prefix.count))
+        }
+        return nil
+    }
+
+    /// Replace registered identities and URL hosts inside free text (warnings,
+    /// reviews, status lines). Host masking runs first so names embedded in hosts
+    /// cannot leak through as host fragments.
+    static func redact(_ text: String) -> String {
+        guard enabled, !text.isEmpty else { return text }
+        lock.lock()
+        let map = labels
+        lock.unlock()
+        var out = text
+        if let hostRx = try? NSRegularExpression(pattern: "(https?://)([^/\\s:]+(?::\\d+)?)") {
+            out = hostRx.stringByReplacingMatches(
+                in: out, range: NSRange(out.startIndex..., in: out),
+                withTemplate: "$1•••")
+        }
+        let pairs = map
+            .compactMap { key, maskedLabel -> (real: String, label: String)? in
+                guard let sep = key.firstIndex(of: "|") else { return nil }
+                return (String(key[key.index(after: sep)...]), maskedLabel)
+            }
+            .sorted { $0.real.count > $1.real.count }
+        for pair in pairs where pair.real.count > 2 && !pair.label.contains(pair.real) {
+            // Replace every occurrence, not just the first; the label-contains-real
+            // guard keeps a real name that is a prefix of its own label from looping.
+            while out.range(of: pair.real, options: [.caseInsensitive]) != nil {
+                guard let range = out.range(of: pair.real, options: [.caseInsensitive]) else { break }
+                out.replaceSubrange(range, with: pair.label)
+            }
+        }
+        return out
+    }
+
+    /// Error text can embed hostnames, paths and keys; under privacy mode the whole
+    /// message is withheld rather than line-redacted.
+    static func errorText(_ message: String) -> String {
+        enabled ? "Error hidden (privacy mode)" : message
+    }
+
+    /// Proxy hostnames (bare, no scheme) shown in status lines.
+    static func host(_ host: String) -> String { enabled ? "•••" : host }
 }
 
 // MARK: - Dashboard snapshot (JSON for the built-in server)
@@ -13806,12 +16190,12 @@ extension AppDelegate {
             "proxyOffline": isOffline(at: window.now),
             "hasRecentLogs": window.hasRecentLogs,
             "localOnly": !Config.hasConfiguredProxy,
-            "statusText": proxyStatus(window),
+            "statusText": Privacy.redact(proxyStatus(window)),
         ]
         let liveApps: [[String: Any]] = rates.totals.groups
             .map { (name: $0.key, totals: $0.value) }
             .sorted { $0.totals.tokens > $1.totals.tokens }
-            .map { ["name": $0.name, "tokens": $0.totals.tokens, "spend": $0.totals.spend,
+            .map { ["name": Privacy.label(.app, $0.name), "tokens": $0.totals.tokens, "spend": $0.totals.spend,
                     "tokPerSec": $0.totals.completion / window.span] }
         var ranges: [String: Any] = [:]
         for span in HistoryStore.Span.cycleOrder + [.all] {
@@ -13831,6 +16215,7 @@ extension AppDelegate {
             "openApps": openApps,
             "ranges": ranges
         ]
+        payload["operations"] = operationsStats(window: window)
         if let kb = litellm.keyInfo, kb.hasDisplayableQuota {
             var kdict: [String: Any] = ["spend": kb.spend]
             if let m = kb.maxBudget { kdict["maxBudget"] = m }
@@ -13838,13 +16223,17 @@ extension AppDelegate {
             if let r = kb.budgetResetAt { kdict["resetAtEpoch"] = r.timeIntervalSince1970 }
             if let rpm = kb.rpmLimit { kdict["rpmLimit"] = rpm }
             if let tpm = kb.tpmLimit { kdict["tpmLimit"] = tpm }
-            if let tid = kb.teamId { kdict["teamId"] = tid }
+            if let tid = kb.teamId { kdict["teamId"] = Privacy.label(.team, tid) }
             if let ts = kb.teamSpend { kdict["teamSpend"] = ts }
             if let tm = kb.teamMaxBudget { kdict["teamMaxBudget"] = tm }
             if let tr = kb.teamRpmLimit { kdict["teamRpmLimit"] = tr }
             if let tt = kb.teamTpmLimit { kdict["teamTpmLimit"] = tt }
-            if !kb.modelSpend.isEmpty { kdict["modelSpend"] = kb.modelSpend }
-            if !kb.modelMaxBudget.isEmpty { kdict["modelMaxBudget"] = kb.modelMaxBudget }
+            if !kb.modelSpend.isEmpty {
+                kdict["modelSpend"] = Dictionary(uniqueKeysWithValues: kb.modelSpend.map { (Privacy.label(.model, $0.key), $0.value) })
+            }
+            if !kb.modelMaxBudget.isEmpty {
+                kdict["modelMaxBudget"] = Dictionary(uniqueKeysWithValues: kb.modelMaxBudget.map { (Privacy.label(.model, $0.key), $0.value) })
+            }
             payload["keyBudget"] = kdict
         }
         if SubscriptionLedger.shared.hasActiveDisplay {
@@ -13858,7 +16247,7 @@ extension AppDelegate {
                 "mtdTotalUSD": activeSubs + mtd.apiSpend,
                 "resetAtEpoch": mtd.nextResetDate.timeIntervalSince1970,
                 "items": SubscriptionLedger.shared.activeEntries().map { e -> [String: Any] in
-                    ["name": e.name, "tier": e.tierLabel, "monthlyUSD": e.monthlyUSD]
+                    ["name": Privacy.label(.plan, e.name), "tier": e.tierLabel, "monthlyUSD": e.monthlyUSD]
                 }
             ]
             if let cap = st.monthlyCapUSD, cap > 0 {
@@ -13870,11 +16259,14 @@ extension AppDelegate {
         payload["mtdAPISpendUSD"] = monthly.apiSpend
         let plans = SubscriptionLedger.shared.activeEntries()
         let config = insights.options
+        for plan in plans { _ = Privacy.label(.plan, plan.name) }   // register plan identities before redaction
         var analysis: [String:Any] = [
             "forecast": monthly.apiSpend * Double(monthly.daysInMonth) / Double(monthly.daysElapsed) + SubscriptionLedger.shared.activeMonthlySubscriptionsUSD,
-            "elapsed":monthly.daysElapsed, "warnings":insights.warnings,
-            "projects":config?.projects ?? [:], "gateways":insights.gateways,
-            "team":insights.team, "status":insights.status
+            "elapsed":monthly.daysElapsed, "warnings":insights.warnings.map { Privacy.redact($0) },
+            "projects":(config?.projects ?? [:]).reduce(into: [String: String]()) { $0[Privacy.label(.app, $1.key)] = Privacy.label(.project, $1.value) },
+            "gateways":insights.gateways.reduce(into: [String: String]()) { $0[Privacy.label(.gateway, $1.key)] = Privacy.redact($1.value) },
+            "team":insights.team.reduce(into: [String: String]()) { $0[Privacy.label(.team, $1.key)] = Privacy.redact($1.value) },
+            "status":Privacy.redact(insights.status)
         ]
         let todayKey = HistoryStore.dayKey.string(from:window.now)
         let monthPrefix = todayKey.prefix(7)
@@ -13906,7 +16298,7 @@ extension AppDelegate {
             }
             reviews.append(note)
         }
-        analysis["reviews"] = reviews
+        analysis["reviews"] = reviews.map { Privacy.redact($0) }
         payload["insights"] = analysis
         guard JSONSerialization.isValidJSONObject(payload),
               let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]),
@@ -13924,11 +16316,443 @@ extension AppDelegate {
         return out
     }
 
-    /// On-demand drill-down payload for clicking any tracked harness/app, gateway/endpoint, or savings breakdown.
+    private struct ReconciledBucket {
+        var routes: Set<String> = []
+        var name: String
+        var tokens: Double = 0
+        var spend: Double = 0
+        var hasBilled: Bool = false
+        var costSources: Set<CostSource> = []
+        var costSource: CostSource { CostSource.combine(costSources) }
+    }
+
+    private struct ReconciledDayRow {
+        let date: String
+        let tokens: Double
+        let proxyTokens: Double
+        let localTokens: Double
+        let completion: Double
+        let spend: Double
+        let requests: Double
+        let unmatchedSpend: Double
+        let hasBilled: Bool
+        let costSource: CostSource
+    }
+
+    private struct ReconciledRange {
+        let tokens: Double
+        let proxyTokens: Double
+        let localTokens: Double
+        let completion: Double
+        let spend: Double
+        let requests: Double
+        let unmatchedSpend: Double
+        let hasBilled: Bool
+        let costSource: CostSource
+        let daily: [ReconciledDayRow]
+        let apps: [ReconciledBucket]
+        let models: [ReconciledBucket]
+    }
+
+    private static let knownLocalSources: Set<String> = [
+        AntigravitySource.sourceName,
+        LocalAgentsSource.factorySourceName,
+        LocalAgentsSource.codexSourceName,
+        LocalAgentsSource.claudeSourceName,
+        "Ollama"
+    ]
+
+    private func subscriptionCoveredSources() -> Set<String> {
+        guard let plans = insights.options?.plans else { return [] }
+        let activeNames = Set(SubscriptionLedger.shared.activeEntries().map { $0.name })
+        var out = Set<String>()
+        for (planName, plan) in plans where activeNames.contains(planName) {
+            out.insert(plan.source)
+        }
+        return out
+    }
+
+    private func effectiveCostSource(for ev: LedgerEvent, subSources: Set<String>) -> CostSource {
+        if ev.costSource == .local && subSources.contains(ev.source) {
+            return .subscription
+        }
+        return ev.costSource
+    }
+
+    private func legacySourceCostSource(_ name: String, spend: Double, subSources: Set<String>) -> CostSource {
+        if spend > 0 { return .billed }
+        if subSources.contains(name) { return .subscription }
+        if Self.knownLocalSources.contains(name) { return .local }
+        return .unknown
+    }
+
+    private func isPrimaryGatewayName(_ drillName: String) -> Bool {
+        let lower = drillName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if lower.isEmpty || lower == "primary" || lower == "primary litellm" { return true }
+        if let gates = insights.options?.gateways,
+           gates.contains(where: { $0.name.lowercased() == lower }) {
+            return false
+        }
+        if insights.gateways.keys.contains(where: { $0.lowercased() == lower }) {
+            return false
+        }
+        return lower.contains("primary") || lower.contains("litellm")
+    }
+
+    private func spanBounds(_ span: HistoryStore.Span, now: Date) -> (first: Date, end: Date) {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "UTC")!
+        let today = cal.startOfDay(for: now)
+        if span == .all {
+            let first = history.firstDay ?? today
+            let end = max(today, history.days.keys.compactMap { HistoryStore.dayKey.date(from: $0) }.max() ?? today)
+            return (first, end)
+        }
+        let end = today
+        let first = cal.date(byAdding: .day, value: -(span.spanDays - 1), to: end) ?? end
+        return (first, end)
+    }
+
+    /// Reconciles UsageLedger events with HistoryStore daily aggregates over [first, end]
+    /// without double-counting, preserving pre-ledger history and surfacing explicit residuals.
+    private func reconcileRange(first: Date, end: Date, gateway: String = "primary",
+                                includeLocal: Bool = true) -> ReconciledRange {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "UTC")!
+        let firstKey = HistoryStore.dayKey.string(from: first)
+        let endKey = HistoryStore.dayKey.string(from: end)
+        let scopeKey: String? = (gateway == "primary" && Config.ProxyScope.stored == .mine) ? LiteLLMSource.activeScopeKey : nil
+        let ledgerEvents = ledger.events(from: firstKey, to: endKey, gateway: gateway, scopeKey: scopeKey, includeLocal: includeLocal)
+        let subSources = subscriptionCoveredSources()
+
+        var proxyByDay: [String: [LedgerEvent]] = [:]
+        var localByDay: [String: [LedgerEvent]] = [:]
+        for ev in ledgerEvents {
+            if ev.channel == "proxy" {
+                proxyByDay[ev.dayUTC, default: []].append(ev)
+            } else if includeLocal {
+                localByDay[ev.dayUTC, default: []].append(ev)
+            }
+        }
+
+        var totalTokens = 0.0, totalProxyTokens = 0.0, totalLocalTokens = 0.0
+        var totalCompletion = 0.0, totalSpend = 0.0, totalRequests = 0.0
+        var totalUnmatchedSpend = 0.0
+        var rangeHasBilled = false
+        var rangeSources: Set<CostSource> = []
+        var dailyRows: [ReconciledDayRow] = []
+        var appMap: [String: ReconciledBucket] = [:]
+        var modelMap: [String: ReconciledBucket] = [:]
+
+        func addBucket(_ map: inout [String: ReconciledBucket], name: String, tokens: Double, spend: Double, hasBilled: Bool, cs: CostSource, route: String? = nil) {
+            var b = map[name] ?? ReconciledBucket(name: name)
+            if let route { b.routes.insert(route) }
+            b.tokens += tokens
+            b.spend += spend
+            if hasBilled { b.hasBilled = true }
+            b.costSources.insert(cs)
+            map[name] = b
+        }
+
+        var day = first
+        while day <= end {
+            let key = HistoryStore.dayKey.string(from: day)
+            let histRec = (gateway == "primary") ? history.days[key] : nil
+            let pEvents = proxyByDay[key] ?? []
+            let lEvents = localByDay[key] ?? []
+
+            let ledgerProxyTok = pEvents.reduce(0.0) { $0 + $1.total }
+            let ledgerProxyComp = pEvents.reduce(0.0) { $0 + $1.completion }
+            let ledgerProxySpend = pEvents.reduce(0.0) { $0 + ($1.spend ?? 0) }
+            let ledgerProxyHasBilled = pEvents.contains { $0.spend != nil }
+            let ledgerProxyReqs = Double(pEvents.count)
+            let ledgerLocalTok = lEvents.reduce(0.0) { $0 + $1.total }
+
+            let dayProxyTok = max(histRec?.tokens ?? 0, ledgerProxyTok)
+            let dayProxyComp = max(histRec?.completion ?? 0, ledgerProxyComp)
+            let dayProxySpend = max(histRec?.spend ?? 0, ledgerProxySpend)
+            let dayProxyReqs = max(histRec?.requests ?? 0, ledgerProxyReqs)
+            let dayLocalTok = includeLocal ? max(histRec?.localTokens ?? 0, ledgerLocalTok) : 0
+            let dayTotalTok = dayProxyTok + dayLocalTok
+
+            var dayCostSources: Set<CostSource> = []
+            var dayHasBilled = ledgerProxyHasBilled || dayProxySpend > 0
+            var attributedProxyTok = 0.0
+            var attributedProxySpend = 0.0
+            var attributedModelProxyTok = 0.0
+            var attributedModelSpend = 0.0
+            var attributedModelLocalTok = 0.0
+            var attributedLocalTok = 0.0
+
+            // Legacy rollups combine channels and can survive downward corrections.
+            // Never prorate conflicting rows or discard verified ledger observations.
+            let legacyApps = histRec?.bySource ?? [:]
+            let legacyModels = histRec?.models ?? []
+            let appLocal = legacyApps.filter { Self.knownLocalSources.contains($0.key) && $0.value.s == 0 }
+            let localAppTokens = appLocal.values.reduce(0.0) { $0 + $1.t }
+            let localModelTokens = legacyModels.filter { $0.spend <= 0 }.reduce(0.0) { $0 + $1.tokens }
+            let appProxyTokens = legacyApps.values.reduce(0.0) { $0 + $1.t } - localAppTokens
+            let modelProxyTokens = legacyModels.reduce(0.0) { $0 + $1.tokens } - localModelTokens
+            let validApps = legacyApps.values.reduce(0.0) { $0 + $1.s } <= dayProxySpend + 1e-9
+                && appProxyTokens <= dayProxyTok + 1e-6
+            let modelSpend = legacyModels.reduce(0.0) { $0 + $1.spend }
+            let conflictingMix = modelProxyTokens > dayProxyTok + 1e-6
+            // A fully reconciled dollar split can survive a legacy token discrepancy,
+            // but its mixed token counts must never drive a savings comparison.
+            let validModels = modelSpend <= dayProxySpend + 1e-9
+                && (!conflictingMix || abs(modelSpend - dayProxySpend) < 1e-9)
+
+            if !pEvents.isEmpty {
+                for ev in pEvents {
+                    let cs = ev.costSource
+                    let hasB = ev.spend != nil
+                    let sp = ev.spend ?? 0
+                    attributedProxyTok += ev.total
+                    attributedProxySpend += sp
+                    attributedModelProxyTok += ev.total
+                    attributedModelSpend += sp
+                    dayCostSources.insert(cs)
+                    addBucket(&appMap, name: ev.source, tokens: ev.total, spend: sp, hasBilled: hasB, cs: cs, route: "proxy")
+                    addBucket(&modelMap, name: ev.model, tokens: ev.total, spend: sp, hasBilled: hasB, cs: cs)
+                }
+            } else if let histRec {
+                if validApps, let by = histRec.bySource {
+                    for (srcName, st) in by where srcName != "Other" {
+                        let isLocalName = Self.knownLocalSources.contains(srcName) && st.s == 0
+                        if isLocalName { continue }
+                        let cs = legacySourceCostSource(srcName, spend: st.s, subSources: subSources)
+                        let hasB = st.s > 0
+                        attributedProxyTok += st.t
+                        attributedProxySpend += st.s
+                        dayCostSources.insert(cs)
+                        addBucket(&appMap, name: srcName, tokens: st.t, spend: st.s, hasBilled: hasB, cs: cs, route: "unknown")
+                    }
+                }
+                for m in histRec.models where validModels && m.spend > 0 {
+                    attributedModelProxyTok += m.tokens
+                    attributedModelSpend += m.spend
+                    addBucket(&modelMap, name: m.name, tokens: m.tokens, spend: m.spend, hasBilled: true, cs: conflictingMix ? .mixed : .billed)
+                    dayCostSources.insert(.billed)
+                }
+            }
+
+            if includeLocal {
+                if !lEvents.isEmpty {
+                    for ev in lEvents {
+                        let cs = effectiveCostSource(for: ev, subSources: subSources)
+                        dayCostSources.insert(cs)
+                        attributedLocalTok += ev.total
+                        attributedModelLocalTok += ev.total
+                        addBucket(&appMap, name: ev.source, tokens: ev.total, spend: 0, hasBilled: false, cs: cs, route: cs.rawValue)
+                        addBucket(&modelMap, name: ev.model, tokens: ev.total, spend: 0, hasBilled: false, cs: cs)
+                    }
+                } else if let histRec {
+                    if localAppTokens <= dayLocalTok + 1e-6, let by = histRec.bySource {
+                        for (srcName, st) in by where Self.knownLocalSources.contains(srcName) && st.s == 0 {
+                            let cs = legacySourceCostSource(srcName, spend: 0, subSources: subSources)
+                            dayCostSources.insert(cs)
+                            attributedLocalTok += st.t
+                            addBucket(&appMap, name: srcName, tokens: st.t, spend: 0, hasBilled: false, cs: cs, route: cs.rawValue)
+                        }
+                    }
+                    for m in histRec.models where m.spend <= 0 && localModelTokens <= dayTotalTok - attributedModelProxyTok + 1e-6 {
+                        let cs: CostSource = dayLocalTok > 0 ? .local : .unknown
+                        dayCostSources.insert(cs)
+                        attributedModelLocalTok += m.tokens
+                        addBucket(&modelMap, name: m.name, tokens: m.tokens, spend: 0, hasBilled: false, cs: cs)
+                    }
+                }
+            }
+
+            // Explicit residuals: whatever the day's authoritative totals carry beyond
+            // attributed rows stays visible per dimension (app spans proxy+local, model
+            // spans both too) so app/model drills reconcile with the day totals instead
+            // of silently vanishing. No false billed zeros: .billed only for a real
+            // unattributed spend remainder.
+            let dayUnmatchedSpend = max(0.0, dayProxySpend - attributedProxySpend)
+            let dayUnmatchedProxyTok = max(0.0, dayProxyTok - attributedProxyTok)
+            let dayUnmatchedLocalTok = max(0.0, dayLocalTok - attributedLocalTok)
+            let dayUnmatchedModelSpend = max(0.0, dayProxySpend - attributedModelSpend)
+            let dayUnmatchedModelTok = max(0.0, dayTotalTok - attributedModelProxyTok - attributedModelLocalTok)
+            let dayUnmatchedModelLocalTok = min(dayUnmatchedModelTok, max(0.0, dayLocalTok - attributedModelLocalTok))
+            let dayUnmatchedModelProxyTok = dayUnmatchedModelTok - dayUnmatchedModelLocalTok
+            // A nonzero residual only arises when the day's authoritative record
+            // (history) holds totals the attributed rows cannot cover, so the residual
+            // thresholds themselves are the attribution-context gate.
+            let hasBilledResidual = dayUnmatchedSpend > 1e-12 || dayUnmatchedModelSpend > 1e-12
+            if hasBilledResidual || dayUnmatchedProxyTok > 1e-6 || dayUnmatchedLocalTok > 1e-6 || dayUnmatchedModelTok > 1e-6 {
+                if hasBilledResidual { dayHasBilled = true }
+                if dayUnmatchedSpend > 1e-12 || dayUnmatchedProxyTok > 1e-6 || dayUnmatchedLocalTok > 1e-6 {
+                    var appCS: Set<CostSource> = []
+                    if dayUnmatchedSpend > 1e-12 { appCS.insert(.billed) }
+                    else if dayUnmatchedProxyTok > 1e-6 { appCS.insert(.unknown) }
+                    if dayUnmatchedLocalTok > 1e-6 && dayLocalTok > 0 { appCS.insert(.local) }
+                    if appCS.isEmpty { appCS.insert(.unknown) }
+                    dayCostSources.insert(CostSource.combine(appCS))
+                    addBucket(&appMap, name: "other", tokens: dayUnmatchedProxyTok + dayUnmatchedLocalTok,
+                              spend: dayUnmatchedSpend, hasBilled: dayUnmatchedSpend > 1e-12, cs: CostSource.combine(appCS))
+                }
+                if dayUnmatchedModelTok > 1e-6 || dayUnmatchedModelSpend > 1e-12 {
+                    var modelCS: Set<CostSource> = []
+                    if dayUnmatchedModelSpend > 1e-12 { modelCS.insert(.billed) }
+                    else if dayUnmatchedModelProxyTok > 1e-6 { modelCS.insert(.unknown) }
+                    if dayUnmatchedModelLocalTok > 1e-6 && dayLocalTok > 0 { modelCS.insert(.local) }
+                    if modelCS.isEmpty { modelCS.insert(.unknown) }
+                    dayCostSources.insert(CostSource.combine(modelCS))
+                    addBucket(&modelMap, name: "other", tokens: dayUnmatchedModelTok,
+                              spend: dayUnmatchedModelSpend, hasBilled: dayUnmatchedModelSpend > 1e-12, cs: CostSource.combine(modelCS))
+                }
+            }
+
+            if dayHasBilled { rangeHasBilled = true }
+            rangeSources.formUnion(dayCostSources)
+            totalTokens += dayTotalTok
+            totalProxyTokens += dayProxyTok
+            totalLocalTokens += dayLocalTok
+            totalCompletion += dayProxyComp
+            totalSpend += dayProxySpend
+            totalRequests += dayProxyReqs
+            totalUnmatchedSpend += dayUnmatchedSpend
+
+            dailyRows.append(ReconciledDayRow(
+                date: key, tokens: dayTotalTok, proxyTokens: dayProxyTok, localTokens: dayLocalTok,
+                completion: dayProxyComp, spend: dayProxySpend, requests: dayProxyReqs,
+                unmatchedSpend: dayUnmatchedSpend, hasBilled: dayHasBilled,
+                costSource: CostSource.combine(dayCostSources)
+            ))
+
+            guard let next = cal.date(byAdding: .day, value: 1, to: day) else { break }
+            day = next
+        }
+
+        let sortedApps = appMap.values.sorted { a, b in
+            if a.name == "other" && b.name != "other" { return false }
+            if b.name == "other" && a.name != "other" { return true }
+            if a.tokens != b.tokens { return a.tokens > b.tokens }
+            return a.spend > b.spend
+        }
+        let sortedModels = modelMap.values.sorted { a, b in
+            if a.tokens != b.tokens { return a.tokens > b.tokens }
+            return a.spend > b.spend
+        }
+
+        return ReconciledRange(
+            tokens: totalTokens, proxyTokens: totalProxyTokens, localTokens: totalLocalTokens,
+            completion: totalCompletion, spend: totalSpend, requests: totalRequests,
+            unmatchedSpend: totalUnmatchedSpend, hasBilled: rangeHasBilled,
+            costSource: CostSource.combine(rangeSources),
+            daily: dailyRows, apps: sortedApps, models: sortedModels
+        )
+    }
+
+    private func mergedRecentReqs(ledgerEvents: [LedgerEvent], liveReqs: [Req]) -> [Req] {
+        var byId: [String: Req] = [:]
+        // sourceRequestId -> id of the owning row; the proxy snapshot supersedes its
+        // local mirror here exactly like the ledger's cross-channel supersession, so
+        // a request seen both live and in the ledger (or via both collectors) is
+        // never counted twice in the drill-down totals.
+        var bySourceRequest: [String: String] = [:]
+        var anon: [Req] = []
+        func register(_ r: Req) {
+            byId[r.id] = r
+            if let sid = r.sourceRequestId, !sid.isEmpty, bySourceRequest[sid] == nil {
+                bySourceRequest[sid] = r.id
+            }
+        }
+        for ev in ledgerEvents {
+            let r = Req(start: ev.start, end: ev.end, genStart: ev.genStart,
+                        prompt: ev.prompt, completion: ev.completion, cached: ev.cached,
+                        spend: ev.spend ?? 0, source: ev.source, model: ev.model,
+                        id: ev.id, costSource: ev.costSource, spendKnown: ev.spend != nil,
+                        gateway: ev.gateway, sourceRequestId: ev.sourceRequestId)
+            register(r)
+        }
+        for r in liveReqs {
+            if r.id.isEmpty {
+                anon.append(r)
+                continue
+            }
+            if let existing = byId[r.id] {
+                if r.end > existing.end || r.total > existing.total || abs(r.spend - existing.spend) > 1e-12 {
+                    register(r)
+                }
+                continue
+            }
+            let sid = r.sourceRequestId ?? ""
+            if !sid.isEmpty, let owner = bySourceRequest[sid], let owned = byId[owner] {
+                if r.gateway == "local" {
+                    continue
+                }
+                if owned.gateway == "local" {
+                    byId[owner] = nil
+                    byId[r.id] = r
+                    bySourceRequest[sid] = r.id
+                    continue
+                }
+            }
+            register(r)
+        }
+        return (Array(byId.values) + anon).sorted { $0.end > $1.end }
+    }
+
+    /// Enriches period rollups in place with coverage measured from the observed
+    /// request sample (matched recent + live requests). Nothing is extrapolated over
+    /// history the sample does not carry: `coveragePct` is the share of observed
+    /// tokens holding a verified bill, `unattributedTokens` the remainder, and
+    /// `directEstimate` prices only the observed tokens whose model resolves a rate
+    /// (measured per-model token mix against configuredModelRates), so a span with no
+    /// observed sample gains no measurement or estimate at all.
+    private func enrichPeriodMeasurements(_ periods: inout [[String: Any]], matchedReqs: [Req], now: Date) {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "UTC")!
+        let customRates = DashboardServer.configuredModelRates()
+        let spans = HistoryStore.Span.cycleOrder + [.all]
+        for idx in periods.indices {
+            guard let raw = periods[idx]["label"] as? String,
+                  let span = spans.first(where: { $0.rawValue == raw }) else { continue }
+            let bounds = spanBounds(span, now: now)
+            let endExclusive = cal.date(byAdding: .day, value: 1, to: bounds.end) ?? bounds.end.addingTimeInterval(86400)
+            var observed = 0.0, billed = 0.0
+            var mix: [String: (prompt: Double, completion: Double, cached: Double, total: Double)] = [:]
+            for r in matchedReqs where r.end >= bounds.first && r.end < endExclusive {
+                observed += r.total
+                if r.spendKnown || r.spend > 0 { billed += r.total }
+                let key = r.model.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                var acc = mix[key] ?? (0, 0, 0, 0)
+                acc.prompt += r.prompt
+                acc.completion += r.completion
+                acc.cached += r.cached
+                acc.total += r.total
+                mix[key] = acc
+            }
+            guard observed > 0 else { continue }
+            var estimatedTokens = 0.0
+            var directEstimate = 0.0
+            for (model, m) in mix where m.total > 0 {
+                let outRatio = max(0.0, min(1.0, m.completion / m.total))
+                let cacheHit = m.prompt > 0 ? max(0.0, min(1.0, m.cached / m.prompt)) : 0.0
+                if let priced = DashboardServer.estimateDirectPriceDetailed(
+                    model: model, tokens: m.total, outputRatio: outRatio, cacheHit: cacheHit,
+                    customRates: customRates) {
+                    directEstimate += priced.estimate
+                    estimatedTokens += m.total
+                }
+            }
+            periods[idx]["coveragePct"] = billed / observed * 100
+            periods[idx]["unattributedTokens"] = max(0.0, observed - billed)
+            periods[idx]["estimatedTokens"] = estimatedTokens
+            periods[idx]["observedTokens"] = observed
+            periods[idx]["estimateCoveragePct"] = estimatedTokens / observed * 100
+            if estimatedTokens > 0 { periods[idx]["directEstimate"] = directEstimate }
+        }
+    }
+
+    /// On-demand drill-down payload for clicking any tracked harness/app, model, gateway/endpoint, or savings breakdown.
     func dashboardDetailJSON(kind: String, name: String) -> String {
         let window = windowSpan()
         let rates = liveRates(window: window)
         let openApps = openAppsSnapshot(window: window, rates: rates)
+        let subSources = subscriptionCoveredSources()
         if kind == "savings" {
             let span = (HistoryStore.Span.cycleOrder + [.all]).first { $0.rawValue == name } ?? .week
             let rng = dashboardRangeStats(span)
@@ -13936,9 +16760,14 @@ extension AppDelegate {
                 "kind": "savings",
                 "name": "Direct vs Proxy Savings (" + span.rawValue + ")",
                 "spend": rng["spend"] ?? 0,
+                "coveredSpend": rng["coveredSpend"] ?? 0,
+                "unpricedSpend": rng["unpricedSpend"] ?? 0,
+                "unmatchedSpend": rng["unmatchedSpend"] ?? 0,
+                "coveragePct": rng["coveragePct"] ?? 0,
                 "directListPrice": rng["directListPrice"] ?? 0,
                 "savings": rng["savings"] ?? 0,
                 "savingsPct": rng["savingsPct"] ?? 0,
+                "pricingAssumptions": rng["pricingAssumptions"] ?? [:],
                 "models": rng["models"] ?? []
             ]
             guard JSONSerialization.isValidJSONObject(payload),
@@ -13947,56 +16776,99 @@ extension AppDelegate {
             return text
         }
         let isGateway = (kind == "gateway")
-        let normApp: (String) -> String = { raw in
-            var s = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            if let r = s.range(of: " (local)") { s.removeSubrange(r) }
-            if let r = s.range(of: " · ") { s = String(s[..<r.lowerBound]) }
-            if let r = s.range(of: " → ") { s = String(s[..<r.lowerBound]) }
-            if s == "factory droid" { s = "factory" }
-            return s.trimmingCharacters(in: .whitespacesAndNewlines)
-        }
-        let targetNorm = normApp(name)
+        let isModel = (kind == "model")
+        let drillName: String = {
+            guard Privacy.enabled else { return name }
+            if isGateway { return Privacy.realValue(for: .gateway, label: name) ?? name }
+            if isModel { return Privacy.realValue(for: .model, label: name) ?? name }
+            return Privacy.realValue(for: .app, label: name) ?? name
+        }()
+        let isPrimaryGw = isGateway && isPrimaryGatewayName(drillName)
+        let gwFilter: String = isPrimaryGw ? "primary" : drillName
+
+        // A drill must show exactly the rows it was opened from. The only aliases
+        // allowed to aggregate are the openApps specs: their `linked` lanes
+        // deliberately share one dashboard row, and that aggregate drill surfaces
+        // kind=linked so consumers can tell it from a single exact source row.
+        let drillLower = drillName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let linkedLanes: Set<String>? = (isGateway || isModel) ? nil : Self.openAppSpecs
+            .first(where: { $0.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == drillLower })
+            .map { spec in Set((spec.linked + [spec.name]).map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }) }
         let matchesApp: (String) -> Bool = { src in
-            let s = src.lowercased()
-            if s == name.lowercased() { return true }
-            return !targetNorm.isEmpty && normApp(src) == targetNorm
+            let s = src.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if let lanes = linkedLanes { return lanes.contains(s) }
+            return !drillLower.isEmpty && s == drillLower
         }
-        let allReqs: [Req] = Array(litellm.reqs.values) + antigravity.reqs + localAgents.reqs
+        let matchesModel: (String) -> Bool = { $0 == drillName }
+
+        let scopeKey: String? = (Config.ProxyScope.stored == .mine) ? LiteLLMSource.activeScopeKey : nil
         let matchedReqs: [Req]
         if isGateway {
-            matchedReqs = Array(litellm.reqs.values).sorted { $0.end > $1.end }
+            if isPrimaryGw {
+                let led = ledger.recentEvents(gateway: "primary", scopeKey: scopeKey, includeLocal: false, limit: 250)
+                matchedReqs = mergedRecentReqs(ledgerEvents: led, liveReqs: Array(litellm.reqs.values))
+            } else {
+                // Strict gateway isolation: secondary gateways ONLY see events tagged with their own gateway name.
+                let led = ledger.recentEvents(gateway: gwFilter, scopeKey: nil, includeLocal: false, limit: 250)
+                matchedReqs = mergedRecentReqs(ledgerEvents: led, liveReqs: [])
+            }
+        } else if isModel {
+            let led = ledger.recentEvents(gateway: "primary", scopeKey: scopeKey, includeLocal: true, modelMatch: matchesModel, limit: 250)
+            let liveAll = (Array(litellm.reqs.values) + antigravity.reqs + localAgents.reqs).filter { matchesModel($0.model) }
+            matchedReqs = mergedRecentReqs(ledgerEvents: led, liveReqs: liveAll)
         } else {
-            matchedReqs = allReqs.filter { matchesApp($0.source) }.sorted { $0.end > $1.end }
+            let led = ledger.recentEvents(gateway: "primary", scopeKey: scopeKey, includeLocal: true, sourceMatch: matchesApp, limit: 250)
+            let liveAll = (Array(litellm.reqs.values) + antigravity.reqs + localAgents.reqs).filter { matchesApp($0.source) }
+            matchedReqs = mergedRecentReqs(ledgerEvents: led, liveReqs: liveAll)
         }
 
-        // Model breakdown + latency/cache metrics from recent requests
-        var byModel: [String: (tokens: Double, prompt: Double, completion: Double, cached: Double, spend: Double, count: Int, ttftSum: Double, ttftCount: Int)] = [:]
+        func reqCostSource(_ r: Req) -> CostSource {
+            if r.costSource == .local && subSources.contains(r.source) { return .subscription }
+            if r.costSource != .unknown { return r.costSource }
+            if r.spendKnown || r.spend > 0 { return .billed }
+            if Self.knownLocalSources.contains(r.source) { return subSources.contains(r.source) ? .subscription : .local }
+            return .unknown
+        }
+
+        // Model & app breakdown + latency/cache metrics from recent requests
+        var byModel: [String: (tokens: Double, prompt: Double, completion: Double, cached: Double, spend: Double, hasBilled: Bool, cs: Set<CostSource>, count: Int, ttftSum: Double, ttftCount: Int)] = [:]
+        var byApp: [String: (tokens: Double, prompt: Double, completion: Double, cached: Double, spend: Double, hasBilled: Bool, cs: Set<CostSource>, count: Int)] = [:]
         var ttftSum = 0.0, ttftCount = 0
         var totalPrompt = 0.0, totalCached = 0.0, totalCompletion = 0.0
+        var overallSources: Set<CostSource> = []
+        var overallBilledSpend = 0.0
+        var overallHasBilled = false
+
         for r in matchedReqs {
-            var m = byModel[r.model] ?? (0, 0, 0, 0, 0, 0, 0, 0)
-            m.tokens += r.total
-            m.prompt += r.prompt
-            m.completion += r.completion
-            m.cached += r.cached
-            m.spend += r.spend
-            m.count += 1
+            let cs = reqCostSource(r)
+            let hasB = r.spendKnown || r.spend > 0
+            overallSources.insert(cs)
+            if hasB { overallHasBilled = true; overallBilledSpend += r.spend }
+
+            var m = byModel[r.model] ?? (0, 0, 0, 0, 0, false, [], 0, 0, 0)
+            m.tokens += r.total; m.prompt += r.prompt; m.completion += r.completion; m.cached += r.cached
+            m.spend += r.spend; if hasB { m.hasBilled = true }; m.cs.insert(cs); m.count += 1
             let ttft = r.genStart.timeIntervalSince(r.start)
             if ttft > 0 && ttft < 120 {
                 ttftSum += ttft; ttftCount += 1
                 m.ttftSum += ttft; m.ttftCount += 1
             }
             byModel[r.model] = m
-            totalPrompt += r.prompt
-            totalCached += r.cached
-            totalCompletion += r.completion
+
+            var a = byApp[r.source] ?? (0, 0, 0, 0, 0, false, [], 0)
+            a.tokens += r.total; a.prompt += r.prompt; a.completion += r.completion; a.cached += r.cached
+            a.spend += r.spend; if hasB { a.hasBilled = true }; a.cs.insert(cs); a.count += 1
+            byApp[r.source] = a
+
+            totalPrompt += r.prompt; totalCached += r.cached; totalCompletion += r.completion
         }
+
         let modelsArr: [[String: Any]] = byModel
             .sorted { $0.value.tokens > $1.value.tokens }
             .prefix(10)
             .map { k, v in
-                [
-                    "name": k,
+                var d: [String: Any] = [
+                    "name": Privacy.label(.model, k),
                     "tokens": v.tokens,
                     "prompt": v.prompt,
                     "completion": v.completion,
@@ -14004,78 +16876,139 @@ extension AppDelegate {
                     "cachePct": v.prompt > 0 ? (v.cached / v.prompt * 100) : 0,
                     "avgTtftSec": v.ttftCount > 0 ? (v.ttftSum / Double(v.ttftCount)) : 0,
                     "spend": v.spend,
+                    "costSource": CostSource.combine(v.cs).rawValue,
                     "requests": v.count
                 ]
+                if v.hasBilled { d["billedSpend"] = v.spend }
+                return d
+            }
+
+        let totalAppTokensForModel = byApp.values.reduce(0.0) { $0 + $1.tokens }
+        let appsArr: [[String: Any]] = byApp
+            .sorted { $0.value.tokens > $1.value.tokens }
+            .prefix(12)
+            .map { k, v in
+                var d: [String: Any] = [
+                    "name": Privacy.label(.app, k),
+                    "tokens": v.tokens,
+                    "spend": v.spend,
+                    "costSource": CostSource.combine(v.cs).rawValue,
+                    "requests": v.count,
+                    "sharePct": totalAppTokensForModel > 0 ? (v.tokens / totalAppTokensForModel * 100) : 0
+                ]
+                if v.hasBilled { d["billedSpend"] = v.spend }
+                return d
             }
 
         let recentArr: [[String: Any]] = matchedReqs.prefix(25).map { r in
             let dur = max(0, r.end.timeIntervalSince(r.start))
             let ttft = max(0, r.genStart.timeIntervalSince(r.start))
-            return [
+            let cs = reqCostSource(r)
+            let hasB = r.spendKnown || r.spend > 0
+            var d: [String: Any] = [
                 "ts": r.end.timeIntervalSince1970,
-                "source": r.source,
-                "model": r.model,
+                "source": Privacy.label(.app, r.source),
+                "model": Privacy.label(.model, r.model),
                 "tokens": r.total,
                 "prompt": r.prompt,
                 "completion": r.completion,
                 "cached": r.cached,
                 "cachePct": r.prompt > 0 ? (r.cached / r.prompt * 100) : 0,
                 "spend": r.spend,
+                "costSource": cs.rawValue,
                 "durSec": dur,
                 "ttftSec": ttft
             ]
+            if hasB { d["billedSpend"] = r.spend }
+            return d
         }
 
-        // 14-day daily trend
+        // 14-day daily trend (reconciled)
         var cal = Calendar(identifier: .gregorian)
         cal.timeZone = TimeZone(identifier: "UTC")!
-        let today = cal.startOfDay(for: Date())
+        let now = Date()
+        let today = cal.startOfDay(for: now)
+        let trendStart = cal.date(byAdding: .day, value: -13, to: today) ?? today
         var daily: [[String: Any]] = []
-        for offset in stride(from: 13, through: 0, by: -1) {
-            guard let d = cal.date(byAdding: .day, value: -offset, to: today) else { continue }
-            let key = HistoryStore.dayKey.string(from: d)
-            let rec = history.days[key]
-            var tok = 0.0, sp = 0.0
-            if isGateway {
-                tok = rec?.tokens ?? 0
-                sp = rec?.spend ?? 0
-            } else if let bySrc = rec?.bySource {
-                for (k, v) in bySrc where matchesApp(k) {
-                    tok += v.t; sp += v.s
-                }
+        if isGateway {
+            let rec14 = reconcileRange(first: trendStart, end: today, gateway: gwFilter, includeLocal: false)
+            for row in rec14.daily {
+                var d: [String: Any] = [
+                    "date": row.date, "tokens": row.proxyTokens, "spend": row.spend,
+                    "costSource": row.costSource.rawValue
+                ]
+                if row.hasBilled { d["billedSpend"] = row.spend }
+                daily.append(d)
             }
-            daily.append(["date": key, "tokens": tok, "spend": sp])
+        } else {
+            for offset in stride(from: 13, through: 0, by: -1) {
+                guard let dayDate = cal.date(byAdding: .day, value: -offset, to: today) else { continue }
+                let dayKey = HistoryStore.dayKey.string(from: dayDate)
+                let recDay = reconcileRange(first: dayDate, end: dayDate, gateway: "primary", includeLocal: true)
+                let hits = isModel
+                    ? recDay.models.filter { matchesModel($0.name) }
+                    : recDay.apps.filter { matchesApp($0.name) }
+                let tok = hits.reduce(0.0) { $0 + $1.tokens }
+                let sp = hits.reduce(0.0) { $0 + $1.spend }
+                let hasB = hits.contains { $0.hasBilled }
+                let cs = CostSource.combine(hits.reduce(into: Set<CostSource>()) { $0.formUnion($1.costSources) })
+                var d: [String: Any] = [
+                    "date": dayKey, "tokens": tok, "spend": sp, "costSource": cs.rawValue
+                ]
+                if hasB { d["billedSpend"] = sp }
+                daily.append(d)
+            }
         }
 
-        // Period rollups
+        // Period rollups (reconciled)
         var periods: [[String: Any]] = []
+        var periodSources: Set<CostSource> = []
         for span in [HistoryStore.Span.day, .week, .month, .all] {
+            let bounds = spanBounds(span, now: now)
             if isGateway {
-                let st = dashboardRangeStats(span)
-                periods.append([
+                let rec = reconcileRange(first: bounds.first, end: bounds.end, gateway: gwFilter, includeLocal: false)
+                periodSources.insert(rec.costSource)
+                var p: [String: Any] = [
                     "label": span.rawValue,
-                    "tokens": st["proxyTokens"] as? Double ?? 0,
-                    "spend": st["spend"] as? Double ?? 0,
-                    "sharePct": 100.0
-                ])
+                    "tokens": rec.proxyTokens,
+                    "spend": rec.spend,
+                    "costSource": rec.costSource.rawValue,
+                    "sharePct": isPrimaryGw ? 100.0 : (rec.proxyTokens > 0 ? 100.0 : 0.0)
+                ]
+                if rec.hasBilled { p["billedSpend"] = rec.spend }
+                periods.append(p)
             } else {
-                let lines = history.sourceLines(span, limit: Int.max)
-                let tot = lines.reduce(0.0) { $0 + $1.tokens }
-                let hits = lines.filter { matchesApp($0.name) }
+                let rec = reconcileRange(first: bounds.first, end: bounds.end, gateway: "primary", includeLocal: true)
+                let hits = isModel
+                    ? rec.models.filter { matchesModel($0.name) }
+                    : rec.apps.filter { matchesApp($0.name) }
                 let hTok = hits.reduce(0.0) { $0 + $1.tokens }
                 let hSpend = hits.reduce(0.0) { $0 + $1.spend }
-                periods.append([
+                let hasB = hits.contains { $0.hasBilled }
+                let cs = CostSource.combine(hits.reduce(into: Set<CostSource>()) { $0.formUnion($1.costSources) })
+                if hTok > 0 || hasB { periodSources.insert(cs) }
+                var p: [String: Any] = [
                     "label": span.rawValue,
                     "tokens": hTok,
                     "spend": hSpend,
-                    "sharePct": tot > 0 ? (hTok / tot * 100) : 0
-                ])
+                    "costSource": cs.rawValue,
+                    "sharePct": rec.tokens > 0 ? (hTok / rec.tokens * 100) : 0
+                ]
+                if hasB { p["billedSpend"] = hSpend }
+                periods.append(p)
             }
         }
 
+        enrichPeriodMeasurements(&periods, matchedReqs: matchedReqs, now: now)
+        let topCostSource = CostSource.combine(!overallSources.isEmpty ? overallSources : periodSources)
+        let labelKind: Privacy.Kind = isGateway ? .gateway : (isModel ? .model : .app)
+        // openApps aggregates span their linked lanes; explicit kind tells the drawer
+        // apart from a single-source drill without changing the app-like rendering.
+        let payloadKind = linkedLanes != nil ? "linked" : kind
         var payload: [String: Any] = [
-            "kind": kind,
-            "name": name,
+            "kind": payloadKind,
+            "name": Privacy.label(labelKind, drillName),
+            "costSource": topCostSource.rawValue,
             "avgTtftSec": ttftCount > 0 ? (ttftSum / Double(ttftCount)) : 0,
             "cacheHitPct": totalPrompt > 0 ? (totalCached / totalPrompt * 100) : 0,
             "recentRequestCount": matchedReqs.count,
@@ -14084,46 +17017,90 @@ extension AppDelegate {
             "daily": daily,
             "periods": periods
         ]
+        if overallHasBilled { payload["billedSpend"] = overallBilledSpend }
+        if isModel {
+            payload["apps"] = appsArr
+        }
 
         if isGateway {
-            let isPrimary = name.lowercased().contains("primary") || name.lowercased().contains("litellm")
-            let rawEndpoint = isPrimary ? Config.baseURL : (insights.gateways[name] ?? name)
-            payload["endpoint"] = Self.redactSecrets(rawEndpoint)
-            payload["statusText"] = proxyStatus(window)
-            payload["offline"] = isOffline(at: window.now)
-            payload["lastError"] = Self.redactSecrets(litellm.lastError ?? "")
-            payload["liveRPM"] = rates.totals.all.requests / window.span * 60
-            payload["liveTPM"] = rates.totals.all.tokens / window.span * 60
-            if let ls = litellm.lastSuccess {
-                payload["lastSuccessAgoSec"] = max(0, Date().timeIntervalSince(ls))
+            if isPrimaryGw {
+                payload["endpoint"] = Privacy.redact(Self.redactSecrets(Config.baseURL))
+                payload["statusText"] = Privacy.redact(proxyStatus(window))
+                payload["offline"] = isOffline(at: window.now)
+                payload["lastError"] = Privacy.errorText(Self.redactSecrets(litellm.lastError ?? ""))
+                // Gateway live burn is proxy-only: liveRates() also folds direct/local
+                // collectors into its totals, which would overstate routed RPM/TPM.
+                let proxyLive = window.hasRecentLogs
+                    ? litellm.totalsLive(from: window.end.addingTimeInterval(-window.span), to: window.end).all
+                    : Totals()
+                payload["liveRPM"] = proxyLive.requests / window.span * 60
+                payload["liveTPM"] = proxyLive.tokens / window.span * 60
+                if let ls = litellm.lastSuccess {
+                    payload["lastSuccessAgoSec"] = max(0, Date().timeIntervalSince(ls))
+                }
+                if let kb = litellm.keyInfo, kb.hasDisplayableQuota {
+                    var kd: [String: Any] = ["spend": kb.spend]
+                    if let m = kb.maxBudget { kd["maxBudget"] = m }
+                    if let d = kb.budgetDuration { kd["duration"] = d }
+                    if let r = kb.budgetResetAt { kd["resetAtEpoch"] = r.timeIntervalSince1970 }
+                    if let rpm = kb.rpmLimit { kd["rpmLimit"] = rpm }
+                    if let tpm = kb.tpmLimit { kd["tpmLimit"] = tpm }
+                    if let tid = kb.teamId { kd["teamId"] = Privacy.label(.team, tid) }
+                    if let ts = kb.teamSpend { kd["teamSpend"] = ts }
+                    if let tm = kb.teamMaxBudget { kd["teamMaxBudget"] = tm }
+                    if let tr = kb.teamRpmLimit { kd["teamRpmLimit"] = tr }
+                    if let tt = kb.teamTpmLimit { kd["teamTpmLimit"] = tt }
+                    if !kb.modelMaxBudget.isEmpty {
+                        kd["modelMaxBudget"] = Dictionary(uniqueKeysWithValues: kb.modelMaxBudget.map { (Privacy.label(.model, $0.key), $0.value) })
+                    }
+                    if !kb.modelSpend.isEmpty {
+                        kd["modelSpend"] = Dictionary(uniqueKeysWithValues: kb.modelSpend.map { (Privacy.label(.model, $0.key), $0.value) })
+                    }
+                    payload["keyBudget"] = kd
+                }
+                // Routed harnesses are the proxy sources actually observed in this
+                // drill-down's matched sample — not every open app whose tracking mode
+                // merely implies nonlocal usage.
+                let routedSourceLabels = Set(matchedReqs.map { Privacy.label(.app, $0.source) })
+                payload["routedApps"] = openApps.filter { entry in
+                    guard (entry["trackingMode"] as? String ?? "proxy") != "local" else { return false }
+                    let linkedLabels = (entry["linked"] as? [String]) ?? [entry["name"] as? String ?? ""]
+                    return linkedLabels.contains { routedSourceLabels.contains($0) }
+                }.map {
+                    ["name": $0["name"] ?? "", "streaming": $0["streaming"] ?? false, "tokPerSec": $0["tokPerSec"] ?? 0, "todayTokens": $0["todayTokens"] ?? 0]
+                }
+            } else {
+                // Isolated secondary gateway detail: NEVER leak primary gateway telemetry, URL, errors, or routedApps.
+                let snap = insights.gatewaySnapshots[drillName]
+                let configuredURL = snap?.url ?? insights.options?.gateways?.first(where: { $0.name.lowercased() == drillName.lowercased() })?.url ?? ""
+                let gwStatus = snap?.status ?? insights.gateways[drillName] ?? "Unavailable"
+                payload["endpoint"] = Privacy.redact(Self.redactSecrets(configuredURL))
+                payload["statusText"] = gwStatus.hasPrefix("Unavailable") ? Privacy.errorText(gwStatus) : Privacy.redact(gwStatus)
+                payload["offline"] = !(snap?.ok ?? (!gwStatus.hasPrefix("Unavailable") && !gwStatus.isEmpty))
+                payload["lastError"] = gwStatus.hasPrefix("Unavailable") ? Privacy.errorText(gwStatus) : ""
+                payload["liveRPM"] = 0.0
+                payload["liveTPM"] = 0.0
+                if let snap, let sp = snap.spend {
+                    var kd: [String: Any] = ["spend": sp]
+                    if let mb = snap.maxBudget { kd["maxBudget"] = mb }
+                    payload["keyBudget"] = kd
+                }
+                payload["routedApps"] = []
             }
-            if isPrimary, let kb = litellm.keyInfo, kb.hasDisplayableQuota {
-                var kd: [String: Any] = ["spend": kb.spend]
-                if let m = kb.maxBudget { kd["maxBudget"] = m }
-                if let d = kb.budgetDuration { kd["duration"] = d }
-                if let r = kb.budgetResetAt { kd["resetAtEpoch"] = r.timeIntervalSince1970 }
-                if let rpm = kb.rpmLimit { kd["rpmLimit"] = rpm }
-                if let tpm = kb.tpmLimit { kd["tpmLimit"] = tpm }
-                if let tid = kb.teamId { kd["teamId"] = tid }
-                if let ts = kb.teamSpend { kd["teamSpend"] = ts }
-                if let tm = kb.teamMaxBudget { kd["teamMaxBudget"] = tm }
-                if let tr = kb.teamRpmLimit { kd["teamRpmLimit"] = tr }
-                if let tt = kb.teamTpmLimit { kd["teamTpmLimit"] = tt }
-                if !kb.modelMaxBudget.isEmpty { kd["modelMaxBudget"] = kb.modelMaxBudget }
-                if !kb.modelSpend.isEmpty { kd["modelSpend"] = kb.modelSpend }
-                payload["keyBudget"] = kd
-            }
-            payload["routedApps"] = openApps.filter { ($0["trackingMode"] as? String ?? "proxy") != "local" }.map {
-                ["name": $0["name"] ?? "", "streaming": $0["streaming"] ?? false, "tokPerSec": $0["tokPerSec"] ?? 0, "todayTokens": $0["todayTokens"] ?? 0]
-            }
-        } else {
-            if let liveApp = openApps.first(where: { ($0["name"] as? String ?? "").lowercased() == name.lowercased() }) {
+        } else if !isModel {
+            if let liveApp = openApps.first(where: { entry in
+                let labelName = entry["name"] as? String ?? ""
+                let real = Privacy.enabled ? (Privacy.realValue(for: .app, label: labelName) ?? labelName) : labelName
+                return real.lowercased() == drillName.lowercased()
+            }) {
                 payload["live"] = liveApp
             }
-            if let proj = insights.options?.projects?[name] {
-                payload["project"] = proj
+            if let proj = insights.options?.projects?[drillName] {
+                payload["project"] = Privacy.label(.project, proj)
             }
         }
+        payload["analytics"] = detailAnalytics(kind: kind, name: drillName, matchedReqs: matchedReqs,
+                                               isGateway: isGateway, now: now)
 
         guard JSONSerialization.isValidJSONObject(payload),
               let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]),
@@ -14135,91 +17112,201 @@ extension AppDelegate {
     /// pricing, and a zero-filled chronological daily series for charting. `.all`
     /// spans every stored day, anchored at the earliest known day and tolerant of
     /// future-dated buckets (same convention as `chart(.all)`).
-    private func dashboardRangeStats(_ span: HistoryStore.Span) -> [String: Any] {
+    func dashboardRangeStats(_ span: HistoryStore.Span, now: Date = Date()) -> [String: Any] {
         var cal = Calendar(identifier: .gregorian)
         cal.timeZone = TimeZone(identifier: "UTC")!
-        let today = cal.startOfDay(for: Date())
-        let end: Date
-        let first: Date
-        if span == .all {
-            first = history.firstDay ?? today
-            end = max(today, history.days.keys.compactMap { HistoryStore.dayKey.date(from: $0) }.max() ?? today)
-        } else {
-            end = today
-            first = cal.date(byAdding: .day, value: -(span.spanDays - 1), to: end) ?? end
-        }
-        var tokens = 0.0, completion = 0.0, spend = 0.0, requests = 0.0
-        var localTokens = 0.0, proxyTokens = 0.0
+        let today = cal.startOfDay(for: now)
+        let bounds = spanBounds(span, now: now)
+        let first = bounds.first
+        let end = bounds.end
+        let endExclusive = cal.date(byAdding: .day, value: 1, to: end) ?? end.addingTimeInterval(86400)
+
+        let recRange = reconcileRange(first: first, end: end, gateway: "primary", includeLocal: true)
+        let tokens = recRange.tokens
+        let proxyTokens = recRange.proxyTokens
+        let localTokens = recRange.localTokens
+        let completion = recRange.completion
+        let spend = recRange.spend
+        let requests = recRange.requests
+        let unmatchedSpend = recRange.unmatchedSpend
+
         var daily: [[String: Any]] = []
-        var day = first
-        while day <= end {
-            let key = HistoryStore.dayKey.string(from: day)
-            let rec = history.days[key]
-            tokens += (rec?.tokens ?? 0) + (rec?.localTokens ?? 0)
-            proxyTokens += rec?.tokens ?? 0
-            localTokens += rec?.localTokens ?? 0
-            completion += rec?.completion ?? 0
-            spend += rec?.spend ?? 0
-            requests += rec?.requests ?? 0
-            // Built key-by-key: a mixed-type literal here overflows the type-checker's
-            // expression budget inside this builder.
+        for row in recRange.daily {
             var entry: [String: Any] = [:]
-            entry["date"] = key
-            entry["tokens"] = (rec?.tokens ?? 0) + (rec?.localTokens ?? 0)
-            entry["proxyTokens"] = rec?.tokens ?? 0
-            entry["localTokens"] = rec?.localTokens ?? 0
-            entry["spend"] = rec?.spend ?? 0
-            entry["requests"] = rec?.requests ?? 0
+            entry["date"] = row.date
+            entry["tokens"] = row.tokens
+            entry["proxyTokens"] = row.proxyTokens
+            entry["localTokens"] = row.localTokens
+            entry["spend"] = row.spend
+            entry["requests"] = row.requests
+            entry["unmatchedSpend"] = row.unmatchedSpend
+            entry["costSource"] = row.costSource.rawValue
+            if row.hasBilled { entry["billedSpend"] = row.spend }
             daily.append(entry)
-            guard let next = cal.date(byAdding: .day, value: 1, to: day) else { break }
-            day = next
         }
+
+        let proxyReqs = Array(litellm.reqs.values)
+        let localReqs = antigravity.reqs + localAgents.reqs
+
+        // For 1 Day, preserve the UTC daily contract (`daily` keeps 1 UTC day entry) and
+        // expose 24 UTC hourly buckets (00:00..23:00Z) from observed requests (ledger + live),
+        // plus an explicit unallocated residual — never fabricating hourly spend.
+        var hourly: [[String: Any]]? = nil
+        var hourlyUnallocated: [String: Any]? = nil
         if span == .day {
-            let now = Date()
-            let curHourStart = Calendar.current.dateInterval(of: .hour, for: now)?.start ?? now
-            var hourly: [[String: Any]] = []
-            let df = DateFormatter()
-            df.dateFormat = "HH:00"
-            let proxyReqs = Array(litellm.reqs.values)
-            let localReqs = antigravity.reqs + localAgents.reqs
-            var hasHourlyData = false
-            for offset in stride(from: 23, through: 0, by: -1) {
-                let hStart = curHourStart.addingTimeInterval(Double(-offset) * 3600)
+            let dayStr = HistoryStore.dayKey.string(from: today)
+            let scopeKey: String? = (Config.ProxyScope.stored == .mine) ? LiteLLMSource.activeScopeKey : nil
+            let dayEvents = ledger.events(from: dayStr, to: dayStr, gateway: "primary", scopeKey: scopeKey, includeLocal: true)
+            let mergedToday = mergedRecentReqs(ledgerEvents: dayEvents, liveReqs: proxyReqs + localReqs)
+            var buckets: [[String: Any]] = []
+            var allocProxyTok = 0.0, allocLocalTok = 0.0, allocSpend = 0.0, allocReqs = 0.0
+            for hour in 0..<24 {
+                let hStart = today.addingTimeInterval(Double(hour) * 3600)
                 let hEnd = hStart.addingTimeInterval(3600)
                 var pTok = 0.0, lTok = 0.0, sp = 0.0, rq = 0.0
-                for r in proxyReqs where r.end >= hStart && r.end < hEnd {
-                    pTok += r.total; sp += r.spend; rq += 1
+                for r in mergedToday where r.end >= hStart && r.end < hEnd {
+                    if r.gateway == "local" || (r.costSource == .local && r.spend == 0) {
+                        lTok += r.total; rq += 1
+                    } else {
+                        pTok += r.total; sp += r.spend; rq += 1
+                    }
                 }
-                for r in localReqs where r.end >= hStart && r.end < hEnd {
-                    lTok += r.total; rq += 1
-                }
-                if pTok + lTok > 0 { hasHourlyData = true }
+                allocProxyTok += pTok
+                allocLocalTok += lTok
+                allocSpend += sp
+                allocReqs += rq
                 var entry: [String: Any] = [:]
-                entry["date"] = df.string(from: hStart)
+                entry["date"] = String(format: "%02d:00", hour)
+                entry["hour"] = hour
                 entry["tokens"] = pTok + lTok
                 entry["proxyTokens"] = pTok
                 entry["localTokens"] = lTok
                 entry["spend"] = sp
                 entry["requests"] = rq
-                hourly.append(entry)
+                buckets.append(entry)
             }
-            if hasHourlyData {
-                daily = hourly
-            }
+            hourly = buckets
+            let allocTok = allocProxyTok + allocLocalTok
+            var unalloc: [String: Any] = [:]
+            unalloc["tokens"] = max(0.0, tokens - allocTok)
+            unalloc["proxyTokens"] = max(0.0, proxyTokens - allocProxyTok)
+            unalloc["localTokens"] = max(0.0, localTokens - allocLocalTok)
+            unalloc["spend"] = max(0.0, spend - allocSpend)
+            unalloc["requests"] = max(0.0, requests - allocReqs)
+            unalloc["allocatedTokens"] = allocTok
+            unalloc["allocatedProxyTokens"] = allocProxyTok
+            unalloc["allocatedLocalTokens"] = allocLocalTok
+            unalloc["allocatedSpend"] = allocSpend
+            unalloc["allocatedRequests"] = allocReqs
+            unalloc["timezone"] = "UTC"
+            unalloc["day"] = dayStr
+            hourlyUnallocated = unalloc
         }
-        let apps: [[String: Any]] = history.sourceLines(span, limit: Int.max).map {
-            ["name": $0.name, "tokens": $0.tokens, "spend": $0.spend,
-             "sharePct": tokens > 0 ? $0.tokens / tokens * 100 : 0]
+
+        // Measure per-model token mix (prompt, completion, cached) from requests
+        // overlapping this UTC range so estimates use observed mix when available.
+        var measuredMix: [String: (prompt: Double, completion: Double, cached: Double, total: Double)] = [:]
+        for r in proxyReqs where r.end >= first && r.end < endExclusive {
+            let key = r.model.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            var acc = measuredMix[key] ?? (0, 0, 0, 0)
+            acc.prompt += r.prompt; acc.completion += r.completion; acc.cached += r.cached; acc.total += r.total
+            measuredMix[key] = acc
         }
-        // Same aggregation, ordering and cap the menu's Top Models block uses — one
-        // shared calculation on HistoryStore, so the two surfaces can never drift.
-        let modelList = history.topModels(span, limit: Int.max)
+        for r in localReqs where r.end >= first && r.end < endExclusive {
+            let key = r.model.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            var acc = measuredMix[key] ?? (0, 0, 0, 0)
+            acc.prompt += r.prompt; acc.completion += r.completion; acc.cached += r.cached; acc.total += r.total
+            measuredMix[key] = acc
+        }
+
+        let apps: [[String: Any]] = recRange.apps.map { b in
+            var entry: [String: Any] = [
+                "name": Privacy.label(.app, b.name),
+                "route": b.name == "other" ? "unknown" : (b.routes.count > 1 ? "mixed" : b.routes.first ?? "unknown"),
+                "tokens": b.tokens,
+                "spend": b.spend,
+                "costSource": b.costSource.rawValue,
+                "sharePct": tokens > 0 ? b.tokens / tokens * 100 : 0
+            ]
+            if b.hasBilled { entry["billedSpend"] = b.spend }
+            return entry
+        }
+
+        let modelList = recRange.models
+        let customRates = DashboardServer.configuredModelRates()
+        let hasRangeOut = proxyTokens > 0
+        let rangeOutRatio = hasRangeOut ? max(0.0, min(1.0, completion / proxyTokens)) : 0.05
+        let avgTokPerReq = requests > 0 ? proxyTokens / requests : 0
+        let assumedCacheHit = avgTokPerReq >= 20_000 ? 0.85 : 0.50
+
         var models: [[String: Any]] = []
+        var directListPrice = 0.0
+        var coveredSpend = 0.0
+        var coveredTokens = 0.0
+        var allDirectEstimate = 0.0
+        var allDirectCoveredTokens = 0.0
+        var pricedLocalTokens = 0.0
+        var measuredModelsCount = 0
+        var pricedModelsCount = 0
+        var unpricedModelsCount = 0
+
         for m in modelList {
-            let outRatio = proxyTokens > 0 ? completion / proxyTokens : 0.05
-            let avgTokPerReq = requests > 0 ? proxyTokens / requests : 0
-            let cacheHit = avgTokPerReq >= 20_000 ? 0.85 : 0.50
-            let estimate = DashboardServer.estimateDirectPrice(model: m.name, tokens: m.tokens, actualSpend: m.spend, outputRatio: outRatio, cacheHit: cacheHit)
+            // The reconciliation residual ("other") is surfaced as a row but is not a
+            // real model: it stays out of the pricing counters and savings coverage.
+            let isResidual = m.name == "other"
+            let key = m.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let outRatio: Double
+            let cacheHit: Double
+            let mixSource: String
+            if let obs = measuredMix[key], obs.total > 0 {
+                outRatio = max(0.0, min(1.0, obs.completion / obs.total))
+                cacheHit = obs.prompt > 0 ? max(0.0, min(1.0, obs.cached / obs.prompt)) : 0.0
+                mixSource = "measured"
+                if !isResidual { measuredModelsCount += 1 }
+            } else {
+                outRatio = rangeOutRatio
+                cacheHit = assumedCacheHit
+                mixSource = hasRangeOut ? "range_output_assumed_cache" : "assumed"
+            }
+
+            let detailed = DashboardServer.estimateDirectPriceDetailed(
+                model: m.name, tokens: m.tokens,
+                outputRatio: outRatio, cacheHit: cacheHit,
+                customRates: customRates
+            )
+            let isPriced = (detailed != nil)
+            let estimate = detailed?.estimate ?? 0.0
+            let rateSource = detailed?.match.source.rawValue ?? DashboardServer.RateSource.unsupported.rawValue
+            // Savings price one token mix against one verified bill. Rows that blend
+            // local and proxy traffic (mixed), carry no attributable bill (unknown),
+            // or are local-only hold proxy spend for only part of their tokens, so
+            // pricing their full mix against the proxy-only bill would overstate savings.
+            let savingsEligibleSource: Bool
+            switch m.costSource {
+            case .mixed, .unknown, .local: savingsEligibleSource = false
+            case .billed, .subscription, .estimated: savingsEligibleSource = true
+            }
+            let includedInSavings = !isResidual && isPriced && m.spend > 0 && savingsEligibleSource
+            let modelSavings = includedInSavings ? (estimate - m.spend) : 0.0
+
+            if isPriced {
+                if !isResidual {
+                    pricedModelsCount += 1
+                    allDirectEstimate += estimate
+                    allDirectCoveredTokens += m.tokens
+                    if m.spend <= 0 {
+                        pricedLocalTokens += m.tokens
+                    }
+                }
+            } else if !isResidual {
+                unpricedModelsCount += 1
+            }
+            if includedInSavings {
+                directListPrice += estimate
+                coveredSpend += m.spend
+                coveredTokens += m.tokens
+            }
+
             let sharePct: Double
             if m.tokens > 0, tokens > 0 {
                 sharePct = m.tokens / tokens * 100
@@ -14228,37 +17315,88 @@ extension AppDelegate {
             } else {
                 sharePct = 0
             }
-            // Built key-by-key: a mixed-type literal here overflows the type-checker's
-            // expression budget inside this builder.
             var entry: [String: Any] = [:]
-            entry["name"] = m.name
+            entry["name"] = Privacy.label(.model, m.name)
+            if isResidual { entry["isResidual"] = true }
             entry["tokens"] = m.tokens
             entry["spend"] = m.spend
+            if m.hasBilled { entry["billedSpend"] = m.spend }
+            entry["costSource"] = m.costSource.rawValue
             entry["directEstimate"] = estimate
-            entry["savings"] = m.spend > 0 ? (estimate - m.spend) : 0
+            entry["savings"] = modelSavings
             entry["sharePct"] = sharePct
+            entry["priced"] = isPriced
+            entry["rateSource"] = rateSource
+            entry["includedInSavings"] = includedInSavings
+            entry["outputRatio"] = outRatio
+            entry["cacheHit"] = cacheHit
+            entry["mixSource"] = mixSource
             models.append(entry)
         }
-        // Only proxy-billed models (spend > 0) count toward proxy savings; local $0 models are excluded.
-        let directListPrice = models.reduce(0.0) { $0 + ((($1["spend"] as? Double ?? 0) > 0) ? ($1["directEstimate"] as? Double ?? 0) : 0) }
-        let modelDirectSum = models.reduce(0.0) { $0 + ($1["directEstimate"] as? Double ?? 0) }
-        let modelTokensSum = models.reduce(0.0) { $0 + ($1["tokens"] as? Double ?? 0) }
-        let unattributedTok = max(0.0, tokens - modelTokensSum)
-        let allDirectEstimate = modelDirectSum + (unattributedTok / 1_000_000.0 * 2.0)
-        let attributedSpend = models.reduce(0.0) { $0 + ($1["spend"] as? Double ?? 0) }
-        let savings = directListPrice - attributedSpend
-        let rawPct = directListPrice > 0 ? savings / directListPrice * 100 : 0
-        let displayPct = (attributedSpend > 0 && rawPct > 99.9) ? 99.9 : rawPct
-        let coveragePct = spend > 0 ? attributedSpend / spend * 100 : (attributedSpend > 0 ? 100 : 0)
-        return [
+
+        // Direct estimate and savings compare the exact same covered proxy-billed spend.
+        // Signed premiums (actual > direct => negative savings & savingsPct) are preserved;
+        // no retail floor or 99.9% clamp is applied.
+        let savings = directListPrice - coveredSpend
+        let savingsPct = directListPrice > 0 ? savings / directListPrice * 100 : 0.0
+        let unpricedSpend = max(0.0, spend - coveredSpend)
+        let coveragePct = spend > 0 ? coveredSpend / spend * 100 : 0.0
+        let unpricedLocalTokens = max(0.0, localTokens - pricedLocalTokens)
+
+        let outputRatioSource: String
+        if !modelList.isEmpty && measuredModelsCount == modelList.count {
+            outputRatioSource = "measured_requests"
+        } else if hasRangeOut {
+            outputRatioSource = "measured_range"
+        } else {
+            outputRatioSource = "assumed_default"
+        }
+        let cacheHitSource: String
+        if !modelList.isEmpty && measuredModelsCount == modelList.count {
+            cacheHitSource = "measured_requests"
+        } else if measuredModelsCount > 0 {
+            cacheHitSource = "mixed"
+        } else {
+            cacheHitSource = "assumed_heuristic"
+        }
+
+        let pricingAssumptions: [String: Any] = [
+            "defaultOutputRatio": 0.05,
+            "rangeOutputRatio": rangeOutRatio,
+            "outputRatioSource": outputRatioSource,
+            "assumedCacheHit": assumedCacheHit,
+            "cacheHitSource": cacheHitSource,
+            "measuredModelsCount": measuredModelsCount,
+            "pricedModelsCount": pricedModelsCount,
+            "unpricedModelsCount": unpricedModelsCount,
+            "configuredRatesCount": customRates.count,
+            "retailFloorApplied": false,
+            "savingsPctClamped": false,
+            "excludesUnsupportedLocal": true,
+            "excludesUnattributedTokens": true,
+            "savingsRequiresVerifiedBill": true,
+        ]
+
+        var result: [String: Any] = [
             "tokens": tokens, "proxyTokens": proxyTokens, "localTokens": localTokens,
             "completion": completion, "spend": spend, "requests": requests,
+            "unmatchedSpend": unmatchedSpend,
+            "costSource": recRange.costSource.rawValue,
             "directListPrice": directListPrice, "allDirectEstimate": allDirectEstimate,
+            "allDirectCoveredTokens": allDirectCoveredTokens,
+            "unpricedLocalTokens": unpricedLocalTokens,
+            "coveredSpend": coveredSpend, "coveredTokens": coveredTokens,
+            "unpricedSpend": unpricedSpend,
             "dayCount": max(1, daily.count), "savings": savings,
-            "savingsPct": displayPct,
+            "savingsPct": savingsPct,
             "coveragePct": coveragePct,
+            "pricingAssumptions": pricingAssumptions,
             "apps": apps, "models": models, "daily": daily,
         ]
+        if recRange.hasBilled { result["billedSpend"] = spend }
+        if let hourly { result["hourly"] = hourly }
+        if let hourlyUnallocated { result["hourlyUnallocated"] = hourlyUnallocated }
+        return result
     }
 }
 
@@ -14291,14 +17429,28 @@ final class DashboardWindowController: NSObject, NSWindowDelegate, WKNavigationD
     private var window: NSWindow?
     private var webView: WKWebView?
     var onExportCSV: (() -> Void)?
+    /// User closed the window (red X / ⌘W). Programmatic `close()` bypasses the delegate
+    /// on purpose: callers that tear the dashboard down already restore the other
+    /// surfaces themselves.
     var onClose: (() -> Void)?
+    /// User minimized the dashboard (yellow dot / ⌘M): it stopped owning the screen, so
+    /// the pill/island return until it is restored.
+    var onMinimize: (() -> Void)?
+    /// User restored the miniaturized dashboard from the Dock: exclusivity re-engages.
+    var onRestore: (() -> Void)?
     var isOpen: Bool { window != nil }
+    var isMiniaturized: Bool { window?.isMiniaturized ?? false }
+    /// True while the dashboard window is up on screen (not minimized) — it owns the
+    /// screen and the pill/island stand down.
+    var isOnScreen: Bool { window?.isMiniaturized == false }
 
     func show(url: URL) {
         let appURL = URL(string: url.absoluteString + (url.query == nil ? "?app=1" : "&app=1")) ?? url
         if let w = window {
+            if w.isMiniaturized { w.deminiaturize(nil) }
             if webView?.url != appURL { webView?.load(URLRequest(url: appURL)) }
             TB.activateWindow(w)
+            onRestore?()   // visible again: other surfaces must stand down
             return
         }
         let cfg = WKWebViewConfiguration()
@@ -14346,6 +17498,22 @@ final class DashboardWindowController: NSObject, NSWindowDelegate, WKNavigationD
     func windowWillClose(_ notification: Notification) {
         teardownWebView()
         onClose?()
+    }
+
+    func windowDidMiniaturize(_ notification: Notification) {
+        onMinimize?()
+    }
+
+    func windowDidDeminiaturize(_ notification: Notification) {
+        onRestore?()
+    }
+
+    /// Reentry: un-miniaturize and focus an open (possibly minimized) dashboard window
+    /// instead of spawning a second surface over it.
+    func restoreFromDock() {
+        guard let w = window else { return }
+        if w.isMiniaturized { w.deminiaturize(nil) }
+        TB.activateWindow(w)
     }
 
     func close() {
@@ -14772,18 +17940,38 @@ final class NotchIslandController: NSObject, NSWindowDelegate {
     var isVisible: Bool { panel != nil }
     var currentFrame: NSRect? { panel?.frame }
     var isExpanded: Bool { expanded }
+    /// True from the moment an exclusive surface (popover, dashboard window) takes the
+    /// screen until its close/minimize/failure resumes the island. sync() is a no-op
+    /// while suspended, so refresh()/theme changes cannot resurface the island behind
+    /// the surface that owns the screen.
+    private(set) var suspendedForExclusiveSurface = false
 
     func sync() {
+        if suspendedForExclusiveSurface { return }
         if enabled { show() } else { hide() }
     }
 
     func suspendForExclusiveSurface() {
+        suspendedForExclusiveSurface = true
         removeDismissMonitors()
         timer?.invalidate(); timer = nil
         pulseTimer?.invalidate(); pulseTimer = nil
         snapTimer?.invalidate(); snapTimer = nil
         expanded = false
         panel?.orderOut(nil); panel = nil
+    }
+
+    /// Ends an exclusive-surface suspension: the island comes back exactly when the
+    /// owning surface closed (user X, programmatic), minimized, or failed to appear.
+    /// A dashboard handoff still in flight (pending bind/window) — or a dashboard
+    /// already on screen while a stale popover-close callback lands — keeps the island
+    /// down so the close callback cannot resurface it behind the window.
+    func resumeFromExclusiveSurface() {
+        guard suspendedForExclusiveSurface,
+              app?.dashboardOpenPending != true,
+              app?.dashboardWindow.isOnScreen != true else { return }
+        suspendedForExclusiveSurface = false
+        sync()
     }
 
     private func installDismissMonitors() {
@@ -14814,6 +18002,7 @@ final class NotchIslandController: NSObject, NSWindowDelegate {
     }
 
     func expandAndHighlight() {
+        guard !suspendedForExclusiveSurface else { return }
         if !enabled { return }
         if panel == nil { show() }
         handleScreenChange()
@@ -14888,7 +18077,7 @@ final class NotchIslandController: NSObject, NSWindowDelegate {
         p.orderFrontRegardless()
         app?.closePopover()
         app?.dashboardWindow.close()
-        app?.item.isVisible = false
+        app?.syncStatusItemVisibility()
         let t = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.tick() }
         RunLoop.main.add(t, forMode: .common)
         timer = t
@@ -14903,7 +18092,7 @@ final class NotchIslandController: NSObject, NSWindowDelegate {
         expanded = false
         app?.closePopover()
         panel?.orderOut(nil); panel = nil
-        app?.item.isVisible = true
+        app?.syncStatusItemVisibility()
     }
 
     private func handleDrawerAction(_ id: String) {
@@ -15073,6 +18262,8 @@ final class NotchIslandController: NSObject, NSWindowDelegate {
             } else if st && ph >= 0.005 {
                 det = "\(money(ph))/hr"
             } else {
+                // Running-but-idle stays "idle" (headline_check contract): a live
+                // process with no traffic is not an active burn.
                 det = "idle"
             }
             return IslandState.AppRow(name: nm, streaming: st, detail: det, rate: tps, running: run, bundleID: bid)

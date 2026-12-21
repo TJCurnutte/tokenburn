@@ -48,6 +48,14 @@ jobs:
           python3 tests/logo_library_check.py
           python3 tests/subscription_budget_check.py
           python3 tests/insights_check.py
+          python3 tests/ledger_reconciliation_check.py
+          python3 tests/period_measurements_check.py
+          python3 tests/detail_http_check.py
+          python3 tests/analytics_check.py
+          python3 tests/privacy_check.py
+          python3 tests/spend_presentation_check.py
+          python3 tests/surface_network_hardening_check.py
+          node tests/ops_views_check.mjs
           TOKENBURN_BIN=/tmp/TokenBurn python3 tests/virtual_env_matrix.py
 
       - name: Verify release stamps & zip integrity
