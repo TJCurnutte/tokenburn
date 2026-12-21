@@ -77,21 +77,10 @@ h1{letter-spacing:-.025em;font-kerning:normal;font-size:min(17.3vw,224px);font-w
 .bar svg{width:1.23em;height:1.23em;fill:currentColor}
 .right{margin-left:auto}
 .pill{position:relative;width:13em;overflow:visible}
-.pill>button{display:block;width:100%}.pill>button::before{content:"";display:block;aspect-ratio:274/44;background:#f5f7fa url(popover.png) 99.8% 1.65%/314.6% auto no-repeat;border-radius:99px}
 .pill [hidden]{display:none}.pill #popover,.window,.island{position:absolute;box-shadow:0 1cqw 3cqw #0006}
 .pill #popover{top:calc(100% + .75cqw);left:50%;transform:translateX(-50%);width:27cqw;max-width:none;border-radius:4.6% / 3.3%}
-#popover img{border-radius:inherit;width:100%}.expand{position:absolute;left:4%;bottom:2%;width:10%;height:7%;border-radius:20%}.expand:hover{background:#0117be16}
 .island,.window{left:50%;transform:translateX(-50%)}
 .island{top:14%;width:min(62%,461px);border-radius:99px}
-.island img{border-radius:inherit;width:100%}
-.island .active,.island .expanded,.island[aria-expanded=true] .compact{display:none}
-.island[aria-expanded=true]{border-radius:4.25% / 8%}
-.island[aria-expanded=true] .expanded{display:block}
-@media(hover:hover){
- .island[aria-expanded=false]:hover .compact{display:none}
- .island[aria-expanded=false]:hover .active{display:block}
-}
-
 .window{width:69%;height:90%;top:8%;border:0;padding:0;margin:0;background:white;border-radius:1cqw;overflow:hidden}
 .window:modal{position:fixed;inset:0;margin:auto;transform:none;width:96vw;height:94vh;max-width:96vw;max-height:94vh}
 .window::backdrop{background:#0009}
@@ -154,13 +143,9 @@ header{height:68px}.hero{padding-top:54px}.hero p{max-width:325px;text-wrap:bala
 }
 #hands-on{width:100%;height:clamp(670px,70vw,980px);border-radius:18px;box-shadow:0 22px 66px #0a0f3224}
 #live-island{width:min(100%,460px);min-height:320px;display:block;margin:34px auto 0}
-#live-island img{margin:0;width:100%}
 .setup{display:block;text-align:center}.setup-steps{max-width:670px;margin:30px auto 0;text-align:left}
-.pill>button::before{content:"⚡ 292 tok/s · $0.09/hr";background:#fff;color:#0a0f32;font-size:.92em;line-height:1.8}
-.pill #popover{width:24cqw}
-.expand{width:58%}
-@media(max-width:720px){.pill #popover{width:40cqw}}
 </style>
+<link rel="stylesheet" href="demo.css">
 </head>
 <body>
 <div id="intro" hidden aria-hidden="true"><img src="tokenburn-glass.png" alt=""></div>
@@ -181,7 +166,7 @@ if(new URLSearchParams(location.search).get('skipIntro')!=='1')replay();
 <main>
 <section class="hero">
 <h1>TokenBurn</h1>
-<p>Track AI spend, subscriptions and live token burn on your Mac.</p>
+<p>Track live token burn, spend and subscriptions across any AI harness.</p>
 <div class="cli" role="region" aria-label="Terminal install">
 <div class="cli-tabs" role="tablist" aria-label="Install method">
 <button type="button" role="tab" aria-selected="true" data-cmd="brew install --cask TJCurnutte/tap/tokenburn">Homebrew</button>
@@ -220,23 +205,24 @@ if(new URLSearchParams(location.search).get('skipIntro')!=='1')replay();
 <div class="bar">
 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17.6 12.6c0-2 1.1-3.5 2.7-4.4-1-1.5-2.6-2.3-4.3-2.4-1.8-.2-3.4 1-4.3 1s-2.3-1-3.8-.9C5 6 2.6 8.4 2.6 12.4c0 4.2 3.1 10.5 5.9 10.5 1.3 0 2-1 3.8-1 1.7 0 2.3 1 3.8 1 2 0 4-3.3 4.9-6-2.1-.8-3.4-2.4-3.4-4.3M16.5.7c-2.7.2-5 2.6-4.8 5.1 2.7.2 5-2.6 4.8-5.1"/></svg>
 <b>Finder</b> File <span>Edit</span><span class="optional">View　 Go　 Window　 Help</span>
-<span class="right"></span><span class="pill" hidden><button aria-label="TokenBurn menu bar pill" aria-expanded="false" aria-controls="popover"></button><span id="popover" hidden><img src="popover.png" alt="TokenBurn LiteLLM menu bar popover"><button aria-label="Expand dashboard" class="expand"></button></span></span>
+<span class="right"></span><span class="pill" hidden><button aria-label="TokenBurn menu bar pill" aria-expanded="false" aria-controls="popover"></button><span id="popover" hidden></span></span>
 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M1 7Q12 -2 23 7L21 10Q12 3 3 10M5 12Q12 6 19 12L17 15Q12 11 7 15M9 17Q12 14 15 17L12 21"/></svg>
 <svg viewBox="0 0 24 24" aria-hidden="true" stroke="white" stroke-width="2.5" style="fill:none"><circle cx="10" cy="10" r="7"/><path d="M15 15l7 7"/></svg>
-<span>Mon Dec 14　9:41 AM</span>
+<span>9:41 AM</span>
 </div>
-<button class="island" aria-expanded="false" aria-label="Toggle live harness list">
-<img class="compact" src="island-compact.png" alt="TokenBurn Dynamic Island live tok/s pill">
-<img class="active" src="island-active.png" alt="TokenBurn Dynamic Island active glow">
-<img class="expanded" src="island.png" alt="TokenBurn Dynamic Island live harness rates">
-</button>
+<div class="island meter"></div>
 <dialog class="window" aria-label="TokenBurn demo"><div class="traffic"><button aria-label="Close dashboard"></button><button aria-label="Minimize dashboard"></button><button aria-label="Toggle full size"></button></div><iframe title="Interactive TokenBurn dashboard"></iframe></dialog>
 </div>
 </section>
 <section class="showcase" id="features">
 <div class="wrap"><h2>Floats where you work</h2>
-<button id="live-island" type="button" aria-expanded="true" aria-label="Toggle sample activity"><img src="island.png" alt="Live application activity"></button></div>
+<div class="sim" role="group" aria-label="Sample activity"><button aria-pressed="true">Streaming</button><button aria-pressed="false">Spike</button><button aria-pressed="false">Idle</button></div>
+<div class="ispace"><div id="live-island" class="meter" aria-expanded="true"></div></div></div>
 </section>
+<dialog id="sandbox"><form method="dialog"><h3>Demo settings</h3><label>Monthly budget ($)<input type="number" name="cap" min="1" max="999999" required value="600"></label>
+<label>Subscription fees ($/month)<input type="number" name="fees" min="0" max="999999" step=".01" required value="430"></label>
+<label><input type="checkbox" name="alerts" checked> Spike alerts</label>
+<small>Sample data only. Reload to reset.</small><footer><button value="cancel" formnovalidate>Cancel</button><button value="save">Apply</button></footer></form></dialog>
 <section class="wrap cost" id="cost">
 <h2>True proxy &amp; API cost</h2>
 <p>Compare recorded spend with a cache-aware Direct API estimate. Explore the dashboard with sample data.</p>
@@ -304,18 +290,11 @@ function showPopover(open){
  trigger.setAttribute('aria-expanded',String(open));
  popover.hidden=!open;
 }
-popover.querySelector('.expand').onclick=()=>{showPopover(false);previewMode(2)};
 trigger.onclick=()=>showPopover(popover.hidden);
-document.addEventListener('click',e=>{if(!pill.contains(e.target))showPopover(false)});
+document.addEventListener('click',e=>{if(!e.composedPath().includes(pill)&&!e.target.closest('.switch,.meter,.traffic'))showPopover(false)});
 document.addEventListener('keydown',e=>{
  if(e.key==='Escape'&&!popover.hidden){showPopover(false);trigger.focus()}
 });
-const liveIsland=document.getElementById('live-island');
-liveIsland.onclick=()=>{
- const open=liveIsland.getAttribute('aria-expanded')!=='true';
- liveIsland.setAttribute('aria-expanded',String(open));
- liveIsland.querySelector('img').src=open?'island.png':'island-compact.png';
-};
 window.addEventListener('DOMContentLoaded',()=>{
  document.getElementById('hands-on').srcdoc=document.getElementById('dashboard-source').textContent+'</scr'+'ipt></body></html>';
 });
@@ -343,21 +322,16 @@ lights[0].onclick=()=>previewMode(0);
 lights[1].onclick=(e)=>{e.stopPropagation();previewMode(1);};
 lights[2].onclick=toggleDashboard;
 
-island.onclick=()=>island.setAttribute('aria-expanded',String(island.getAttribute('aria-expanded')!=='true'));
 buttons.forEach((button,index)=>button.onclick=()=>{
- island.setAttribute('aria-expanded','false');
- buttons.forEach((item,i)=>{
-  item.setAttribute('aria-pressed',String(index===i));
-  if(i!==2)modes[i].hidden=index!==i;
-  else if(index!==2)win.close();
-  if(index===1)showPopover(true);
-  else if(!win.open){
-    win.show();fitDashboard();
-    if(!frame.hasAttribute('srcdoc'))frame.srcdoc=document.getElementById('dashboard-source').textContent + '</scr'+'ipt></body></html>';
-  }
- });
+ buttons.forEach((item,i)=>item.setAttribute('aria-pressed',String(index===i)));
+ island.hidden=index!==0; pill.hidden=index!==1; showPopover(index===1);
+ if(index!==2){win.close();return}
+ if(!win.open)win.show();
+ fitDashboard();
+ if(!frame.hasAttribute('srcdoc'))frame.srcdoc=document.getElementById('dashboard-source').textContent + '</scr'+'ipt></body></html>';
 });
 </script>
+<script src="demo.js"></script>
 <script type="text/plain" id="dashboard-source"><!DOCTYPE html>
 <html lang="en" data-tb-privacy="0">
 <head>
@@ -672,18 +646,38 @@ body{font-family:-apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-se
       items:['Claude','Codex','Cursor','GitHub Copilot'].map((name,i)=>({name,tier:['Max','Pro','Pro','Pro'][i],monthlyUSD:[200,200,20,10][i]}))},
     insights:{forecast:486,projects:{Factory:'Studio',Codex:'Studio',Antigravity:'Research'}},
     openApps:labels.map((name,i)=>({name,running:true,streaming:rates[i]>0,tokPerSec:rates[i],perHour:[.07,0,.02,0,0,0][i]})),
-    ranges:{},timeline:labels.map((app,i)=>({at:1797811200-i*90,app,model:models[i],localLog:i===1||i===5,firstMS:145+20*i,seconds:5,output:rates[i]*5,tokens:1880,spend:spend[i]?spend[i]/100:null})),
+    ranges:{},timeline:labels.map((app,i)=>({at:Math.floor(Date.now()/1000)-i*90,app,model:models[i],localLog:i===1||i===5,firstMS:145+20*i,seconds:5,output:rates[i]*5,tokens:1880,spend:spend[i]?spend[i]/100:null})),
     operations:{models:models.map((name,i)=>({name,avgLatency:340+i*100,requests:240,tokens:tokens[i]*1e9,spend:spend[i]})),sessions:[]}};
   data.liveApps=data.openApps.filter(a=>a.streaming);
   for(const [period,days] of Object.entries({'1 Day':1,'1 Week':7,'1 Month':30,'1 Year':365,'All Time':400})){
     const f=days/7, weights=Array.from({length:days},(_,i)=>[7,14,10,21,19,15,11][i%7]),sum=weights.reduce((a,b)=>a+b);
-    const daily=weights.map((w,i)=>({date:new Date(Date.UTC(2026,11,15+i-days+1)).toISOString().slice(0,10),tokens:11.64e9*f*w/sum,proxyTokens:9.19e9*f*w/sum,localTokens:2.45e9*f*w/sum,spend:12.49*f*w/sum}));
+    const daily=weights.map((w,i)=>({date:new Date(Date.now()-(days-1-i)*86400000).toISOString().slice(0,10),tokens:11.64e9*f*w/sum,proxyTokens:9.19e9*f*w/sum,localTokens:2.45e9*f*w/sum,spend:12.49*f*w/sum}));
     const apps=labels.map((name,i)=>({name,tokens:tokens[i]*1e9*f,spend:spend[i]*f,route:spend[i]?'proxy':'local'}));
     data.ranges[period]={dayCount:days,tokens:11.64e9*f,proxyTokens:9.19e9*f,localTokens:2.45e9*f,completion:2.84e9*f,spend:12.49*f,requests:20400*days,daily,apps,
       models:apps.map((a,i)=>({...a,name:models[i]})),directListPrice:395.66*f,coveredSpend:12.49*f,coveragePct:100,savings:383.17*f,savingsPct:96.84};
   }
   window.demoIcon=(name,id)=>'icons/'+({'Factory':'factory','Antigravity':'antigravity','Grok Bot':'grokbot','Codex':'codex','Claude':'claude','Cursor':'cursor','GLM-5.3':'zai','Gemini':'gemini','Grok':'grokbot','GPT-5':'openai','Sonnet':'anthropic','Qwen':'qwen','GitHub Copilot':'github-copilot'}[name]||'tokenburn')+'.png';
+  const plans=data.subscriptions.items;
+  const sim=parent.burnDemo;
+  data.meters=[{app:'Build agent',project:'Studio',model:'Qwen',speed:32,tokens:84000,billed:null,equivalent:.14}];
+  data.ramGB=48;data.gpuPct=34;data.gpuBytes=4*1024**3;
   function snapshot(){
+    if(sim){
+      data.privacy=sim.privacy;data.theme=sim.theme;
+      const sub=data.subscriptions;
+      sub.monthlyCapUSD=sim.cap;sub.monthlySubsUSD=sim.fees;sub.mtdTotalUSD=sim.fees+sub.mtdAPISpendUSD;
+      sub.items=sim.fees===430?plans:[{name:'Sample plan',tier:'Custom',monthlyUSD:sim.fees}];
+      data.insights.forecast=sim.fees+56;
+      data.live.tokPerSec=sim.rates.reduce((a,b)=>a+b,0);
+      data.live.perHour=sim.cents/100;
+      data.live.fivePerHour=sim.spike?data.live.perHour*3:data.live.perHour;
+      data.openApps.forEach((app,i)=>{
+        app.tokPerSec=sim.rates[i];app.streaming=sim.rates[i]>0;
+        app.perHour=i===0?Math.max(0,sim.cents-4)/100:i===2||i===3?Math.min(2,sim.cents/2)/100:0;
+        data.timeline[i].output=sim.rates[i]*5;
+      });
+      data.liveApps=data.openApps.filter(a=>a.streaming);
+    }
     let text=JSON.stringify(data);
     if(data.privacy){labels.forEach((n,i)=>text=text.replaceAll(n,'App '+(i+1)));models.forEach((n,i)=>text=text.replaceAll(n,'Model '+(i+1)))}
     return text;
@@ -691,13 +685,20 @@ body{font-family:-apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-se
   window.fetch=async path=>{
     const u=new URL(path,document.baseURI),q=u.searchParams;
     if(u.pathname==='/api/stats')return new Response(snapshot());
-    if(u.pathname==='/api/theme')data.theme=q.get('set');
-    else if(u.pathname==='/api/privacy')data.privacy=q.get('set')==='on';
-    else if(u.pathname==='/api/mode')parent.previewMode(q.get('set')==='island'?0:1);
+    if(u.pathname==='/api/theme'){data.theme=q.get('set');if(sim){sim.theme=data.theme;sim.update()}}
+    else if(u.pathname==='/api/privacy'){data.privacy=q.get('set')==='on';if(sim){sim.privacy=data.privacy;sim.update()}}
+    else if(u.pathname==='/api/mode')sim?.mode(q.get('set'));
     else if(u.pathname==='/api/detail'){
-      const name=q.get('name'),kind=q.get('kind'),r=JSON.parse(snapshot()).ranges['1 Week'];
-      return new Response(JSON.stringify({kind,name,...(kind==='model'?r.models:r.apps).find(x=>x.name===name)}));
-    }else if(u.pathname==='/api/prefs')alert('Open TokenBurn on your Mac to change settings.');
+      const name=q.get('name'),kind=q.get('kind'),snap=JSON.parse(snapshot()),ranges=snap.ranges;
+      const rows=r=>kind==='model'?r.models:r.apps;
+      const periods=Object.values(ranges).map(r=>{
+        const a=rows(r).find(x=>x.name===name)||r;
+        return {...a,days:r.dayCount,costSource:a.route==='local'?'local':'billed'};
+      });
+      const live=snap.openApps.find(x=>x.name===name);
+      const ev=snap.timeline.find(x=>x.app===name||x.model===name);
+      return new Response(JSON.stringify({...periods[1],kind,name,live,periods,avgTtftSec:ev?.firstMS/1000}));
+    }else if(u.pathname==='/api/prefs')sim?.prefs();
     return new Response('{"ok":true}');
   };
   document.addEventListener('click',e=>{
@@ -706,7 +707,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-se
     e.preventDefault();
     const a=document.createElement('a'),json=link.id==='exportjsonbtn';
     a.download='TokenBurn-sample.'+(json?'json':'csv');
-    a.href=URL.createObjectURL(new Blob([json?snapshot():'model,tokens,spend\n'+JSON.parse(snapshot()).ranges['1 Week'].models.map(x=>[x.name,x.tokens,x.spend].join(',')).join('\n')]));
+    a.href=URL.createObjectURL(new Blob([json?snapshot():'model,tokens,spend\n'+JSON.parse(snapshot()).ranges[window.samplePeriod()].models.map(x=>[x.name,x.tokens,x.spend].join(',')).join('\n')]));
     a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
   });
 })();
@@ -2160,8 +2161,10 @@ body{font-family:-apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-se
    line('TokenBurn    /    '+period,88,120,45);line(fmtTok(r.tokens)+' tokens',80,335,134);line(money(r.spend)+' recorded spend',92,425,44);
    const days=r.daily||[],max=Math.max(1,...days.map(x=>x.tokens));days.forEach((x,i)=>{g.fillStyle='#abcaff';let w=1420/days.length;g.fillRect(90+i*w,810,w*.83,-Math.max(4,x.tokens/max*300))});
    $('save4').href=exportURL('png',c.toDataURL().split(',')[1])}
+  window.samplePeriod=()=>period;
+  window.refreshDemo=()=>poll(false);
+  window.openSample=i=>{navigate('traffic');openDetail('app',data.openApps[i].name)};
   poll(true);
-  setInterval(function () { poll(false); }, 3000);
 })();
 </script>
 <script defer src="https://traviscurnutte.io/analytics.js"></script>

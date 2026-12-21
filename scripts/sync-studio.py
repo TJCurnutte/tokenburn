@@ -12,6 +12,11 @@ b=src.index('var data = null',a)
 src=src[:a]+'function iconSrc(name,bid,id){return window.demoIcon(name,id)}\n  '+src[b:]
 src=src.replace('<script>','<script>\n'+demo,1)
 assert 'function studio(' in src and '</script>' not in src
+src=src.replace('  poll(true);\n  setInterval(function () { poll(false); }, 3000);', '''  window.samplePeriod=()=>period;
+  window.refreshDemo=()=>poll(false);
+  window.openSample=i=>{navigate('traffic');openDetail('app',data.openApps[i].name)};
+  poll(true);''')
+assert 'window.refreshDemo' in src
 s=page.read_text()
 tag='<script type="text/plain" id="dashboard-source">'
 a=s.index(tag)+len(tag)
