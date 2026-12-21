@@ -1154,9 +1154,17 @@ struct KeyBudgetInfo: Equatable {
     var tpmLimit: Int? = nil
     var userId: String? = nil
     var keyAlias: String? = nil
+    var teamId: String? = nil
+    var teamSpend: Double? = nil
+    var teamMaxBudget: Double? = nil
+    var teamRpmLimit: Int? = nil
+    var teamTpmLimit: Int? = nil
+    var modelSpend: [String: Double] = [:]
+    var modelMaxBudget: [String: Double] = [:]
 
     var hasDisplayableQuota: Bool {
         (maxBudget ?? 0) > 0 || (rpmLimit ?? 0) > 0 || (tpmLimit ?? 0) > 0
+            || (teamMaxBudget ?? 0) > 0 || !modelMaxBudget.isEmpty
     }
 }
 
@@ -1544,10 +1552,13 @@ final class LiteLLMSource {
                 guard let self else { return }
                 self.keyInfoBusy = false
                 let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+                if code == 401 || code == 403 {
+                    Config.invalidateKeyCache()
+                }
                 if err == nil, code == 200, let data,
                    let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
                     self.applyKeyInfoJSON(obj)
-                } else {
+                } else if code == 401 || code == 403 || code == 404 {
                     Config.keyInfoResolved = true
                 }
                 if Config.ProxyScope.stored == .mine && Config.scopedUserID == nil && Config.scopedKeyAlias == nil {
@@ -1570,6 +1581,19 @@ final class LiteLLMSource {
         let uid = (info["user_id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
         let alias = (info["key_alias"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
         let dur = (info["budget_duration"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let teamId = (info["team_id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let teamSpendVal = info["team_spend"] != nil ? num(info["team_spend"]) : nil
+        let teamMaxB = num(info["team_max_budget"])
+        let teamRpm = Int(num(info["team_rpm_limit"]))
+        let teamTpm = Int(num(info["team_tpm_limit"]))
+        var mSpend: [String: Double] = [:]
+        if let dict = info["model_spend"] as? [String: Any] {
+            for (k, v) in dict { let n = num(v); if n > 0 { mSpend[k] = n } }
+        }
+        var mMax: [String: Double] = [:]
+        if let dict = info["model_max_budget"] as? [String: Any] {
+            for (k, v) in dict { let n = num(v); if n > 0 { mMax[k] = n } }
+        }
         if let uid, !uid.isEmpty { Config.resolvedUserID = uid }
         if let alias, !alias.isEmpty { Config.resolvedKeyAlias = alias }
         Config.keyInfoResolved = true
@@ -1581,7 +1605,14 @@ final class LiteLLMSource {
             rpmLimit: rpm > 0 ? rpm : nil,
             tpmLimit: tpm > 0 ? tpm : nil,
             userId: (uid?.isEmpty == false) ? uid : nil,
-            keyAlias: (alias?.isEmpty == false) ? alias : nil
+            keyAlias: (alias?.isEmpty == false) ? alias : nil,
+            teamId: (teamId?.isEmpty == false) ? teamId : nil,
+            teamSpend: teamSpendVal,
+            teamMaxBudget: teamMaxB > 0 ? teamMaxB : nil,
+            teamRpmLimit: teamRpm > 0 ? teamRpm : nil,
+            teamTpmLimit: teamTpm > 0 ? teamTpm : nil,
+            modelSpend: mSpend,
+            modelMaxBudget: mMax
         )
     }
 
@@ -1843,6 +1874,16 @@ final class LiteLLMSource {
                     detail = "LiteLLM running without DB — set DATABASE_URL for proxy logs (local agents tracked)"
                     DispatchQueue.main.async { [weak self] in self?.dbMissing = true }
                 }
+                else if code == 429 {
+                    let raHeader = (resp as? HTTPURLResponse)?.value(forHTTPHeaderField: "Retry-After")
+                    let waitSec = min(120, max(2, Double(raHeader ?? "") ?? 10))
+                    DispatchQueue.main.async { [weak self] in
+                        guard let self else { return }
+                        let until = Date().addingTimeInterval(waitSec)
+                        if until > self.nextFastAttempt { self.nextFastAttempt = until }
+                    }
+                    detail = "rate limited (HTTP 429) — backing off \(Int(waitSec))s"
+                }
                 else if code == 404 { detail = "endpoint not found (HTTP 404) — check baseURL" }
                 else if code == 200 { detail = (data?.isEmpty == false) ? "unparseable response (HTTP 200, body not JSON)" : "empty response body (HTTP 200)" }
                 else { detail = "LiteLLM returned HTTP \(code)" }
@@ -1888,8 +1929,8 @@ final class LiteLLMSource {
         for row in rows {
             if Config.ProxyScope.stored == .mine {
                 if let uid = Config.scopedUserID {
-                    if let rowUser = (row["user"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
-                       !rowUser.isEmpty, rowUser != uid {
+                    let rowUser = (row["user"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    if rowUser != uid {
                         continue
                     }
                 } else if let reqAlias = Config.scopedKeyAlias {
@@ -2223,12 +2264,15 @@ final class AntigravitySource {
                 failed += 1   // leave out of `clean`: retry next scan regardless of mtime
             }
         }
-        if !freshReqs.isEmpty || !newClean.isEmpty {
-            persistWatermark()
-        }
+        let shouldPersist = !freshReqs.isEmpty || !newClean.isEmpty
         guard !freshReqs.isEmpty || !seededReqs.isEmpty || !newClean.isEmpty || failed > 0 || seedLive else { return }
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
+            defer {
+                if shouldPersist {
+                    self.queue.async { [weak self] in self?.persistWatermark() }
+                }
+            }
             for r in seededReqs {
                 self.reqs.append(r)
                 if r.end > (self.newestEnd ?? .distantPast) { self.newestEnd = r.end }
@@ -2705,9 +2749,9 @@ final class LocalAgentsSource {
         let claude = scanClaudeCode()
         freshReqs.append(contentsOf: claude.reqs)
         let failed = codex.failed + claude.failed
-        self.persistWatermark()
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
+            defer { self.queue.async { [weak self] in self?.persistWatermark() } }
             for r in freshReqs {
                 self.reqs.append(r)
                 self.stepCount += 1
@@ -6100,6 +6144,19 @@ final class LiveAppRowView: NSView {
     private let nameLabel = TB.label("", size: 13.5, color: TB.ink, weight: .semibold)
     private let rateLabel = TB.label("", size: 12.5, color: TB.muted, weight: .regular, mono: true)
     private let costLabel = TB.label("", size: 13, color: TB.ink, weight: .bold, mono: true)
+    private var appName: String = ""
+    var onSelect: ((String) -> Void)?
+
+    override func mouseUp(with event: NSEvent) {
+        let p = convert(event.locationInWindow, from: nil)
+        if bounds.contains(p), !appName.isEmpty {
+            onSelect?(appName)
+        }
+    }
+
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: .pointingHand)
+    }
 
     init() {
         super.init(frame: .zero)
@@ -6129,6 +6186,7 @@ final class LiveAppRowView: NSView {
 
     func configure(_ app: [String: Any]) {
         let rawName = app["name"] as? String ?? ""
+        self.appName = rawName
         let dispName = rawName == "Factory" ? "Factory Droid" : rawName
         let bundleID = app["bundleID"] as? String
         let streaming = app["streaming"] as? Bool ?? false
@@ -6166,6 +6224,7 @@ final class OpenAppsView: NSView {
     private let listRowsStack = NSStackView()
     private var listRows: [LiveAppRowView] = []
     private var rowStacks: [NSStackView] = []
+    var onSelectApp: ((String) -> Void)?
     private var lastWidth: CGFloat = 408
     private var lastLayoutSig = ""
     private static let gap: CGFloat = 8
@@ -6234,6 +6293,7 @@ final class OpenAppsView: NSView {
         while listRows.count > topList.count { listRows.removeLast().removeFromSuperview() }
         while listRows.count < topList.count {
             let r = LiveAppRowView()
+            r.onSelect = { [weak self] name in self?.onSelectApp?(name) }
             listRows.append(r)
             listRowsStack.addArrangedSubview(r)
             r.widthAnchor.constraint(equalTo: listRowsStack.widthAnchor).isActive = true
@@ -6758,6 +6818,7 @@ final class PopoverViewController: NSViewController {
 
     var onPeriod: ((HistoryStore.Span) -> Void)?
     var onDashboard: (() -> Void)?
+    var onSelectApp: ((String) -> Void)?
     var onRefresh: (() -> Void)?
     var onCopy: (() -> Void)?
     var onExport: (() -> Void)?
@@ -6998,6 +7059,7 @@ final class PopoverViewController: NSViewController {
         stack.addArrangedSubview(actRow)
 
         openApps = OpenAppsView()
+        openApps.onSelectApp = { [weak self] name in self?.onSelectApp?(name) }
         openApps.useListRows = TB.isLiteLLM
         stack.addArrangedSubview(openApps)
         modelsCard = ModelsCardView()
@@ -7329,6 +7391,7 @@ final class PopoverController: NSObject, NSPopoverDelegate {
     private func wireActions() {
         content.onPeriod = { [weak self] span in self?.app?.setSummarySpan(span) }
         content.onDashboard = { [weak self] in self?.app?.openDashboard() }
+        content.onSelectApp = { [weak self] name in self?.app?.openDashboardDetail(kind: "app", name: name) }
         content.onRefresh = { [weak self] in self?.app?.refreshNow() }
         content.onCopy = { [weak self] in self?.app?.copySummary() }
         content.onExport = { [weak self] in self?.closeImmediately(); self?.app?.exportCSV() }
@@ -7543,7 +7606,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Dark obsidian popover shown from the status item (v2.0 — replaces the v1 NSMenu).
     lazy var popoverController = PopoverController(app: self)
     lazy var island = NotchIslandController(app: self)
-    private lazy var dashboardWindow = DashboardWindowController()
+    lazy var dashboardWindow = DashboardWindowController()
     /// True while the popover is open — the 1s tick refreshes its content in place.
     var popoverOpen = false {
         didSet {
@@ -7812,8 +7875,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         dashboard.prefsHandler = { [weak self] tab in
             DispatchQueue.main.async { self?.openPreferences(initialTab: tab) }
         }
+        dashboard.detailProvider = { [weak self] kind, name, reply in
+            DispatchQueue.main.async {
+                reply(self?.dashboardDetailJSON(kind: kind, name: name) ?? "{}")
+            }
+        }
         dashboardWindow.onExportCSV = { [weak self] in
             DispatchQueue.main.async { self?.exportCSV() }
+        }
+        dashboardWindow.onClose = { [weak self] in
+            guard let self else { return }
+            if self.island.enabled {
+                self.island.sync()
+            } else {
+                self.item.isVisible = true
+            }
         }
         island.sync()
         poll()
@@ -8599,13 +8675,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// "Open Dashboard…" — opens the built-in local dashboard in the default browser,
     /// starting the loopback server first if it has not bound a port yet.
     @objc func openDashboard() {
+        openDashboardDetail(kind: nil, name: nil)
+    }
+
+    func openDashboardDetail(kind focusKind: String?, name focusName: String?) {
         closePopover()
-        island.collapse()
+        island.suspendForExclusiveSurface()
+        let showTarget: (URL) -> Void = { [weak self] baseURL in
+            guard let self else { return }
+            var targetURL = baseURL
+            if let kind = focusKind, let name = focusName,
+               let ek = kind.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+               let en = name.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+               let focused = URL(string: baseURL.absoluteString + (baseURL.query == nil ? "?" : "&") + "focusKind=\(ek)&focusName=\(en)") {
+                targetURL = focused
+            }
+            self.dashboardWindow.show(url: targetURL)
+        }
         if let url = dashboard.url {
-            dashboardWindow.show(url: url)
+            showTarget(url)
             return
         }
-        dashboard.start(onReady: { [weak self] url in self?.dashboardWindow.show(url: url) })
+        dashboard.start(onReady: { url in showTarget(url) })
         // If nothing binds within 2s, surface it instead of a silent no-op.
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
             guard let self, self.dashboard.url == nil else { return }
@@ -8642,6 +8733,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Open the popover, building and feeding the display snapshot first (headless-safe:
     /// even when there is no status-bar window to anchor to, the content is live).
     func openPopover(_ rates: LiveRates? = nil) {
+        // Mutual exclusivity: never let NSApp.activate resurface a previously open Dashboard
+        // or show the popover while the Dynamic Island is active.
+        dashboardWindow.close()
+        if island.isVisible {
+            Config.defaults.set(false, forKey: Config.notchKey)
+            island.sync()
+        }
         let current = rates ?? refresh(openingPopover: true)
         popoverController.content.update(popoverDisplay(current))
         popoverController.show(from: item.button)
@@ -8674,6 +8772,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         let on = (mode == "island")
         Config.defaults.set(on, forKey: Config.notchKey)
+        dashboardWindow.close()
+        closePopover()
         island.sync()
         popoverController.content.islandButton?.layer?.borderColor = (on ? TB.accentBorder : TB.line).cgColor
     }
@@ -8681,6 +8781,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func toggleNotchIsland() {
         let on = !Config.defaults.bool(forKey: Config.notchKey)
         Config.defaults.set(on, forKey: Config.notchKey)
+        if on {
+            dashboardWindow.close()
+            closePopover()
+        }
         island.sync()
         popoverController.content.islandButton?.layer?.borderColor = (on ? TB.accentBorder : TB.line).cgColor
     }
@@ -12285,6 +12389,7 @@ final class DashboardServer {
     var modeHandler: ((String) -> Void)?
     var themeHandler: ((TBTheme) -> Void)?
     var prefsHandler: ((Int) -> Void)?
+    var detailProvider: ((String, String, @escaping (String) -> Void) -> Void)?
     private let queue = DispatchQueue(label: "tokenburn.dashboard", qos: .userInitiated)
     private var listenFD: Int32 = -1
     private var acceptSource: DispatchSourceRead?
@@ -12394,6 +12499,8 @@ final class DashboardServer {
             guard let self else { return }
             while self.listenFD >= 0, let cfd = Self.acceptOne(from: self.listenFD) {
                 if self.conns.count >= Self.maxConcurrentConns {
+                    let msg = "HTTP/1.1 429 Too Many Requests\r\nRetry-After: 1\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    _ = msg.withCString { Darwin.write(cfd, $0, strlen($0)) }
                     Darwin.close(cfd)
                     continue
                 }
@@ -12451,6 +12558,25 @@ final class DashboardServer {
                                status: "200 OK", cacheControl: "no-store", headOnly: headOnly)
                 }
             }
+        case "/api/detail":
+            guard method == "GET" || method == "HEAD" else {
+                conn.send(Data("Method Not Allowed\n".utf8), contentType: "text/plain; charset=utf-8", status: "405 Method Not Allowed", cacheControl: "no-store")
+                return
+            }
+            let comps = URLComponents(string: "http://127.0.0.1" + raw)
+            let qItems = comps?.queryItems ?? []
+            let kind = qItems.first(where: { $0.name == "kind" })?.value ?? "app"
+            let name = qItems.first(where: { $0.name == "name" })?.value ?? ""
+            guard let provider = detailProvider else {
+                conn.send(Data("{}".utf8), contentType: "application/json; charset=utf-8", status: "200 OK", cacheControl: "no-store", headOnly: headOnly)
+                return
+            }
+            provider(kind, name) { [weak self, weak conn] json in
+                self?.queue.async { [weak conn] in
+                    conn?.send(Data(json.utf8), contentType: "application/json; charset=utf-8",
+                               status: "200 OK", cacheControl: "no-store", headOnly: headOnly)
+                }
+            }
         case "/api/icon":
             guard method == "GET" || method == "HEAD" else {
                 conn.send(Data("Method Not Allowed\n".utf8), contentType: "text/plain; charset=utf-8", status: "405 Method Not Allowed", cacheControl: "no-store")
@@ -12467,6 +12593,19 @@ final class DashboardServer {
             } else {
                 conn.send(Data("Not Found\n".utf8), contentType: "text/plain; charset=utf-8",
                           status: "404 Not Found", cacheControl: "no-store", headOnly: headOnly)
+            }
+        case "/api/export.json":
+            guard method == "GET" || method == "HEAD" else {
+                conn.send(Data("Method Not Allowed\n".utf8), contentType: "text/plain; charset=utf-8", status: "405 Method Not Allowed", cacheControl: "no-store")
+                return
+            }
+            statsProvider { [weak self, weak conn] json in
+                self?.queue.async { [weak conn] in
+                    conn?.send(Data(json.utf8), contentType: "application/json; charset=utf-8",
+                               status: "200 OK", cacheControl: "no-store",
+                               disposition: "attachment; filename=\"TokenBurn-report.json\"",
+                               headOnly: headOnly)
+                }
             }
         case "/api/export.csv":
             guard method == "GET" || method == "HEAD" else {
@@ -12961,6 +13100,31 @@ final class DashboardServer {
     .logocard { border: 1px solid var(--line); background: var(--panel2); border-radius: 10px; padding: 10px; text-align: center; font-size: 11.5px; }
     .logocard .appbadge { margin: 0 auto 6px; width: 34px; height: 34px; }
     .logocard .disc { width: 30px; height: 30px; }
+    .clickable { cursor: pointer; transition: background 0.14s ease, border-color 0.14s ease, transform 0.12s ease; }
+    .row.clickable { margin: 0 -10px; padding: 11px 10px; border-radius: 10px; }
+    .row.clickable:hover, tr.clickable:hover td { background: var(--panel2); }
+    .chip.clickable:hover { border-color: var(--amber); transform: translateY(-1px); }
+    .card.clickable:hover { border-color: var(--amber); }
+    .chev { color: var(--muted); font-size: 14px; margin-left: 6px; opacity: 0.7; }
+    .drawer-backdrop { position: fixed; inset: 0; background: rgba(4, 7, 18, 0.52); backdrop-filter: blur(3px); z-index: 90; }
+    .drawer { position: fixed; top: 0; right: 0; bottom: 0; width: min(540px, 92vw); background: var(--panel); border-left: 1px solid var(--line); z-index: 91; overflow-y: auto; padding: 20px 22px 28px; box-shadow: -12px 0 36px rgba(0, 0, 0, 0.35); }
+    .drawer-head { display: flex; align-items: center; gap: 12px; padding-bottom: 14px; border-bottom: 1px solid var(--line); margin-bottom: 16px; }
+    .drawer-title { font-size: 18px; font-weight: 700; letter-spacing: -0.03em; margin: 0; }
+    .drawer-sub { font-size: 12px; color: var(--muted); margin-top: 2px; word-break: break-all; }
+    .drawer-close { margin-left: auto; background: var(--panel2); border: 1px solid var(--line); color: var(--ink); border-radius: 8px; width: 30px; height: 30px; cursor: pointer; font-size: 16px; line-height: 1; }
+    .drawer-close:hover { border-color: var(--amber); }
+    .drawer-kpis { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-bottom: 16px; }
+    .drawer-kpi { background: var(--panel2); border: 1px solid var(--line); border-radius: 10px; padding: 11px 13px; }
+    .drawer-kpi .label { font-size: 11px; color: var(--muted); font-weight: 560; }
+    .drawer-kpi .val { font-size: 20px; font-weight: 700; letter-spacing: -0.03em; margin-top: 2px; }
+    .drawer-sec { margin-top: 16px; }
+    .drawer-sec h3 { font-size: 12.5px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin: 0 0 8px; }
+    .pill-tag { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: var(--panel2); border: 1px solid var(--line); color: var(--ink); }
+    .pill-tag.live { border-color: var(--emerald); color: var(--emerald); }
+    .period-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+    .period-box { background: var(--panel2); border: 1px solid var(--line); border-radius: 9px; padding: 8px 10px; text-align: center; }
+    .period-box small { display: block; color: var(--muted); font-size: 11px; }
+    .period-box b { display: block; font-size: 13.5px; margin-top: 2px; }
     .logocard img { width: 22px; height: 22px; }
     #tooltip { position: fixed; display: none; pointer-events: none; z-index: 20; background: #0a0f32; color: #fff; border-radius: 8px; padding: 8px 11px; font-size: 12px; box-shadow: 0 8px 24px rgba(0,0,0,.35); }
     .empty { color: var(--muted); padding: 24px 0; text-align: center; font-size: 13px; }
@@ -13014,6 +13178,8 @@ final class DashboardServer {
               <button data-p="All Time">All</button>
             </div>
             <button class="btn" id="browserbtn" type="button">Browser</button>
+            <button class="btn" id="copysumbtn">Copy summary</button>
+            <a class="btn" id="exportjsonbtn" href="/api/export.json" download>JSON</a>
             <a class="btn" id="exportbtn" href="/api/export.csv" download>CSV</a>
           </div>
         </div>
@@ -13076,7 +13242,7 @@ final class DashboardServer {
         var visible = (apps || []).filter(function (a) { return a.running || a.streaming || (a.todayTokens || 0) > 0; }).slice(0, 6);
         box.innerHTML = visible.map(function (a) {
           var st = a.streaming ? fmtRate(a.tokPerSec) + ' tok/s' : (a.todayTokens > 0 ? fmtTok(a.todayTokens) : 'open');
-          return '<span class="chip"><span class="chipbadge"><img src="' + esc(iconSrc(a.name, a.bundleID)) + '" alt=""/></span><b>' + esc(a.name) + '</b><span style="color:var(--muted)">' + esc(st) + '</span></span>';
+          return '<span class="chip clickable" data-dk="app" data-dn="' + esc(a.name) + '" title="Click for details"><span class="chipbadge"><img src="' + esc(iconSrc(a.name, a.bundleID)) + '" alt=""/></span><b>' + esc(a.name) + '</b><span style="color:var(--muted)">' + esc(st) + '</span></span>';
         }).join('');
       }
 
@@ -13141,21 +13307,38 @@ final class DashboardServer {
       }
 
       function renderOverview(rng) {
-        var html = '<section class="card kpis" id="kpis">' +
+        var html = '';
+        if (data.live && data.live.localOnly) {
+          html += '<section class="card" style="padding:12px 16px;display:flex;align-items:center;gap:12px"><span class="pill-tag live">Local-only mode</span><span class="grow" style="font-size:12.5px;color:var(--muted)">Tracking local harnesses (Claude Code, Codex, Factory, Antigravity, Ollama). Connect a LiteLLM proxy for spend &amp; team budgets.</span><button class="btn primary" id="connectgwbtn">Connect LiteLLM</button></section>';
+        }
+        html += '<section class="card kpis" id="kpis">' +
           '<div class="kpi"><div class="label">Tokens burned</div><div class="value">' + fmtTok(rng.tokens) + '</div><div class="note">' + fmtTok(rng.localTokens) + ' local · ' + fmtTok(rng.completion) + ' out</div></div>' +
           '<div class="kpi"><div class="label">LiteLLM spend</div><div class="value">' + money(rng.spend) + '</div><div class="note">Billed by proxy</div></div>' +
           '<div class="kpi"><div class="label">Direct API est.</div><div class="value">' + money(rng.directListPrice) + '</div><div class="note">Cache-aware estimate</div></div>' +
-          '<div class="kpi"><div class="label">Est. savings</div><div class="value">' + money(rng.savings) + '</div><div class="note">' + (rng.savingsPct || 0).toFixed(1) + '% below direct</div></div>';
+          '<div class="kpi clickable" data-dk="savings" data-dn="' + esc(period) + '" title="Click for per-model savings breakdown"><div class="label">Est. savings ›</div><div class="value">' + money(rng.savings) + '</div><div class="note">' + (rng.savingsPct || 0).toFixed(1) + '% below direct</div></div>';
         var kb = data.keyBudget, sub = data.subscriptions;
-        if (kb && kb.maxBudget > 0) {
-          var pct = Math.min(100, kb.spend / kb.maxBudget * 100);
-          html += '<div id="quota"><strong>Weekly budget ' + money(kb.spend) + ' / ' + money(kb.maxBudget) + '</strong><div class="bar"><i style="width:' + pct + '%"></i></div></div>';
+        if (kb && (kb.maxBudget > 0 || kb.teamMaxBudget > 0)) {
+          var resetTxt = '';
+          if (kb.resetAtEpoch) {
+            var hrs = Math.max(0, (kb.resetAtEpoch - Date.now() / 1000) / 3600);
+            resetTxt = hrs >= 24 ? (' · resets in ' + Math.round(hrs / 24) + 'd') : (' · resets in ' + Math.max(1, Math.round(hrs)) + 'h');
+          }
+          if (kb.maxBudget > 0) {
+            var pct = Math.min(100, kb.spend / kb.maxBudget * 100);
+            html += '<div id="quota"><strong>Key budget ' + money(kb.spend) + ' / ' + money(kb.maxBudget) + '</strong><div class="bar"><i style="width:' + pct + '%"></i></div><span>' + pct.toFixed(0) + '%' + resetTxt + '</span></div>';
+          }
+          if (kb.teamMaxBudget > 0) {
+            var tsp = kb.teamSpend || 0, tpct = Math.min(100, tsp / kb.teamMaxBudget * 100), tOver = tsp >= kb.teamMaxBudget;
+            var tLim = (kb.teamRpmLimit ? ' · ' + kb.teamRpmLimit + ' RPM' : '') + (kb.teamTpmLimit ? ' · ' + fmtTok(kb.teamTpmLimit) + ' TPM' : '');
+            html += '<div id="quota"><strong' + (tOver ? ' style="color:#fb7185"' : '') + '>Team budget' + (kb.teamId ? ' (' + esc(kb.teamId) + ')' : '') + ' ' + money(tsp) + ' / ' + money(kb.teamMaxBudget) + (tOver ? ' · OVER BUDGET' : '') + '</strong><div class="bar"><i style="width:' + tpct + '%' + (tOver ? ';background:#fb7185' : '') + '"></i></div><span>' + tpct.toFixed(0) + '%' + tLim + '</span></div>';
+          }
         }
         if (sub && sub.enabled) {
           var spct = sub.monthlyCapUSD > 0 ? Math.min(100, sub.mtdTotalUSD / sub.monthlyCapUSD * 100) : 0;
           html += '<div id="substrip"><strong>Monthly AI ' + money(sub.mtdTotalUSD) + (sub.monthlyCapUSD > 0 ? ' / ' + money(sub.monthlyCapUSD) : '') + '</strong>' +
             (sub.monthlyCapUSD > 0 ? '<div class="bar"><i style="width:' + spct + '%"></i></div>' : '') +
             '<span>' + money(sub.monthlySubsUSD) + '/mo subs + ' + money(sub.mtdAPISpendUSD) + ' MTD API</span>' +
+            (data.insights && isFinite(data.insights.forecast) ? '<span style="' + (sub.monthlyCapUSD > 0 && data.insights.forecast > sub.monthlyCapUSD ? 'color:var(--amber);font-weight:600' : '') + '">· projects ' + money(data.insights.forecast) + '/mo</span>' : '') +
             (rng.allDirectEstimate > 0 ? '<span class="roi-pos">' + period + ' API-equiv ' + money(rng.allDirectEstimate) + '</span>' : '') + '</div>';
         }
         html += '</section>';
@@ -13169,7 +13352,7 @@ final class DashboardServer {
           '<button data-m="spend" class="' + (mode === 'spend' ? 'on' : '') + '">Spend</button></div></div><div id="chart">' + renderChartSVG(rng.daily || []) + '</div></section>';
 
         var liveRows = (data.openApps || []).filter(function (a) { return a.running || a.streaming || (a.todayTokens || 0) > 0; }).slice(0, 4).map(function (a) {
-          return '<div class="row"><span class="appbadge ' + (a.streaming ? 'streaming' : '') + '"><span class="disc"><img src="' + esc(iconSrc(a.name, a.bundleID)) + '" alt=""></span></span><div class="grow"><b>' + esc(a.name) + '</b><br><small style="color:var(--muted)">' + esc(a.trackingMode || 'proxy') + '</small></div><b>' + (a.streaming ? fmtRate(a.tokPerSec) + ' tok/s' : fmtTok(a.todayTokens || 0)) + '</b></div>';
+          return '<div class="row clickable" data-dk="app" data-dn="' + esc(a.name) + '"><span class="appbadge ' + (a.streaming ? 'streaming' : '') + '"><span class="disc"><img src="' + esc(iconSrc(a.name, a.bundleID)) + '" alt=""></span></span><div class="grow"><b>' + esc(a.name) + '</b><br><small style="color:var(--muted)">' + esc(a.trackingMode || 'proxy') + '</small></div><b>' + (a.streaming ? fmtRate(a.tokPerSec) + ' tok/s' : fmtTok(a.todayTokens || 0)) + '</b><span class="chev">›</span></div>';
         }).join('') || '<div class="empty">No active sessions</div>';
 
         var bHTML = '';
@@ -13196,8 +13379,11 @@ final class DashboardServer {
           }
           return modelSort.desc ? (b[modelSort.key] || 0) - (a[modelSort.key] || 0) : (a[modelSort.key] || 0) - (b[modelSort.key] || 0);
         }).slice(0, 8);
+        var mCaps = (kb && kb.modelMaxBudget) || {}, mSpends = (kb && kb.modelSpend) || {};
         var models = mRows.map(function (m) {
-          return '<tr><td><div style="display:flex;align-items:center;gap:8px"><span class="appbadge"><span class="disc"><img src="' + esc(iconSrc(m.name)) + '" alt=""></span></span><b>' + esc(m.name) + '</b></div></td><td class="num">' + fmtTok(m.tokens) + '</td><td class="num">' + money(m.directEstimate) + '</td><td class="num">' + (m.spend > 0 ? money(m.spend) : 'local') + '</td><td class="num sav-pos">' + money(m.savings) + '</td></tr>';
+          var cap = mCaps[m.name];
+          var capNote = cap > 0 ? '<br><small style="color:var(--muted)">cap ' + money(mSpends[m.name] || m.spend) + ' / ' + money(cap) + '</small>' : '';
+          return '<tr><td><div style="display:flex;align-items:center;gap:8px"><span class="appbadge"><span class="disc"><img src="' + esc(iconSrc(m.name)) + '" alt=""></span></span><div><b>' + esc(m.name) + '</b>' + capNote + '</div></div></td><td class="num">' + fmtTok(m.tokens) + '</td><td class="num">' + money(m.directEstimate) + '</td><td class="num">' + (m.spend > 0 ? money(m.spend) : 'local') + '</td><td class="num sav-pos">' + money(m.savings) + '</td></tr>';
         }).join('') || '<tr><td colspan="5" class="empty">No model data yet</td></tr>';
         html += '<section class="card"><div class="cardhead"><h2>Top models</h2><div class="spacer"></div><input class="search" id="modelsearch" placeholder="Search models" value="' + esc(modelQuery) + '"/></div><table><thead><tr><th data-ms="name" style="cursor:pointer">Model</th><th class="num" data-ms="tokens" style="cursor:pointer">Tokens</th><th class="num" data-ms="directEstimate" style="cursor:pointer">Direct est.</th><th class="num" data-ms="spend" style="cursor:pointer">Actual</th><th class="num" data-ms="savings" style="cursor:pointer">Savings</th></tr></thead><tbody>' + models + '</tbody></table></section>';
         return html;
@@ -13229,8 +13415,13 @@ final class DashboardServer {
         if (view === 'overview') body = renderOverview(rng);
         else if (view === 'budgets') body = renderBudgets();
         else if (view === 'sessions') {
-          var aRows = (rng.apps || []).slice().filter(function (a) {
-            return !appQuery || String(a.name || '').toLowerCase().indexOf(appQuery.toLowerCase()) >= 0;
+          var liveMap = {};
+          (data.liveApps || []).forEach(function (la) { liveMap[String(la.name || '').toLowerCase()] = la.tokPerSec || 0; });
+          var projMap = (data.insights && data.insights.projects) || {};
+          var aRows = (rng.apps || []).map(function (a) {
+            return { name: a.name, tokens: a.tokens || 0, spend: a.spend || 0, sharePct: a.sharePct, liveTps: liveMap[String(a.name || '').toLowerCase()] || 0, project: projMap[a.name] || '' };
+          }).filter(function (a) {
+            return !appQuery || String(a.name || '').toLowerCase().indexOf(appQuery.toLowerCase()) >= 0 || String(a.project || '').toLowerCase().indexOf(appQuery.toLowerCase()) >= 0;
           }).sort(function (a, b) {
             if (appSort.key === 'name') {
               var an = String(a.name || '').toLowerCase(), bn = String(b.name || '').toLowerCase();
@@ -13239,9 +13430,9 @@ final class DashboardServer {
             return appSort.desc ? (b[appSort.key] || 0) - (a[appSort.key] || 0) : (a[appSort.key] || 0) - (b[appSort.key] || 0);
           });
           var totAppTok = Math.max(1, aRows.reduce(function (s, a) { return s + (a.tokens || 0); }, 0));
-          body = '<section class="card"><div class="cardhead"><h2>Applications</h2><div class="spacer"></div><input class="search" id="appsearch" placeholder="Search apps" value="' + esc(appQuery) + '"/></div>' + (aRows.length ? ('<table><thead><tr><th data-as="name" style="cursor:pointer">Application</th><th class="num" data-as="tokens" style="cursor:pointer">Usage</th><th class="num" data-as="spend" style="cursor:pointer">Actual</th><th style="width:26%">Share</th></tr></thead><tbody>' + aRows.map(function (a) {
+          body = '<section class="card"><div class="cardhead"><h2>Applications</h2><div class="spacer"></div><input class="search" id="appsearch" placeholder="Search apps or projects" value="' + esc(appQuery) + '"/></div>' + (aRows.length ? ('<table><thead><tr><th data-as="name" style="cursor:pointer">Application</th><th>Project</th><th class="num" data-as="liveTps" style="cursor:pointer">Live</th><th class="num" data-as="tokens" style="cursor:pointer">Usage</th><th class="num" data-as="spend" style="cursor:pointer">Actual</th><th style="width:22%">Share</th></tr></thead><tbody>' + aRows.map(function (a) {
             var pct = a.sharePct != null ? a.sharePct : (a.tokens || 0) / totAppTok * 100;
-            return '<tr><td><div style="display:flex;align-items:center;gap:8px"><span class="appbadge"><span class="disc"><img src="' + esc(iconSrc(a.name)) + '" alt=""></span></span><b>' + esc(a.name) + '</b></div></td><td class="num">' + fmtTok(a.tokens) + '</td><td class="num">' + money(a.spend) + '</td><td><div style="display:flex;align-items:center;gap:8px"><div class="bar"><i style="width:' + Math.max(2, pct).toFixed(1) + '%"></i></div><span style="color:var(--muted);font-size:11.5px;min-width:40px;text-align:right">' + pct.toFixed(1) + '%</span></div></td></tr>';
+            return '<tr class="clickable" data-dk="app" data-dn="' + esc(a.name) + '"><td><div style="display:flex;align-items:center;gap:8px"><span class="appbadge ' + (a.liveTps > 0 ? 'streaming' : '') + '"><span class="disc"><img src="' + esc(iconSrc(a.name)) + '" alt=""></span></span><b>' + esc(a.name) + '</b></div></td><td style="color:var(--muted);font-size:12px">' + esc(a.project || '—') + '</td><td class="num" style="color:' + (a.liveTps > 0 ? 'var(--emerald)' : 'var(--muted)') + '">' + (a.liveTps > 0 ? fmtRate(a.liveTps) + ' tok/s' : '—') + '</td><td class="num">' + fmtTok(a.tokens) + '</td><td class="num">' + money(a.spend) + '</td><td><div style="display:flex;align-items:center;gap:8px"><div class="bar"><i style="width:' + Math.max(2, pct).toFixed(1) + '%"></i></div><span style="color:var(--muted);font-size:11.5px;min-width:40px;text-align:right">' + pct.toFixed(1) + '%</span><span class="chev">›</span></div></td></tr>';
           }).join('') + '</tbody></table>') : '<div class="empty">No application data yet</div>') + '</section>';
         } else if (view === 'intelligence') {
           var ins = data.insights || {};
@@ -13264,11 +13455,11 @@ final class DashboardServer {
         } else if (view === 'gateways') {
           var gws = Object.entries((data.insights && data.insights.gateways) || {});
           body = '<section class="card"><div class="cardhead"><h2>Gateways</h2><div class="spacer"></div><button class="btn" id="editgwbtn">Configure…</button></div>' +
-            '<div class="row"><b class="grow">Primary LiteLLM</b><span>' + esc(live.statusText || 'Connected') + '</span></div>' +
-            gws.map(function (g) { return '<div class="row"><b class="grow">' + esc(g[0]) + '</b><span>' + esc(g[1]) + '</span></div>'; }).join('') + '</section>';
+            '<div class="row clickable" data-dk="gateway" data-dn="Primary LiteLLM"><b class="grow">Primary LiteLLM</b><span>' + esc(live.statusText || 'Connected') + '</span><span class="chev">›</span></div>' +
+            gws.map(function (g) { return '<div class="row clickable" data-dk="gateway" data-dn="' + esc(g[0]) + '"><b class="grow">' + esc(g[0]) + '</b><span>' + esc(g[1]) + '</span><span class="chev">›</span></div>'; }).join('') + '</section>';
         } else if (view === 'routing') {
           body = (rng.apps || []).slice(0, 6).map(function (a) {
-            return '<div class="card"><div class="route"><span class="appbadge"><span class="disc"><img src="' + esc(iconSrc(a.name)) + '" alt=""></span></span><b>' + esc(a.name) + '</b><span class="wire"></span><span>LiteLLM</span><span class="wire"></span><b>' + fmtTok(a.tokens) + '</b></div></div>';
+            return '<div class="card clickable" data-dk="app" data-dn="' + esc(a.name) + '"><div class="route"><span class="appbadge"><span class="disc"><img src="' + esc(iconSrc(a.name)) + '" alt=""></span></span><b>' + esc(a.name) + '</b><span class="wire"></span><span>LiteLLM</span><span class="wire"></span><b>' + fmtTok(a.tokens) + '</b><span class="chev">›</span></div></div>';
           }).join('') || '<div class="card"><div class="empty">No active routes</div></div>';
         } else if (view === 'logos') {
           var cat = (data.iconCatalog && data.iconCatalog.length) ? data.iconCatalog : ['antigravity', 'factory', 'grokbot', 'codex', 'claude', 'cursor', 'hermes', 'gemini', 'ollama', 'openai', 'anthropic', 'openrouter'].map(function (id) { return { id: id, name: id }; });
@@ -13295,6 +13486,7 @@ final class DashboardServer {
         var eg = $('editgwbtn'); if (eg) eg.onclick = function () { postAPI('/api/prefs?tab=0'); };
         var el = $('editlogosbtn'); if (el) el.onclick = function () { postAPI('/api/prefs?tab=1'); };
         var op = $('openprefsbtn'); if (op) op.onclick = function () { postAPI('/api/prefs?tab=0'); };
+        var cg = $('connectgwbtn'); if (cg) cg.onclick = function () { postAPI('/api/prefs?tab=0'); };
         var modesEl = $('modes');
         if (modesEl) modesEl.onclick = function (ev) {
           var b = ev.target.closest('button[data-m]');
@@ -13352,6 +13544,209 @@ final class DashboardServer {
       $('pillbtn').onclick = function () { postAPI('/api/mode?set=pill'); };
       $('browserbtn').onclick = function () { postAPI('/api/mode?set=browser'); };
 
+      var drawerBackdrop = document.createElement('div');
+      drawerBackdrop.className = 'drawer-backdrop';
+      drawerBackdrop.hidden = true;
+      var drawerEl = document.createElement('aside');
+      drawerEl.className = 'drawer';
+      drawerEl.hidden = true;
+      document.body.appendChild(drawerBackdrop);
+      document.body.appendChild(drawerEl);
+
+      var drawerTimer = null, drawerState = null;
+      function closeDetail() {
+        drawerBackdrop.hidden = true;
+        drawerEl.hidden = true;
+        drawerState = null;
+        if (drawerTimer) { clearInterval(drawerTimer); drawerTimer = null; }
+      }
+      drawerBackdrop.onclick = closeDetail;
+      document.addEventListener('keydown', function (ev) {
+        if (ev.key === 'Escape' && !drawerEl.hidden) { closeDetail(); return; }
+        if (ev.key === '/' && document.activeElement && document.activeElement.tagName !== 'INPUT') {
+          var s = document.querySelector('.search');
+          if (s) { ev.preventDefault(); s.focus(); }
+        }
+        if ((ev.metaKey || ev.ctrlKey) && ev.key >= '1' && ev.key <= '5') {
+          var btns = document.querySelectorAll('#periods button[data-p]');
+          var idx = parseInt(ev.key, 10) - 1;
+          if (btns[idx]) { ev.preventDefault(); btns[idx].click(); }
+        }
+      });
+      var csBtn = $('copysumbtn');
+      if (csBtn) csBtn.onclick = function () {
+        if (!data) return;
+        var rng = range(), lv = data.live || {};
+        var md = '**TokenBurn (' + period + ')**\n' +
+          '- Tokens: ' + fmtTok(rng.tokens) + ' (' + fmtTok(rng.localTokens) + ' local)\n' +
+          '- LiteLLM Spend: ' + money(rng.spend) + ' (Direct API est. ' + money(rng.directListPrice) + ')\n' +
+          '- Est. Savings: ' + money(rng.savings) + ' (' + (rng.savingsPct || 0).toFixed(1) + '%)\n' +
+          '- Gateway: ' + (lv.statusText || 'Connected');
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(md).then(function () {
+            csBtn.textContent = '✓ Copied';
+            setTimeout(function () { csBtn.textContent = 'Copy summary'; }, 1500);
+          });
+        }
+      };
+
+      function fmtAge(sec) {
+        if (!isFinite(sec) || sec < 0) return '—';
+        if (sec < 60) return Math.round(sec) + 's ago';
+        if (sec < 3600) return Math.round(sec / 60) + 'm ago';
+        return (sec / 3600).toFixed(1) + 'h ago';
+      }
+
+      function renderMiniTrend(daily) {
+        if (!daily || !daily.length) return '';
+        var maxV = Math.max.apply(null, daily.map(function (d) { return d.tokens || 0; }).concat([1]));
+        var W = 480, H = 76, bw = W / daily.length;
+        var bars = daily.map(function (d, i) {
+          var h = Math.max(2, (d.tokens || 0) / maxV * (H - 14));
+          var x = (i * bw + 2).toFixed(1), y = (H - h - 2).toFixed(1), w = Math.max(4, bw - 4).toFixed(1);
+          return '<rect x="' + x + '" y="' + y + '" width="' + w + '" height="' + h.toFixed(1) + '" rx="3" fill="var(--from)" opacity="' + ((d.tokens || 0) > 0 ? '0.85' : '0.18') + '"><title>' + esc(d.date) + ': ' + fmtTok(d.tokens) + ' tok · ' + money(d.spend) + '</title></rect>';
+        }).join('');
+        return '<svg viewBox="0 0 ' + W + ' ' + H + '" style="width:100%;height:76px;display:block">' + bars + '</svg>';
+      }
+
+      function renderDetail(d) {
+        if (d.kind === 'savings') {
+          var shtml = '<div class="drawer-head"><div class="grow"><h2 class="drawer-title">' + esc(d.name) + '</h2><div class="drawer-sub">Cache-aware retail API estimate vs actual LiteLLM proxy spend</div></div><button class="drawer-close" id="drawerclose" title="Close">×</button></div>' +
+            '<div class="drawer-kpis">' +
+            '<div class="drawer-kpi"><div class="label">Direct API est.</div><div class="val">' + money(d.directListPrice) + '</div></div>' +
+            '<div class="drawer-kpi"><div class="label">Actual spend</div><div class="val" style="color:var(--amber)">' + money(d.spend) + '</div></div>' +
+            '<div class="drawer-kpi"><div class="label">Est. savings</div><div class="val" style="color:var(--emerald)">' + money(d.savings) + '</div></div>' +
+            '<div class="drawer-kpi"><div class="label">Savings %</div><div class="val" style="color:var(--emerald)">' + (d.savingsPct || 0).toFixed(1) + '%</div></div>' +
+            '</div><div class="drawer-sec"><h3>Per-model savings</h3><table><thead><tr><th>Model</th><th class="num">Direct est.</th><th class="num">Actual</th><th class="num">Savings</th></tr></thead><tbody>' +
+            (d.models || []).slice(0, 12).map(function (m) {
+              return '<tr><td><b>' + esc(m.name) + '</b></td><td class="num">' + money(m.directEstimate) + '</td><td class="num">' + (m.spend > 0 ? money(m.spend) : 'local') + '</td><td class="num sav-pos">' + money(m.savings) + '</td></tr>';
+            }).join('') + '</tbody></table></div>';
+          drawerEl.innerHTML = shtml;
+          var scb = $('drawerclose'); if (scb) scb.onclick = closeDetail;
+          return;
+        }
+        var isGw = d.kind === 'gateway';
+        var live = d.live || {};
+        var statusBadge = isGw
+          ? '<span class="pill-tag ' + (d.offline ? '' : 'live') + '">' + esc(d.statusText || (d.offline ? 'Offline' : 'Connected')) + '</span>'
+          : (live.streaming ? '<span class="pill-tag live">Streaming · ' + fmtRate(live.tokPerSec) + ' tok/s</span>'
+            : (live.running ? '<span class="pill-tag">Running</span>' : '<span class="pill-tag">Idle</span>'));
+        var subLine = isGw
+          ? (d.endpoint || 'LiteLLM Proxy') + (d.lastSuccessAgoSec != null ? ' · last poll ' + fmtAge(d.lastSuccessAgoSec) : '')
+          : ('Tracking: ' + (live.trackingMode || 'proxy') + (d.project ? ' · Project: ' + d.project : ''));
+        var html = '<div class="drawer-head">' +
+          '<span class="appbadge ' + (live.streaming ? 'streaming' : '') + '"><span class="disc"><img src="' + esc(iconSrc(isGw ? 'litellm' : d.name, live.bundleID)) + '" alt=""></span></span>' +
+          '<div class="grow"><h2 class="drawer-title">' + esc(d.name) + '</h2><div class="drawer-sub">' + esc(subLine) + '</div></div>' +
+          statusBadge +
+          '<button class="drawer-close" id="drawerclose" title="Close">×</button></div>';
+
+        var periods = d.periods || [];
+        var p1d = periods[0] || { tokens: 0, spend: 0 }, p7d = periods[1] || { tokens: 0, spend: 0 };
+        html += '<div class="drawer-kpis">' +
+          '<div class="drawer-kpi"><div class="label">' + (isGw ? 'Proxy 24h tokens' : 'Today tokens') + '</div><div class="val">' + fmtTok(isGw ? p1d.tokens : (live.todayTokens || p1d.tokens)) + '</div></div>' +
+          '<div class="drawer-kpi"><div class="label">7-day spend</div><div class="val" style="color:var(--amber)">' + money(p7d.spend) + '</div></div>' +
+          '<div class="drawer-kpi"><div class="label">Avg TTFT (recent)</div><div class="val">' + (d.avgTtftSec > 0 ? d.avgTtftSec.toFixed(2) + 's' : '—') + '</div></div>' +
+          '<div class="drawer-kpi"><div class="label">Prompt cache hit</div><div class="val" style="color:var(--emerald)">' + (d.cacheHitPct > 0 ? d.cacheHitPct.toFixed(1) + '%' : '—') + '</div></div>' +
+          '</div>';
+
+        if (isGw && d.keyBudget && (d.keyBudget.maxBudget > 0 || d.keyBudget.teamMaxBudget > 0)) {
+          var kb = d.keyBudget;
+          html += '<div class="drawer-sec"><h3>Key &amp; team budgets</h3>';
+          if (kb.maxBudget > 0) {
+            var kpct = Math.min(100, kb.spend / kb.maxBudget * 100);
+            var rpmTxt = kb.rpmLimit ? (Math.round(d.liveRPM || 0) + ' / ' + kb.rpmLimit + ' RPM') : '';
+            var tpmTxt = kb.tpmLimit ? (fmtTok(d.liveTPM || 0) + ' / ' + fmtTok(kb.tpmLimit) + ' TPM') : '';
+            html += '<div style="display:flex;justify-content:space-between;font-size:12.5px;margin-bottom:6px"><b>Key: ' + money(kb.spend) + ' / ' + money(kb.maxBudget) + '</b><span style="color:var(--muted)">' + rpmTxt + (rpmTxt && tpmTxt ? ' · ' : '') + tpmTxt + '</span></div>' +
+              '<div class="bar" style="height:6px;margin-bottom:10px"><i style="width:' + kpct.toFixed(1) + '%"></i></div>';
+          }
+          if (kb.teamMaxBudget > 0) {
+            var tsp = kb.teamSpend || 0, tpct = Math.min(100, tsp / kb.teamMaxBudget * 100);
+            html += '<div style="display:flex;justify-content:space-between;font-size:12.5px;margin-bottom:6px"><b>Team' + (kb.teamId ? ' (' + esc(kb.teamId) + ')' : '') + ': ' + money(tsp) + ' / ' + money(kb.teamMaxBudget) + '</b><span style="color:var(--muted)">' + tpct.toFixed(0) + '%</span></div>' +
+              '<div class="bar" style="height:6px"><i style="width:' + tpct.toFixed(1) + '%"></i></div>';
+          }
+          html += '</div>';
+        }
+        if (isGw && d.lastError) {
+          html += '<div class="drawer-sec"><h3>Last error</h3><div style="font-size:12px;color:#fb7185;background:var(--panel2);padding:8px 10px;border-radius:8px">' + esc(d.lastError) + '</div></div>';
+        }
+
+        if (periods.length) {
+          html += '<div class="drawer-sec"><h3>Period breakdown</h3><div class="period-grid">' +
+            periods.map(function (p) {
+              return '<div class="period-box"><small>' + esc(p.label) + '</small><b>' + fmtTok(p.tokens) + '</b><small>' + money(p.spend) + '</small></div>';
+            }).join('') + '</div></div>';
+        }
+
+        if (d.daily && d.daily.length) {
+          html += '<div class="drawer-sec"><h3>14-day trend</h3>' + renderMiniTrend(d.daily) + '</div>';
+        }
+
+        if (isGw && d.routedApps && d.routedApps.length) {
+          html += '<div class="drawer-sec"><h3>Routed harnesses</h3>' + d.routedApps.map(function (a) {
+            return '<div class="row clickable" data-dk="app" data-dn="' + esc(a.name) + '"><span class="appbadge ' + (a.streaming ? 'streaming' : '') + '"><span class="disc"><img src="' + esc(iconSrc(a.name)) + '" alt=""></span></span><b class="grow">' + esc(a.name) + '</b><span>' + (a.streaming ? fmtRate(a.tokPerSec) + ' tok/s' : fmtTok(a.todayTokens || 0)) + '</span><span class="chev">›</span></div>';
+          }).join('') + '</div>';
+        }
+
+        var models = d.models || [];
+        if (models.length) {
+          html += '<div class="drawer-sec"><h3>Models (recent ' + (d.recentRequestCount || 0) + ' reqs)</h3><table><thead><tr><th>Model</th><th class="num">Tokens</th><th class="num">TTFT</th><th class="num">Cache</th><th class="num">Spend</th></tr></thead><tbody>' +
+            models.map(function (m) {
+              return '<tr><td><b>' + esc(m.name) + '</b></td><td class="num">' + fmtTok(m.tokens) + '</td><td class="num" style="color:var(--muted)">' + (m.avgTtftSec > 0 ? m.avgTtftSec.toFixed(1) + 's' : '—') + '</td><td class="num">' + (m.cachePct > 0 ? m.cachePct.toFixed(0) + '%' : '—') + '</td><td class="num">' + (m.spend > 0 ? money(m.spend) : 'local') + '</td></tr>';
+            }).join('') + '</tbody></table></div>';
+        }
+
+        var recent = d.recent || [];
+        html += '<div class="drawer-sec"><h3>Recent requests</h3>' + (recent.length
+          ? '<table><thead><tr><th>Time</th><th>' + (isGw ? 'Harness / Model' : 'Model') + '</th><th class="num">Tokens</th><th class="num">TTFT</th><th class="num">Cache</th><th class="num">Cost</th></tr></thead><tbody>' +
+            recent.slice(0, 15).map(function (r) {
+              var dt = new Date(r.ts * 1000);
+              var ts = dt.toTimeString().slice(0, 8);
+              var label = isGw ? (esc(r.source) + ' · ' + esc(r.model)) : esc(r.model);
+              return '<tr><td style="color:var(--muted);font-size:11.5px">' + ts + '</td><td style="font-size:12px;max-width:170px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="' + label + '">' + label + '</td><td class="num">' + fmtTok(r.tokens) + '</td><td class="num" style="color:var(--muted)">' + (r.ttftSec > 0 ? r.ttftSec.toFixed(1) + 's' : '—') + '</td><td class="num" style="color:var(--emerald)">' + (r.cachePct > 0 ? r.cachePct.toFixed(0) + '%' : '—') + '</td><td class="num">' + (r.spend > 0 ? money(r.spend) : '—') + '</td></tr>';
+            }).join('') + '</tbody></table>'
+          : '<div class="empty">No recent in-window requests recorded yet.</div>') + '</div>';
+
+        drawerEl.innerHTML = html;
+        var cb = $('drawerclose'); if (cb) cb.onclick = closeDetail;
+      }
+
+      function fetchDetail(kind, name, silent) {
+        fetch('/api/detail?kind=' + encodeURIComponent(kind) + '&name=' + encodeURIComponent(name), { cache: 'no-store' })
+          .then(function (r) { return r.json(); })
+          .then(renderDetail)
+          .catch(function () {
+            if (!silent) {
+              drawerEl.innerHTML = '<div class="drawer-head"><h2 class="drawer-title">' + esc(name) + '</h2><button class="drawer-close" id="drawerclose">×</button></div><div class="empty">Could not load details.</div>';
+              var cb2 = $('drawerclose'); if (cb2) cb2.onclick = closeDetail;
+            }
+          });
+      }
+
+      function openDetail(kind, name) {
+        drawerBackdrop.hidden = false;
+        drawerEl.hidden = false;
+        drawerState = { kind: kind, name: name };
+        drawerEl.innerHTML = '<div class="drawer-head"><h2 class="drawer-title">' + esc(name) + '</h2><button class="drawer-close" id="drawerclose">×</button></div><div class="empty">Loading details…</div>';
+        var cb = $('drawerclose'); if (cb) cb.onclick = closeDetail;
+        fetchDetail(kind, name, false);
+        if (drawerTimer) clearInterval(drawerTimer);
+        drawerTimer = setInterval(function () {
+          if (drawerState && !drawerEl.hidden) fetchDetail(drawerState.kind, drawerState.name, true);
+        }, 3000);
+      }
+
+      document.body.addEventListener('click', function (ev) {
+        var el = ev.target.closest('[data-dk][data-dn]');
+        if (!el) return;
+        openDetail(el.getAttribute('data-dk'), el.getAttribute('data-dn'));
+      });
+
+      (function () {
+        var sp = new URLSearchParams(location.search);
+        var fk = sp.get('focusKind'), fn = sp.get('focusName');
+        if (fk && fn) setTimeout(function () { openDetail(fk, fn); }, 250);
+      })();
+
       var tip = $('tooltip');
       document.addEventListener('mousemove', function (ev) {
         var hit = ev.target.closest && ev.target.closest('rect[data-i]');
@@ -13364,12 +13759,16 @@ final class DashboardServer {
         tip.style.top = Math.max(8, ev.clientY - 54) + 'px';
       });
 
+      var lastStatsText = '';
       function poll(initial) {
         if (!initial && document.hidden) return;
         fetch('/api/stats', { cache: 'no-store' }).then(function (r) {
-          return r.json();
-        }).then(function (d) {
-          data = d;
+          if (!r.ok) throw new Error('HTTP ' + r.status);
+          return r.text();
+        }).then(function (txt) {
+          if (!initial && txt === lastStatsText) return;
+          lastStatsText = txt;
+          data = JSON.parse(txt);
           render();
         }).catch(function () {});
       }
@@ -13405,6 +13804,7 @@ extension AppDelegate {
             "offline": isOffline(at: window.now) && !window.hasRecentLogs,
             "proxyOffline": isOffline(at: window.now),
             "hasRecentLogs": window.hasRecentLogs,
+            "localOnly": !Config.hasConfiguredProxy,
             "statusText": proxyStatus(window),
         ]
         let liveApps: [[String: Any]] = rates.totals.groups
@@ -13437,6 +13837,13 @@ extension AppDelegate {
             if let r = kb.budgetResetAt { kdict["resetAtEpoch"] = r.timeIntervalSince1970 }
             if let rpm = kb.rpmLimit { kdict["rpmLimit"] = rpm }
             if let tpm = kb.tpmLimit { kdict["tpmLimit"] = tpm }
+            if let tid = kb.teamId { kdict["teamId"] = tid }
+            if let ts = kb.teamSpend { kdict["teamSpend"] = ts }
+            if let tm = kb.teamMaxBudget { kdict["teamMaxBudget"] = tm }
+            if let tr = kb.teamRpmLimit { kdict["teamRpmLimit"] = tr }
+            if let tt = kb.teamTpmLimit { kdict["teamTpmLimit"] = tt }
+            if !kb.modelSpend.isEmpty { kdict["modelSpend"] = kb.modelSpend }
+            if !kb.modelMaxBudget.isEmpty { kdict["modelMaxBudget"] = kb.modelMaxBudget }
             payload["keyBudget"] = kdict
         }
         if SubscriptionLedger.shared.hasActiveDisplay {
@@ -13506,6 +13913,209 @@ extension AppDelegate {
         return text
     }
 
+    private static func redactSecrets(_ s: String) -> String {
+        var out = s
+        for pat in ["(?i)Bearer\\s+[A-Za-z0-9._\\-]+", "sk-[A-Za-z0-9._\\-]{6,}", "(?i)(api_key|key|token)=[^&\\s]+"] {
+            if let rx = try? NSRegularExpression(pattern: pat) {
+                out = rx.stringByReplacingMatches(in: out, range: NSRange(out.startIndex..., in: out), withTemplate: "***")
+            }
+        }
+        return out
+    }
+
+    /// On-demand drill-down payload for clicking any tracked harness/app, gateway/endpoint, or savings breakdown.
+    func dashboardDetailJSON(kind: String, name: String) -> String {
+        let window = windowSpan()
+        let rates = liveRates(window: window)
+        let openApps = openAppsSnapshot(window: window, rates: rates)
+        if kind == "savings" {
+            let span = (HistoryStore.Span.cycleOrder + [.all]).first { $0.rawValue == name } ?? .week
+            let rng = dashboardRangeStats(span)
+            let payload: [String: Any] = [
+                "kind": "savings",
+                "name": "Direct vs Proxy Savings (" + span.rawValue + ")",
+                "spend": rng["spend"] ?? 0,
+                "directListPrice": rng["directListPrice"] ?? 0,
+                "savings": rng["savings"] ?? 0,
+                "savingsPct": rng["savingsPct"] ?? 0,
+                "models": rng["models"] ?? []
+            ]
+            guard JSONSerialization.isValidJSONObject(payload),
+                  let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]),
+                  let text = String(data: data, encoding: .utf8) else { return "{}" }
+            return text
+        }
+        let isGateway = (kind == "gateway")
+        let allReqs: [Req] = Array(litellm.reqs.values) + antigravity.reqs + localAgents.reqs
+        let matchedReqs: [Req]
+        if isGateway {
+            matchedReqs = Array(litellm.reqs.values).sorted { $0.end > $1.end }
+        } else {
+            let needle = name.lowercased()
+            matchedReqs = allReqs.filter {
+                $0.source.lowercased() == needle ||
+                ($0.source.lowercased() == "factory" && needle == "factory droid")
+            }.sorted { $0.end > $1.end }
+        }
+
+        // Model breakdown + latency/cache metrics from recent requests
+        var byModel: [String: (tokens: Double, prompt: Double, completion: Double, cached: Double, spend: Double, count: Int, ttftSum: Double, ttftCount: Int)] = [:]
+        var ttftSum = 0.0, ttftCount = 0
+        var totalPrompt = 0.0, totalCached = 0.0, totalCompletion = 0.0
+        for r in matchedReqs {
+            var m = byModel[r.model] ?? (0, 0, 0, 0, 0, 0, 0, 0)
+            m.tokens += r.total
+            m.prompt += r.prompt
+            m.completion += r.completion
+            m.cached += r.cached
+            m.spend += r.spend
+            m.count += 1
+            let ttft = r.genStart.timeIntervalSince(r.start)
+            if ttft > 0 && ttft < 120 {
+                ttftSum += ttft; ttftCount += 1
+                m.ttftSum += ttft; m.ttftCount += 1
+            }
+            byModel[r.model] = m
+            totalPrompt += r.prompt
+            totalCached += r.cached
+            totalCompletion += r.completion
+        }
+        let modelsArr: [[String: Any]] = byModel
+            .sorted { $0.value.tokens > $1.value.tokens }
+            .prefix(10)
+            .map { k, v in
+                [
+                    "name": k,
+                    "tokens": v.tokens,
+                    "prompt": v.prompt,
+                    "completion": v.completion,
+                    "cached": v.cached,
+                    "cachePct": v.prompt > 0 ? (v.cached / v.prompt * 100) : 0,
+                    "avgTtftSec": v.ttftCount > 0 ? (v.ttftSum / Double(v.ttftCount)) : 0,
+                    "spend": v.spend,
+                    "requests": v.count
+                ]
+            }
+
+        let recentArr: [[String: Any]] = matchedReqs.prefix(25).map { r in
+            let dur = max(0, r.end.timeIntervalSince(r.start))
+            let ttft = max(0, r.genStart.timeIntervalSince(r.start))
+            return [
+                "ts": r.end.timeIntervalSince1970,
+                "source": r.source,
+                "model": r.model,
+                "tokens": r.total,
+                "prompt": r.prompt,
+                "completion": r.completion,
+                "cached": r.cached,
+                "cachePct": r.prompt > 0 ? (r.cached / r.prompt * 100) : 0,
+                "spend": r.spend,
+                "durSec": dur,
+                "ttftSec": ttft
+            ]
+        }
+
+        // 14-day daily trend
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "UTC")!
+        let today = cal.startOfDay(for: Date())
+        var daily: [[String: Any]] = []
+        for offset in stride(from: 13, through: 0, by: -1) {
+            guard let d = cal.date(byAdding: .day, value: -offset, to: today) else { continue }
+            let key = HistoryStore.dayKey.string(from: d)
+            let rec = history.days[key]
+            var tok = 0.0, sp = 0.0
+            if isGateway {
+                tok = rec?.tokens ?? 0
+                sp = rec?.spend ?? 0
+            } else if let src = rec?.bySource?[name] {
+                tok = src.t; sp = src.s
+            }
+            daily.append(["date": key, "tokens": tok, "spend": sp])
+        }
+
+        // Period rollups
+        var periods: [[String: Any]] = []
+        for span in [HistoryStore.Span.day, .week, .month, .all] {
+            if isGateway {
+                let st = dashboardRangeStats(span)
+                periods.append([
+                    "label": span.rawValue,
+                    "tokens": st["proxyTokens"] as? Double ?? 0,
+                    "spend": st["spend"] as? Double ?? 0,
+                    "sharePct": 100.0
+                ])
+            } else {
+                let lines = history.sourceLines(span, limit: Int.max)
+                let tot = lines.reduce(0.0) { $0 + $1.tokens }
+                let hit = lines.first { $0.name.lowercased() == name.lowercased() }
+                periods.append([
+                    "label": span.rawValue,
+                    "tokens": hit?.tokens ?? 0,
+                    "spend": hit?.spend ?? 0,
+                    "sharePct": tot > 0 ? ((hit?.tokens ?? 0) / tot * 100) : 0
+                ])
+            }
+        }
+
+        var payload: [String: Any] = [
+            "kind": kind,
+            "name": name,
+            "avgTtftSec": ttftCount > 0 ? (ttftSum / Double(ttftCount)) : 0,
+            "cacheHitPct": totalPrompt > 0 ? (totalCached / totalPrompt * 100) : 0,
+            "recentRequestCount": matchedReqs.count,
+            "models": modelsArr,
+            "recent": recentArr,
+            "daily": daily,
+            "periods": periods
+        ]
+
+        if isGateway {
+            let isPrimary = name.lowercased().contains("primary") || name.lowercased().contains("litellm")
+            let rawEndpoint = isPrimary ? Config.baseURL : (insights.gateways[name] ?? name)
+            payload["endpoint"] = Self.redactSecrets(rawEndpoint)
+            payload["statusText"] = proxyStatus(window)
+            payload["offline"] = isOffline(at: window.now)
+            payload["lastError"] = Self.redactSecrets(litellm.lastError ?? "")
+            payload["liveRPM"] = rates.totals.all.requests / window.span * 60
+            payload["liveTPM"] = rates.totals.all.tokens / window.span * 60
+            if let ls = litellm.lastSuccess {
+                payload["lastSuccessAgoSec"] = max(0, Date().timeIntervalSince(ls))
+            }
+            if isPrimary, let kb = litellm.keyInfo, kb.hasDisplayableQuota {
+                var kd: [String: Any] = ["spend": kb.spend]
+                if let m = kb.maxBudget { kd["maxBudget"] = m }
+                if let d = kb.budgetDuration { kd["duration"] = d }
+                if let r = kb.budgetResetAt { kd["resetAtEpoch"] = r.timeIntervalSince1970 }
+                if let rpm = kb.rpmLimit { kd["rpmLimit"] = rpm }
+                if let tpm = kb.tpmLimit { kd["tpmLimit"] = tpm }
+                if let tid = kb.teamId { kd["teamId"] = tid }
+                if let ts = kb.teamSpend { kd["teamSpend"] = ts }
+                if let tm = kb.teamMaxBudget { kd["teamMaxBudget"] = tm }
+                if let tr = kb.teamRpmLimit { kd["teamRpmLimit"] = tr }
+                if let tt = kb.teamTpmLimit { kd["teamTpmLimit"] = tt }
+                if !kb.modelMaxBudget.isEmpty { kd["modelMaxBudget"] = kb.modelMaxBudget }
+                if !kb.modelSpend.isEmpty { kd["modelSpend"] = kb.modelSpend }
+                payload["keyBudget"] = kd
+            }
+            payload["routedApps"] = openApps.filter { ($0["trackingMode"] as? String ?? "proxy") != "local" }.map {
+                ["name": $0["name"] ?? "", "streaming": $0["streaming"] ?? false, "tokPerSec": $0["tokPerSec"] ?? 0, "todayTokens": $0["todayTokens"] ?? 0]
+            }
+        } else {
+            if let liveApp = openApps.first(where: { ($0["name"] as? String ?? "").lowercased() == name.lowercased() }) {
+                payload["live"] = liveApp
+            }
+            if let proj = insights.options?.projects?[name] {
+                payload["project"] = proj
+            }
+        }
+
+        guard JSONSerialization.isValidJSONObject(payload),
+              let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]),
+              let text = String(data: data, encoding: .utf8) else { return "{}" }
+        return text
+    }
+
     /// One period's rollup: range totals, per-app share, per-model direct-vs-actual
     /// pricing, and a zero-filled chronological daily series for charting. `.all`
     /// spans every stored day, anchored at the earliest known day and tolerant of
@@ -13548,6 +14158,39 @@ extension AppDelegate {
             daily.append(entry)
             guard let next = cal.date(byAdding: .day, value: 1, to: day) else { break }
             day = next
+        }
+        if span == .day {
+            let now = Date()
+            let curHourStart = Calendar.current.dateInterval(of: .hour, for: now)?.start ?? now
+            var hourly: [[String: Any]] = []
+            let df = DateFormatter()
+            df.dateFormat = "HH:00"
+            let proxyReqs = Array(litellm.reqs.values)
+            let localReqs = antigravity.reqs + localAgents.reqs
+            var hasHourlyData = false
+            for offset in stride(from: 23, through: 0, by: -1) {
+                let hStart = curHourStart.addingTimeInterval(Double(-offset) * 3600)
+                let hEnd = hStart.addingTimeInterval(3600)
+                var pTok = 0.0, lTok = 0.0, sp = 0.0, rq = 0.0
+                for r in proxyReqs where r.end >= hStart && r.end < hEnd {
+                    pTok += r.total; sp += r.spend; rq += 1
+                }
+                for r in localReqs where r.end >= hStart && r.end < hEnd {
+                    lTok += r.total; rq += 1
+                }
+                if pTok + lTok > 0 { hasHourlyData = true }
+                var entry: [String: Any] = [:]
+                entry["date"] = df.string(from: hStart)
+                entry["tokens"] = pTok + lTok
+                entry["proxyTokens"] = pTok
+                entry["localTokens"] = lTok
+                entry["spend"] = sp
+                entry["requests"] = rq
+                hourly.append(entry)
+            }
+            if hasHourlyData {
+                daily = hourly
+            }
         }
         let apps: [[String: Any]] = history.sourceLines(span, limit: Int.max).map {
             ["name": $0.name, "tokens": $0.tokens, "spend": $0.spend,
@@ -13633,6 +14276,8 @@ final class DashboardWindowController: NSObject, NSWindowDelegate, WKNavigationD
     private var window: NSWindow?
     private var webView: WKWebView?
     var onExportCSV: (() -> Void)?
+    var onClose: (() -> Void)?
+    var isOpen: Bool { window != nil }
 
     func show(url: URL) {
         let appURL = URL(string: url.absoluteString + (url.query == nil ? "?app=1" : "&app=1")) ?? url
@@ -13651,8 +14296,10 @@ final class DashboardWindowController: NSObject, NSWindowDelegate, WKNavigationD
                          styleMask: [.titled, .closable, .miniaturizable, .resizable],
                          backing: .buffered, defer: false)
         w.title = "TokenBurn"
+        w.appearance = NSAppearance(named: TB.isLight ? .aqua : .darkAqua)
         w.minSize = NSSize(width: 780, height: 540)
         w.center()
+        w.setFrameAutosaveName("TokenBurnDashboardWindow")
         w.isReleasedWhenClosed = false
         w.delegate = self
         w.contentView = wv
@@ -13683,6 +14330,7 @@ final class DashboardWindowController: NSObject, NSWindowDelegate, WKNavigationD
 
     func windowWillClose(_ notification: Notification) {
         teardownWebView()
+        onClose?()
     }
 
     func close() {
@@ -14092,6 +14740,8 @@ final class NotchIslandController: NSObject, NSWindowDelegate {
     private var timer: Timer?
     private var pulseTimer: Timer?
     private var snapTimer: Timer?
+    private var outsideClickMonitor: Any?
+    private var localKeyMonitor: Any?
     private var isProgrammaticMove = false
     private var historySamples: [Double] = []
     private var appSamples: [String:[Double]] = [:]
@@ -14104,11 +14754,44 @@ final class NotchIslandController: NSObject, NSWindowDelegate {
     }
 
     var enabled: Bool { Config.defaults.bool(forKey: Config.notchKey) }
+    var isVisible: Bool { panel != nil }
     var currentFrame: NSRect? { panel?.frame }
     var isExpanded: Bool { expanded }
 
     func sync() {
         if enabled { show() } else { hide() }
+    }
+
+    func suspendForExclusiveSurface() {
+        removeDismissMonitors()
+        timer?.invalidate(); timer = nil
+        pulseTimer?.invalidate(); pulseTimer = nil
+        snapTimer?.invalidate(); snapTimer = nil
+        expanded = false
+        panel?.orderOut(nil); panel = nil
+    }
+
+    private func installDismissMonitors() {
+        removeDismissMonitors()
+        outsideClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+            guard let self, self.expanded else { return }
+            let loc = NSEvent.mouseLocation
+            if let f = self.panel?.frame, !f.contains(loc) {
+                self.setExpanded(false)
+            }
+        }
+        localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] ev in
+            if ev.keyCode == 53, self?.expanded == true { // Esc
+                self?.setExpanded(false)
+                return nil
+            }
+            return ev
+        }
+    }
+
+    private func removeDismissMonitors() {
+        if let m = outsideClickMonitor { NSEvent.removeMonitor(m); outsideClickMonitor = nil }
+        if let m = localKeyMonitor { NSEvent.removeMonitor(m); localKeyMonitor = nil }
     }
 
     func collapse() {
@@ -14189,6 +14872,7 @@ final class NotchIslandController: NSObject, NSWindowDelegate {
         layout(animated: false)
         p.orderFrontRegardless()
         app?.closePopover()
+        app?.dashboardWindow.close()
         app?.item.isVisible = false
         let t = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.tick() }
         RunLoop.main.add(t, forMode: .common)
@@ -14197,6 +14881,7 @@ final class NotchIslandController: NSObject, NSWindowDelegate {
     }
 
     private func hide() {
+        removeDismissMonitors()
         timer?.invalidate(); timer = nil
         pulseTimer?.invalidate(); pulseTimer = nil
         snapTimer?.invalidate(); snapTimer = nil
@@ -14222,6 +14907,7 @@ final class NotchIslandController: NSObject, NSWindowDelegate {
     private func setExpanded(_ on: Bool) {
         guard expanded != on else { return }
         expanded = on
+        if on { installDismissMonitors() } else { removeDismissMonitors() }
         layout(animated: true)
     }
 
