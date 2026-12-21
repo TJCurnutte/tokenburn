@@ -5,7 +5,7 @@ const b=await chromium.launch()
 try{
 const p=await b.newPage({viewport:{width:1350,height:920},deviceScaleFactor:2})
 const errors=[]
-p.setDefaultTimeout(3500)
+p.setDefaultTimeout(process.argv.includes('--live')?30000:3500)
 p.on('pageerror',e=>errors.push(e.message))
 const live=process.argv.includes('--live')
 await p.route('**/*',route=>{
