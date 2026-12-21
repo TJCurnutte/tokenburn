@@ -13106,6 +13106,7 @@ final class DashboardServer {
     .chip.clickable:hover { border-color: var(--amber); transform: translateY(-1px); }
     .card.clickable:hover { border-color: var(--amber); }
     .chev { color: var(--muted); font-size: 14px; margin-left: 6px; opacity: 0.7; }
+    .drawer-backdrop[hidden], .drawer[hidden] { display: none !important; }
     .drawer-backdrop { position: fixed; inset: 0; background: rgba(4, 7, 18, 0.52); backdrop-filter: blur(3px); z-index: 90; }
     .drawer { position: fixed; top: 0; right: 0; bottom: 0; width: min(540px, 92vw); background: var(--panel); border-left: 1px solid var(--line); z-index: 91; overflow-y: auto; padding: 20px 22px 28px; box-shadow: -12px 0 36px rgba(0, 0, 0, 0.35); }
     .drawer-head { display: flex; align-items: center; gap: 12px; padding-bottom: 14px; border-bottom: 1px solid var(--line); margin-bottom: 16px; }
@@ -13547,7 +13548,7 @@ final class DashboardServer {
       var drawerBackdrop = document.createElement('div');
       drawerBackdrop.className = 'drawer-backdrop';
       drawerBackdrop.hidden = true;
-      var drawerEl = document.createElement('aside');
+      var drawerEl = document.createElement('div');
       drawerEl.className = 'drawer';
       drawerEl.hidden = true;
       document.body.appendChild(drawerBackdrop);
@@ -13946,16 +13947,26 @@ extension AppDelegate {
             return text
         }
         let isGateway = (kind == "gateway")
+        let normApp: (String) -> String = { raw in
+            var s = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if let r = s.range(of: " (local)") { s.removeSubrange(r) }
+            if let r = s.range(of: " · ") { s = String(s[..<r.lowerBound]) }
+            if let r = s.range(of: " → ") { s = String(s[..<r.lowerBound]) }
+            if s == "factory droid" { s = "factory" }
+            return s.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        let targetNorm = normApp(name)
+        let matchesApp: (String) -> Bool = { src in
+            let s = src.lowercased()
+            if s == name.lowercased() { return true }
+            return !targetNorm.isEmpty && normApp(src) == targetNorm
+        }
         let allReqs: [Req] = Array(litellm.reqs.values) + antigravity.reqs + localAgents.reqs
         let matchedReqs: [Req]
         if isGateway {
             matchedReqs = Array(litellm.reqs.values).sorted { $0.end > $1.end }
         } else {
-            let needle = name.lowercased()
-            matchedReqs = allReqs.filter {
-                $0.source.lowercased() == needle ||
-                ($0.source.lowercased() == "factory" && needle == "factory droid")
-            }.sorted { $0.end > $1.end }
+            matchedReqs = allReqs.filter { matchesApp($0.source) }.sorted { $0.end > $1.end }
         }
 
         // Model breakdown + latency/cache metrics from recent requests
@@ -14028,8 +14039,10 @@ extension AppDelegate {
             if isGateway {
                 tok = rec?.tokens ?? 0
                 sp = rec?.spend ?? 0
-            } else if let src = rec?.bySource?[name] {
-                tok = src.t; sp = src.s
+            } else if let bySrc = rec?.bySource {
+                for (k, v) in bySrc where matchesApp(k) {
+                    tok += v.t; sp += v.s
+                }
             }
             daily.append(["date": key, "tokens": tok, "spend": sp])
         }
@@ -14048,12 +14061,14 @@ extension AppDelegate {
             } else {
                 let lines = history.sourceLines(span, limit: Int.max)
                 let tot = lines.reduce(0.0) { $0 + $1.tokens }
-                let hit = lines.first { $0.name.lowercased() == name.lowercased() }
+                let hits = lines.filter { matchesApp($0.name) }
+                let hTok = hits.reduce(0.0) { $0 + $1.tokens }
+                let hSpend = hits.reduce(0.0) { $0 + $1.spend }
                 periods.append([
                     "label": span.rawValue,
-                    "tokens": hit?.tokens ?? 0,
-                    "spend": hit?.spend ?? 0,
-                    "sharePct": tot > 0 ? ((hit?.tokens ?? 0) / tot * 100) : 0
+                    "tokens": hTok,
+                    "spend": hSpend,
+                    "sharePct": tot > 0 ? (hTok / tot * 100) : 0
                 ])
             }
         }
