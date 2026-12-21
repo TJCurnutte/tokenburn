@@ -2,6 +2,18 @@
 
 All notable changes to TokenBurn are documented in this file.
 
+## [4.0.2] — 2026-12-21
+
+### Changed
+- Keep Overview, Live, Models and Budgets in the main navigation. Find individual tools with Command-K.
+- Review project totals, billing details and forecasts on Overview. Use the Activity selector on Live to inspect sessions, routes, local compute and session costs.
+- Inspect measured alternatives in Models. Review subscriptions and budget runway together in Budgets.
+- Open Share PNG and Snapshots from Export. Find sources and app logos in Settings.
+
+### Fixed
+- Hide unavailable forecasts and redundant model controls. Show an offline indicator when the source is disconnected.
+- Keep expanded details open during polling and fit the four main tabs on small screens.
+
 ## [4.0.1] — 2026-12-21
 
 ### Changed

@@ -1,8 +1,8 @@
-# TokenBurn 3.0 · Insights & subscriptions
+# TokenBurn · Insights & subscriptions
 
-Open the expanded dashboard (⌘D), then **Insights & subscriptions**. All features ship free under MIT. The app does not apply routing changes, stop agents, cancel plans or enforce limits.
+Open the expanded dashboard (⌘D), then choose **Overview** for insights or **Budgets** for subscriptions. All features ship free under MIT. The app does not apply routing changes, stop agents, cancel plans or enforce limits.
 
-![Insights in the dashboard with sample data](insights.png)
+![Overview with sample data](dashboard.png)
 
 ## What the dashboard measures
 

@@ -19,14 +19,14 @@
     data.ranges[period]={dayCount:days,tokens:11.64e9*f,proxyTokens:9.19e9*f,localTokens:2.45e9*f,completion:2.84e9*f,spend:12.49*f,requests:20400*days,daily,apps,
       models:apps.map((a,i)=>({...a,name:models[i]})),directListPrice:395.66*f,coveredSpend:12.49*f,coveragePct:100,savings:383.17*f,savingsPct:96.84};
   }
-  window.demoIcon=(name,id)=>'icons/'+({'Factory':'factory','Antigravity':'antigravity','Grok Bot':'grokbot','Codex':'codex','Claude':'claude','Cursor':'cursor','GLM-5.3':'zai','Gemini':'gemini','Grok':'grokbot','GPT-5':'openai','Sonnet':'anthropic','Qwen':'qwen','GitHub Copilot':'github-copilot'}[name]||'tokenburn')+'.png';
+  window.demoIcon=(name,id)=>id&&/^[a-z0-9-]+$/.test(id)?'icons/'+id+'.png':'icons/'+({'Factory':'factory','Antigravity':'antigravity','Grok Bot':'grokbot','Codex':'codex','Claude':'claude','Cursor':'cursor','GLM-5.3':'zai','Gemini':'gemini','Grok':'grokbot','GPT-5':'openai','Sonnet':'anthropic','Qwen':'qwen','GitHub Copilot':'github-copilot'}[name]||'tokenburn')+'.png';
   const plans=data.subscriptions.items;
   const sim=parent.burnDemo;
   data.meters=[{app:'Build agent',project:'Studio',model:'Qwen',speed:32,tokens:84000,billed:null,equivalent:.14}];
   data.ramGB=48;data.gpuPct=34;data.gpuBytes=4*1024**3;
   function snapshot(){
     if(sim){
-      data.privacy=sim.privacy;data.theme=sim.theme;
+      data.spikeEnabled=sim.alerts;data.privacy=sim.privacy;data.theme=sim.theme;
       const sub=data.subscriptions;
       sub.monthlyCapUSD=sim.cap;sub.monthlySubsUSD=sim.fees;sub.mtdTotalUSD=sim.fees+sub.mtdAPISpendUSD;
       sub.items=sim.fees===430?plans:[{name:'Sample plan',tier:'Custom',monthlyUSD:sim.fees}];

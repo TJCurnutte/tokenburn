@@ -12,7 +12,7 @@
 
 [![macOS](https://img.shields.io/badge/macOS-13%2B%20Universal-black?logo=apple&logoColor=white)](https://tokenburn.neural-forge.io)
 [![Swift](https://img.shields.io/badge/Swift-5-orange?logo=swift&logoColor=white)](/main.swift)
-[![Version](https://img.shields.io/badge/version-4.0.1-blue)](https://tokenburn.neural-forge.io)
+[![Version](https://img.shields.io/badge/version-4.0.2-blue)](https://tokenburn.neural-forge.io)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](/LICENSE)
 [![Download](https://img.shields.io/badge/download-zip-success)](https://github.com/TJCurnutte/tokenburn/releases/latest/download/TokenBurn.zip)
 [![Stars](https://img.shields.io/github/stars/TJCurnutte/tokenburn?style=social)](https://github.com/TJCurnutte/tokenburn/stargazers)
@@ -34,9 +34,9 @@
 
 No dashboard tab to babysit. No `kubectl get wallet`. Just the menu bar you're already staring at, now telling you the truth about your burn rate.
 
-## New in 3.0
+## Dashboard
 
-Open **Insights & subscriptions** in the dashboard to review month-end projections, plan costs, possible runaway activity and model comparisons. Choose annual billing in Preferences. Project mapping, individual plan estimates, additional key budgets and multi-Mac reports are optional.
+Check **Overview** for forecasts and warnings, **Live** for activity, **Models** for comparisons, and **Budgets** for recurring fees. Choose annual billing in Preferences. Project mapping, individual plan estimates, additional key budgets and multi-Mac reports are optional.
 
 **Every feature is free.** [Set up advanced features](docs/insights.md) · [Support development](https://donate.stripe.com/4gM4gAf3J6SR1kjdB08k800)
 

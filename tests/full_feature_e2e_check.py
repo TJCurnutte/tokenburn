@@ -152,12 +152,14 @@ final class E2ERunner: NSObject, WKNavigationDelegate {
                 if (!document.querySelector(expected)) throw new Error('Studio render failed '+expected);
             }
             selectStudio('#tabs [data-page="traffic"]', '.paths4');
-            selectStudio('#tabs [data-page="modelcmp"]', '#sort4');
+            selectStudio('#tabs [data-page="modelcmp"]', '[data-part="routingrec"]');
+            if (!document.querySelector('#sort4') && !document.getElementById('viewbody').innerText.includes('No models recorded')) throw new Error('Model list or empty-state guidance missing');
             selectStudio('#tabs [data-page="budgets"]', '.ring4');
             selectStudio('#tabs [data-page="overview"]', '#scope4');
-            selectStudio('#subtabs summary', '#subtabs details[open]');
-            selectStudio('#subtabs [data-page="share"]', '#graphic');
+            selectStudio('#export4 summary', '#export4[open]');
+            selectStudio('#exports4 [data-jump="share"]', '#report4[open] #graphic');
             if (!document.querySelector('#save4').href.includes('image/png')) throw new Error('Missing PNG export');
+            document.getElementById('report4').close();
             selectStudio('#find4', '#go4[open]');
             selectStudio('#matches4 [data-jump="overview"]', '.hero4');
             if (document.querySelector('#go4[open]')) throw new Error('Palette failed to close');

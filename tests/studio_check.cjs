@@ -37,10 +37,10 @@ await p.waitForFunction(()=>document.querySelector('#privacybtn').textContent===
 await go('overview')
 check(!(await p.innerText('#viewbody')).includes('Factory'),'navigation cannot re-expose cached identities during privacy refresh')
 await p.waitForTimeout(900);hold=false
-await p.click('#subtabs summary')
+await p.click('[data-part=recon] summary')
 d.live.tokPerSec=345
 await p.waitForTimeout(3200)
-check(await p.locator('#subtabs details[open]').count()===1,'overflow menu survives polling')
+check(await p.locator('details[data-part=recon][open]').count()===1,'billing details survive polling')
 await p.click('#find4')
 await p.fill('#q4','timeline');await p.keyboard.press('Enter')
 check((await p.innerText('#viewbody')).includes('Masked'),'masked timeline')
@@ -51,15 +51,49 @@ for(const w of [1160,900,760,390]){
  check(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),key+' width '+w)
  }}
 await p.setViewportSize({width:1160,height:780})
-for(const key of ['overview','traffic','modelcmp','budgets']){
- await go(key)
- for(const v of await p.locator('#subtabs [data-page]').evaluateAll(els=>els.map(x=>x.dataset.page))){
- const target=p.locator('#subtabs [data-page='+v+']')
- if(!await target.isVisible())await p.click('#subtabs summary')
- await target.click()
- const body=await p.innerText('#viewbody')
- check(!!body.trim()&&!/\b(NaN|undefined|Infinity)\b/.test(body),'view '+v)
- }}
+const pages=['overview','traffic','modelcmp','budgets','prefs']
+const routes={projects:'overview',timeline:'traffic',gateways:'prefs',logos:'prefs',intelligence:'overview',recon:'overview',sessions:'traffic',routing:'traffic',hardware:'traffic',fleet:'traffic',opscost:'traffic',routingrec:'modelcmp',runway:'budgets',plans:'budgets',meters:'prefs'}
+async function jump(v){
+ await p.click('#find4')
+ await p.click('#matches4 [data-jump="'+v+'"]')
+}
+for(const variant of ['normal','empty']){
+ masked=false
+ d=variant==='empty'?{theme:'litellm-light',live:{offline:true},ranges:{},openApps:[],privacy:false}:base()
+ d.theme='litellm-light'
+ await p.reload()
+ await p.waitForSelector('.hero4')
+ await go('modelcmp')
+ if(variant==='normal'){
+  await p.click('#sort4')
+  check((await p.innerText('#sort4')).includes('Latency'),'populated model sorting')
+ }else check((await p.innerText('#viewbody')).includes('No models recorded')&&!await p.locator('#sort4').count(),'no redundant model controls')
+ for(const width of [1160,390]){
+  await p.setViewportSize({width,height:790})
+  for(const key of pages){
+   await jump(key)
+   const body=await p.innerText('#viewbody')
+   const clean=await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)
+   check(clean&&!!body.trim()&&!/\b(NaN|undefined|Infinity)\b/.test(body),variant+' '+width+' '+key)
+   if(process.env.CAPTURE)await p.screenshot({path:process.env.CAPTURE+'/'+variant+width+key+'.png'})
+  }
+ }
+ for(const width of [1160,390]){
+ await p.setViewportSize({width,height:800})
+ for(const [key,host] of Object.entries(routes)){
+   await jump(key)
+   const part=p.locator('[data-part='+key+']')
+   const body=await part.innerText()
+   if(process.env.CAPTURE)await p.screenshot({path:process.env.CAPTURE+'/'+variant+width+'detail'+key+'.png'})
+   check(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)&&await part.isVisible()&&await part.evaluate(el=>el.tagName!=='DETAILS'||el.open)&&await p.locator('#subtabs').getAttribute('data-view')===host&&!!body.trim()&&!/\b(NaN|undefined|Infinity)\b/.test(body),variant+' '+width+' '+key+' → '+host)
+ }
+ for(const action of ['share','machines']){
+   await jump(action)
+   check(await p.locator('#report4').isVisible()&&await p.locator(action==='share'?'#save4[href^="data:image/png"]':'#load4').count()===1,variant+' '+width+' '+action)
+   await p.keyboard.press('Escape')
+ }
+}
+}
 check(!errors.length,'JS errors '+errors.join(' / '))
 assert.deepEqual(fail,[])
 }finally{await b.close()}

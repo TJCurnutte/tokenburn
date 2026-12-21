@@ -14599,11 +14599,20 @@ final class DashboardServer {
     .shell:not(.day){--accent4:var(--to)}
     .paths4{max-height:346px;overflow:auto;padding:5px 6px 12px;grid-template-rows:18px;grid-auto-rows:minmax(60px,auto)}
     .paths4 .node4{min-height:60px}
-    #bar4 #subtabs details>div{max-height:50vh;overflow:auto}
-    #bar4 #subtabs details button{display:block;width:100%}
+    @media(max-width:550px){#tabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));width:100%}#tabs button{font-size:12px;padding:10px 0;justify-content:center}#tabs svg{display:none}}
+    #report4{background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:18px;padding:18px;width:min(690px,92vw);max-height:88vh}
+    #report4 form{text-align:right}#report4::backdrop{background:#05081b80}#report4 canvas{width:100%;height:auto}
+    .fold4{border-bottom:1px solid var(--line);padding:0 4px}
+    .fold4 summary{cursor:pointer;font-weight:600;font-size:14px;padding:16px 0;color:var(--muted)}
+    .fold4[open] summary,.fold4 summary:hover{color:var(--accent4)}
+    .fold4 section,.vpanel,.activity4 section,#viewbody>.card,[data-part="gateways"] section{overflow:auto;min-width:0}
+    #bar4 #subtabs strong{font-size:22px;letter-spacing:-.045em}
+    #activity4{color:var(--ink);background:var(--panel);border:1px solid var(--line);padding:7px 9px;border-radius:9px;font:inherit;max-width:55%}
+    .activity4>.line4{margin:20px 0 12px}.activity4 .cardhead,.fold4 .cardhead{flex-wrap:wrap}
+    .activity4,.fold4,[data-part]{scroll-margin-top:18px}
+    @media(max-width:600px){#bar4 #subtabs strong{font-size:18px}.shell .box4 .pair4{flex-wrap:wrap}.line4{flex-wrap:wrap}}
     .box4 .line4>span{min-width:0}.line4 #modes{flex-wrap:wrap}
     .box4 .grid4{max-height:148px;overflow:auto}.box4 .entry4{padding:10px 2px}
-    .shell #subtabs details[open] summary,.shell #subtabs summary:hover{color:var(--accent4)}
     @media(prefers-reduced-motion:no-preference){.mid4:before,.mid4:after{background-size:200% 100%;animation:signal4 2.4s linear infinite;background-image:linear-gradient(90deg,transparent,var(--to),transparent,transparent)}@keyframes signal4{to{background-position:-200% 0}}}
     </style>
     <style id="runtime-theme"></style>
@@ -14668,6 +14677,7 @@ final class DashboardServer {
         <div id="bar4"><div id="subtabs"></div><div class="pair4" id="actions4"><span id="status4"></span><details id="export4"><summary>Export ↗</summary><div id="exports4"></div></details></div></div>
         <section id="openapps"></section>
         <div id="notice"></div>
+        <dialog id="report4"><form method="dialog"><button class="btn" aria-label="Close export">Done</button></form><div id="reportBody4"></div></dialog>
         <input type="file" hidden id="snap" accept=".json">
         <div id="viewbody"></div>
       </main>
@@ -15339,14 +15349,14 @@ final class DashboardServer {
               '<div class="row"><span class="grow">Cheapest measured alternative</span><b>' + esc(r.floor) + ' · ' + money(r.floorPerM) + ' / 1M tok</b></div>' +
               '<div class="row"><span class="grow">Period traffic share</span><b>' + r.share.toFixed(1) + '%</b></div>' +
               '<div class="row"><span class="grow">Potential saving if 30% shifts</span><b style="color:var(--emerald)">' + money(r.saving) + '</b></div>' +
-              '<div class="row" style="color:var(--muted);font-size:12px">Saving scales with the share actually rerouted; capability gaps are not modeled — start with a small canary share.</div></section>';
+              '<div class="row"><button class="link4" data-dk="model" data-dn="'+esc(r.name)+'">Inspect '+esc(r.name)+'</button><button class="link4" data-dk="model" data-dn="'+esc(r.floor)+'">Inspect '+esc(r.floor)+'</button></div></section>';
           }).join('');
         } else {
           html += '<section class="card"><div class="empty">' + (priced.length < 2 ? (priced.length ? 'Only one priced model measured — need at least two to compare routes' : 'No priced model usage measured yet') : 'No model is priced ≥ 1.5× the cheapest measured route — no change suggested') + '</div></section>';
         }
         return html;
       }
-      function renderRunway(rng) {
+      function renderRunway(rng,compact) {
         var kb = data.keyBudget || null, sub = data.subscriptions || null;
         var burnDay = (rng.dayCount || 0) > 0 ? (rng.spend || 0) / rng.dayCount : 0;
         var html = '';
@@ -15380,7 +15390,7 @@ final class DashboardServer {
               '<div class="bar" style="margin:8px 0 10px;height:7px"><i style="width:' + Math.min(100, tpct).toFixed(1) + '%' + (tpct >= 100 ? ';background:#fb7185' : '') + '"></i></div>' +
               '<div class="row"><span class="grow">Team runway (period burn est.)</span><b>' + runTxt(trun) + '</b></div></section>';
           }
-          if (sub && sub.enabled) {
+          if (!compact && sub && sub.enabled) {
             var mtd = sub.mtdTotalUSD || 0, cap = sub.monthlyCapUSD || 0;
             var fc = data.insights && isFinite(data.insights.forecast) ? data.insights.forecast : 0;
             html += '<section class="card"><div class="cardhead"><h2>Monthly outlook</h2></div>' +
@@ -15410,15 +15420,7 @@ final class DashboardServer {
       document.addEventListener('click', opsClickHandler);
       document.addEventListener('input', opsInputHandler);
 
-      function render() {
-        if (!data) return;
-        var freshBody = $('viewbody');
-        if (freshBody) freshBody.style.filter = '';   // masked poll landed; drop the privacy blur
-        var live = data.live || {}, rng = range();
-        $('pill').textContent = live.offline ? 'offline' : (fmtRate(live.tokPerSec) + ' tok/s' + (live.perHour > 0 ? ' · ' + money(live.perHour) + '/hr' : ''));
-        renderOpenApps(data.openApps || []);
-        var titles = { overview: 'Overview', sessions: 'Live sessions', budgets: 'Budgets', intelligence: 'Intelligence', gateways: 'Gateways', routing: 'Routing', logos: 'App logos', prefs: 'Preferences', fleet: 'Live fleet', opscost: 'Session cost', modelcmp: 'Model compare', recon: 'Reconciliation', routingrec: 'Routing advisor', runway: 'Runway' };
-        $('pagetitle').textContent = titles[view] || 'Overview';
+      function pageContent(view,rng,live) {
         var body = '';
         if (view === 'overview') body = renderOverview(rng);
         else if (view === 'budgets') body = renderBudgets();
@@ -15482,7 +15484,7 @@ final class DashboardServer {
         } else if (view === 'gateways') {
           var gws = Object.entries((data.insights && data.insights.gateways) || {});
           body = '<section class="card"><div class="cardhead"><h2>Gateways</h2><div class="spacer"></div><button class="btn" id="editgwbtn">Configure…</button></div>' +
-            '<div class="row clickable" data-dk="gateway" data-dn="Primary LiteLLM"><b class="grow">Primary LiteLLM</b><span>' + esc(live.statusText || 'Connected') + '</span><span class="chev">›</span></div>' +
+            '<div class="row clickable" data-dk="gateway" data-dn="Primary LiteLLM"><b class="grow">Primary LiteLLM</b><span>' + esc(live.statusText || 'Status unavailable') + '</span><span class="chev">›</span></div>' +
             gws.map(function (g) { return '<div class="row clickable" data-dk="gateway" data-dn="' + esc(g[0]) + '"><b class="grow">' + esc(g[0]) + '</b><span>' + esc(g[1]) + '</span><span class="chev">›</span></div>'; }).join('') + '</section>';
         } else if (view === 'routing') {
           body = (rng.apps || []).map(function (a) {
@@ -15511,13 +15513,27 @@ final class DashboardServer {
         } else {
           body = '<section class="card"><div class="cardhead"><h2>Preferences</h2></div><div class="row"><span class="grow">Native Settings &amp; API Key</span><button class="btn primary" id="openprefsbtn">Open Preferences (⌘,)</button></div></section>';
         }
+        return body;
+      }
+      function render() {
+        if (!data) return;
+        var freshBody = $('viewbody');
+        if (freshBody) freshBody.style.filter = '';   // masked poll landed; drop the privacy blur
+        var live = data.live || {}, rng = range();
+        $('pill').textContent = live.offline ? 'offline' : (fmtRate(live.tokPerSec) + ' tok/s' + (live.perHour > 0 ? ' · ' + money(live.perHour) + '/hr' : ''));
+        renderOpenApps(data.openApps || []);
+        var titles = { overview: 'Overview', sessions: 'Live sessions', budgets: 'Budgets', intelligence: 'Intelligence', gateways: 'Gateways', routing: 'Routing', logos: 'App logos', prefs: 'Preferences', fleet: 'Live fleet', opscost: 'Session cost', modelcmp: 'Model compare', recon: 'Reconciliation', routingrec: 'Routing advisor', runway: 'Runway' };
+        $('pagetitle').textContent = titles[view] || 'Overview';
+        var body = pageContent(view,rng,live);
         var ae = document.activeElement, aid = ae && ae.id, asel = ae && ae.selectionStart, aend = ae && ae.selectionEnd;
         var tipEl = $('tooltip'); if (tipEl) tipEl.style.display = 'none';
         var pEl = $('periods'); if (pEl) pEl.style.display = (view === 'budgets' || view === 'gateways' || view === 'logos' || view === 'prefs') ? 'none' : '';
         var bEl = $('browserbtn'); if (bEl && location.search.indexOf('app=1') === -1) bEl.style.display = 'none';
-        if(typeof Element!=='undefined') body = studio(body,rng,live);
+        if(typeof Element!=='undefined'){
+          body = studio(body,rng,live);
+        }
         $('viewbody').innerHTML = body;
-        if(view==='share' && $('graphic')) makeReport(rng);
+        if(typeof Element!=='undefined' && report4==='share' && !$('report4').open && $('graphic')) makeReport(rng);
         if (aid && $(aid)) {
           var ne = $(aid);
           ne.focus();
@@ -15972,22 +15988,46 @@ final class DashboardServer {
           render();
         }).catch(function () {});
       }
+      const activity=['timeline','sessions','routing','hardware','fleet','opscost'];
+      let activityKey='timeline';
+      const hosts={intelligence:'overview',projects:'overview',recon:'overview',routingrec:'modelcmp',runway:'budgets',plans:'budgets',meters:'prefs',gateways:'prefs',logos:'prefs'};
+      for(const key of activity)hosts[key]='traffic';
       const groups={
-      Overview:{overview:'Summary',projects:'Projects',recon:'Reconcile',share:'Share'},
-      Live:{traffic:'Traffic',sessions:'Sessions',routing:'Observed routes',timeline:'Timeline',meters:'Custom sources',fleet:'Fleet',opscost:'Session costs',machines:'Machines'},
-      Models:{modelcmp:'Compare',hardware:'Local compute',intelligence:'Insights',routingrec:'Routing advisor'},
+      Overview:{overview:'Summary',projects:'Projects',intelligence:'Insights',recon:'Billing details'},
+      Live:{traffic:'Traffic',timeline:'Timeline',sessions:'Applications & sessions',routing:'Observed routes',hardware:'Local compute',fleet:'Fleet',opscost:'Session costs'},
+      Models:{modelcmp:'Compare',routingrec:'Routing advisor'},
       Budgets:{budgets:'Monthly',plans:'Subscriptions',runway:'Runway'},
-      Settings:{prefs:'Preferences',gateways:'Sources',logos:'App logos'}};
+      Settings:{prefs:'Preferences',gateways:'Sources',logos:'App logos',meters:'Custom sources'},
+      Export:{share:'Share PNG',machines:'Import / export snapshots'}};
+      const labels4=Object.assign({},...Object.values(groups));
+      let report4='',focus4='';
       let snapshots=[],snapshotError='',latency4=false,scope4='all';
-      function navigate(v){view=v;$('tools').open=false;render()}
+      function navigate(v){
+       $('tools').open=false;
+       $('export4').open=false;
+       if(Object.hasOwn(groups.Export,v)){
+        report4=v;render();if(!$('report4').open)$('report4').showModal();return;
+       }
+       if($('report4').open)$('report4').close();
+       report4='';
+       focus4=hosts[v]?v:'';
+       if(activity.includes(v))activityKey=v;
+       view=hosts[v]||v;
+       render();
+       const target=document.querySelector('[data-part="'+focus4+'"]');
+       if(target){if(target.tagName==='DETAILS')target.open=true;target.scrollIntoView({block:'nearest'})}
+       else document.querySelector('main').scrollTop=0;
+       focus4='';
+      }
       if(typeof Element!=='undefined'){
+       $('report4').onclose=()=>{if(!$('report4').open){report4='';$('reportBody4').replaceChildren()}};
        mode='tokens';
        ['islandbtn','pillbtn','themeseg','browserbtn'].forEach(id=>$('tray').appendChild($(id)));
        $('right4').insertBefore($('privacybtn'),$('tools'));
        $('actions4').insertBefore($('periods'),$('export4'));
        $('periods').children[1].textContent='7D';
        ['copysumbtn','exportjsonbtn','exportbtn'].forEach(id=>$('exports4').appendChild($(id)));
-       $('exports4').insertAdjacentHTML('beforeend','<button data-jump="share">Share PNG</button>');
+       $('exports4').insertAdjacentHTML('beforeend','<button data-jump="share">Share PNG</button><button data-jump="machines">Snapshots</button>');
        const searchTools=()=>{
          const q=$('q4').value.toLowerCase();
          $('matches4').innerHTML=Object.entries(groups).flatMap(([group,tools])=>Object.entries(tools).filter(([key,name])=>(group+' '+name+' '+key).toLowerCase().includes(q)).map(([key,name])=>'<button data-jump="'+key+'">'+group+'　/　'+name+'</button>')).join('')||'No matching tools';
@@ -16005,10 +16045,10 @@ final class DashboardServer {
          if(jump){$('go4').close();navigate(jump.dataset.jump)}
          if(e.target.id==='sort4'){latency4=!latency4;render()}
        });
-       document.addEventListener('change',e=>{if(e.target.id==='scope4'){scope4=e.target.value;mode='tokens';render()}});
+       document.addEventListener('change',e=>{if(e.target.id==='activity4'){navigate(e.target.value);$('activity4').focus({preventScroll:true})}if(e.target.id==='scope4'){scope4=e.target.value;mode='tokens';render()}});
        $('tray').insertAdjacentHTML('beforeend','<button class="side-btn" id="settings4">Settings</button>');
        $('settings4').onclick=()=>navigate('prefs');
-       for(let id of ['tabs','subtabs']) $(id).onclick=e=>{const v=e.target.closest('[data-page]');if(v)navigate(v.dataset.page)};
+       $('tabs').onclick=e=>{const v=e.target.closest('[data-page]');if(v)navigate(v.dataset.page)};
        $('snap').onchange=async function(){
        const f=this.files[0];if(!f)return;this.value='';
        try{if(f.size>2048)throw Error();let s=JSON.parse(await f.text());
@@ -16022,25 +16062,19 @@ final class DashboardServer {
        const section=Object.keys(groups).find(k=>Object.hasOwn(groups[k],view))||'Overview';
        const button=(v,label,active)=>'<button data-page="'+v+'" class="'+(active?'picked':'')+'" aria-pressed="'+active+'">'+label+'</button>';
        $('tabs').innerHTML=Object.keys(groups).slice(0,4).map(k=>button(Object.keys(groups[k])[0],k,k===section)).join('');
-       const keepMenu=$('subtabs').dataset.view===view&&!!$('subtabs').querySelector('details[open]');
+       const opened=new Set($('subtabs').dataset.view===view?Array.from(document.querySelectorAll('#viewbody details[open]'),x=>x.dataset.part):[]);
        $('subtabs').dataset.view=view;
-       $('subtabs').innerHTML=Object.entries(groups[section]).map(([v,label])=>button(v,label,v===view)).join('');
+       $('subtabs').innerHTML='<strong>'+section+'</strong>';
        $('pagetitle').textContent=section;
        document.querySelector('.shell').classList.toggle('day',data.theme!=='litellm'&&data.theme!=='ember');
        const paths=['M3 3h7v7H3zM14 3h7v7H14zM3 14h7v7H3zM14 14h7v7H14z','M2 12h5l3-9 4 18 3-9h5','M12 2l3 7 7 3-7 3-3 7-3-7-7-3 7-3z','M3 7h18v13H3zM4 7V4h14v3M21 12h-6v4h6'];
        Array.from($('tabs').children).forEach((b,i)=>b.insertAdjacentHTML('afterbegin','<svg viewBox="0 0 24 24"><path d="'+paths[i]+'"/></svg>'));
-       const primary=['overview','recon','traffic','sessions','routing','modelcmp','intelligence','routingrec','budgets','runway','prefs','gateways','logos'];
-       const extra=Array.from($('subtabs').children).filter(b=>!primary.includes(b.dataset.page)&&b.dataset.page!==view);
-       if(extra.length){
-         extra.forEach(b=>b.remove());
-         $('subtabs').insertAdjacentHTML('beforeend','<details style="position:relative"><summary>•••</summary><div style="position:absolute;z-index:3;display:grid;min-width:155px;background:var(--panel);box-shadow:var(--shade);padding:10px;border-radius:12px">'+extra.map(b=>b.outerHTML).join('')+'</div></details>');
-       }
-       $('periods').style.display=section==='Settings'||section==='Budgets'||['traffic','timeline','meters','fleet','opscost','hardware'].includes(view)?'none':'';
-       if(keepMenu&&$('subtabs').querySelector('details'))$('subtabs').querySelector('details').open=true;
+       $('periods').style.display=section==='Settings'||section==='Budgets'||section==='Live'?'none':'';
        $('export4').style.display=section==='Overview'?'':'none';
-       $('status4').innerHTML=view==='traffic'?'<span style="color:var(--positive)">● '+(l.offline?'Offline':l.tokPerSec>0?'Streaming':'Idle')+'</span>':view==='budgets'?'<button class="link4" id="limit4">Edit limit</button>':'';
+       $('status4').innerHTML=view==='traffic'?'<span style="color:var(--'+(l.offline||!l.tokPerSec?'muted':'positive')+')">● '+(l.offline?'Offline':l.tokPerSec>0?'Streaming':'Idle')+'</span>':view==='budgets'?'<button class="link4" id="limit4">Edit limit</button>':'';
        if($('limit4'))$('limit4').onclick=()=>postAPI('/api/prefs?tab=2');
        $('notice').textContent=section==='Live'&&l.fiveMinTokPerSec>0&&l.tokPerSec>3*l.fiveMinTokPerSec?'Spike detected  ·  '+(l.tokPerSec/l.fiveMinTokPerSec).toFixed(1)+'× the five-minute rate':'';
+       const fold=(id,content,label=labels4[id])=>'<details class="fold4" data-part="'+id+'"'+(opened.has(id)||focus4===id?' open':'')+'><summary>'+esc(label)+'</summary>'+content+'</details>';
        const panel=(title,content)=>'<section class="vpanel"><h2>'+title+'</h2>'+content+'</section>';
        const table=(head,rows)=>rows.length?'<table><thead><tr>'+head.map(h=>'<th>'+h+'</th>').join('')+'</tr></thead><tbody>'+rows.map(row=>'<tr>'+row.map(c=>'<td>'+esc(String(c))+'</td>').join('')+'</tr>').join('')+'</tbody></table>':'<p>No records yet.</p>';
        const ins=data.insights||{},events=data.timeline||[],s=data.subscriptions||{};
@@ -16066,6 +16100,34 @@ final class DashboardServer {
        for(const a of data.liveApps||[])if(a.name&&a.tokPerSec>0&&!linked.has(a.name)&&!active.has(a.name))active.set(a.name,a);
        const streams=[...active.values()].sort((a,b)=>(b.tokPerSec||0)-(a.tokPerSec||0));
        const speed=a=>fmtRate(a.tokPerSec||0)+' tok/s';
+       const notes=items=>(items||[]).filter(Boolean).map(w=>'<p class="fine4">'+esc(w)+'</p>').join('');
+       const outlook=Number.isFinite(ins.forecast)?line('Month-end estimate','<b>'+money(ins.forecast)+'</b>'):'';
+       const detail=id=>pageContent(id,r,l);
+       function utility(view){
+       const meterTable=rows=>table(['Project','Application','Model','Tokens','tok/s','Billed','API equiv.'],rows.map(m=>[m.project,m.app,m.model,fmtTok(m.tokens),(m.speed??0).toFixed(1),m.billed==null?'—':money(m.billed),m.equivalent==null?'—':money(m.equivalent)]));
+       if(view==='meters')return panel('Custom sources',meterTable(data.meters||[])+'<p>Latest meters-v4.json snapshot · separate from ledger totals to avoid double counting. API equivalents use configured rates per million tokens.</p>');
+       if(view==='projects'){
+       if(!apps.some(a=>Object.hasOwn(ins.projects||{},a.name))&&!data.meters?.length){
+        return box(line('<h2>Projects</h2>',go('sessions','View applications →'))+'<p class="fine4">Assign applications to projects in insights.json to group their usage here.</p>');
+       }
+       const map=new Map();
+       for(const a of r.apps||[]){const k=Object.hasOwn(ins.projects||{},a.name)?ins.projects[a.name]:'Unassigned',x=map.get(k)||[k,[],0,0];x[1].push(a.name);x[2]+=a.tokens||0;x[3]+=a.spend||0;map.set(k,x)}
+       const ranked=Array.from(map.values()).sort((a,b)=>b[2]-a[2]);
+       const sum=ranked.reduce((n,x)=>n+x[2],0);
+       const breakdown=ranked.map(([name,apps,tokens])=>line('<b>'+esc(name)+'</b>',fmtTok(tokens)+' tokens')+track(sum?100*tokens/sum:0)).join('');
+       return (breakdown?box('<h2>Share of application tokens</h2>'+breakdown):'')+panel('Project usage',table(['Project','Applications','Tokens','Recorded spend'],ranked.map(x=>[x[0],x[1].join(' · '),fmtTok(x[2]),money(x[3])]))+'<p>Grouped by application mappings in insights.json.</p>')+((data.meters||[]).length?panel('Repository mappings · custom snapshot',meterTable(data.meters)):'')}
+       if(view==='timeline'&&!events.length)return box(line('<h2>Recent activity</h2>',go('gateways','View sources →'))+'<p class="fine4">Recorded requests will appear here when a connected source reports activity.</p>');
+       if(view==='timeline')return panel('Recent activity','<p>Latest 120 records · primary gateway and local logs · independent of date filter</p>'+table(['Time','Application','Model','Source','Tokens','Billed'],events.map(e=>[new Date(e.at*1000).toLocaleTimeString(),e.app,e.model,e.localLog?'Local log':'Gateway',fmtTok(e.tokens),e.spend==null?'—':money(e.spend)])));
+       if(view==='hardware'){
+       let local=events.filter(e=>e.localLog&&e.seconds>0);
+       return panel('This Mac',table(['Physical memory','GPU load','GPU memory'],[[data.ramGB?Math.round(data.ramGB)+' GB':'—',data.gpuPct==null?'Unavailable':data.gpuPct+'%',data.gpuBytes==null?'Unavailable':(data.gpuBytes/1073741824).toFixed(2)+' GB']])+'<p>System-wide readings. Local logs can include remote models.</p>')+panel('Recent local records',table(['Application','Model','Output','Elapsed','Output / second'],local.slice(0,15).map(e=>[e.app,e.model,fmtTok(e.output||0),e.seconds.toFixed(2)+' s',((e.output||0)/e.seconds).toFixed(1)])))+panel('Local model comparison',meterTable((data.meters||[]).filter(m=>m.local))+'<p>API equivalent uses your configured per-million rate. Electricity and hardware costs excluded.</p>')}
+       if(view==='machines'){
+       const current={version:4,at:Date.now(),period,tokens:r.tokens,spend:r.spend};
+       return panel('Offline snapshots','<a class="vbtn" download="TokenBurn.json" href="'+exportURL('json',btoa(JSON.stringify(current)))+'">Save snapshot</a> <button class="btn" id="load4">Import JSON</button> <button class="btn" id="clear4">Clear</button><p>'+snapshotError+'</p>'+table(['Device','Captured','Period','Tokens','Spend'],[current,...snapshots].map((x,i)=>[i?'Snapshot '+i:'This Mac',new Date(x.at).toLocaleString(),x.period,fmtTok(x.tokens),money(x.spend)]))+'<p>Imported totals stay in this window. Shared accounts may overlap.</p>')+(Object.keys(ins.team||{}).length?panel('Shared workspace',table(['Device','Monthly spend'],Object.entries(ins.team))):'')}
+       if(view==='share')return panel('Share your burn','<canvas width="1600" height="900" id="graphic"></canvas><a class="vbtn" download="TokenBurn.png" id="save4">Save PNG</a><p>Only totals and the daily trend are included.</p>');
+
+       }
+       if(report4&&(!$('report4').open||report4==='machines'))$('reportBody4').innerHTML=utility(report4);
        const perApp=a=>{const source=apps.find(x=>x.name===a.name);return source?.route==='subscription'?'Subscription':source?.route==='local'?'Local log':a.perHour>0?money(a.perHour)+'/hr':''};
        const none='<p class="fine4">Waiting for activity</p>';
        if(view==='overview'){
@@ -16075,12 +16137,15 @@ final class DashboardServer {
         const selected=scope4==='all'?chartBuckets(r):chartBuckets(r).map(x=>({...x,tokens:x[scope4+'Tokens']||0}));
         const options=[['all','All sources'],['proxy','Gateway'],['local','Local records']].map(([key,label])=>'<option value="'+key+'" '+(key===scope4?'selected':'')+'>'+label+'</option>').join('');
         const modes=(scope4==='all'?['tokens','spend','combined','localproxy']:['tokens']).map(m=>'<button class="'+(mode===m?'on':'')+'" data-m="'+m+'">'+({tokens:'Tokens',spend:'Spend',combined:'Both',localproxy:'Split'})[m]+'</button>').join('');
-        const usage=box(line('<h2>Usage</h2>','<select id="scope4" aria-label="Usage source">'+options+'</select>')+line('<small>'+fmtTok(scope4==='all'?r.tokens:r[scope4+'Tokens']||0)+' tokens</small>','<div id="modes" class="seg">'+modes+'</div>')+'<div id="chart">'+renderChartSVG(selected)+'</div>'+hourlyUnallocNote(r)+line(go('recon','Reconcile charges ›'),'<small>Source filter applies to chart only</small>'));
-        const limits=box(monthly+(kb.maxBudget?gauge('API · '+esc(kb.budgetDuration||'key'),kb.spend||0,kb.maxBudget):'')+(kb.teamMaxBudget?gauge('Team',kb.teamSpend||0,kb.teamMaxBudget):'')+go('runway','Check runway →'));
+        const usage=box(line('<h2>Usage</h2>','<select id="scope4" aria-label="Usage source">'+options+'</select>')+line('<small>'+fmtTok(scope4==='all'?r.tokens:r[scope4+'Tokens']||0)+' tokens</small>','<div id="modes" class="seg">'+modes+'</div>')+'<div id="chart">'+renderChartSVG(selected)+'</div>'+hourlyUnallocNote(r)+line(go('projects','Project breakdown ›'),'<small>Source filter applies to chart only</small>'));
+        const limits=box(monthly+(kb.maxBudget?gauge('API · '+esc(kb.budgetDuration||'key'),kb.spend||0,kb.maxBudget):'')+(kb.teamMaxBudget?gauge('Team',kb.teamSpend||0,kb.teamMaxBudget):'')+outlook+go('budgets','Manage budget →'));
         const rows=streams.slice(0,6).map(a=>'<button class="entry4"'+drill('app',a.name)+'>'+icon(a.name)+'<span>'+esc(a.name)+'</span><small>'+speed(a)+'</small>'+perApp(a)+'</button>').join('');
-        return hero+'<div class="grid4 wide4">'+usage+limits+'</div>'+box(line('<h2>Live sessions　<small>'+speed(l)+'</small></h2>',go('traffic','See traffic ↗'))+'<div class="grid4" style="margin:0;row-gap:0">'+(rows||none)+'</div>');
+        const info=notes(ins.warnings)+notes(ins.status?[ins.status]:[]);
+        return hero+'<div data-part="intelligence" class="grid4 wide4">'+usage+limits+'</div>'+(info?box(info):'')+box(line('<h2>Live sessions　<small>'+speed(l)+'</small></h2>',go('traffic','See traffic ↗'))+'<div class="grid4" style="margin:0;row-gap:0">'+(rows||none)+'</div>')+fold('projects',utility('projects'))+fold('recon',renderRecon(r));
        }
        if(view==='traffic'){
+        const pick='<select id="activity4" aria-label="Activity detail">'+activity.map(id=>'<option value="'+id+'" '+(id===activityKey?'selected':'')+'>'+labels4[id]+'</option>').join('')+'</select>';
+        const more=['hardware','timeline'].includes(activityKey)?utility(activityKey):detail(activityKey);
         const times=events.map(e=>e.firstMS).filter(Number.isFinite);
         const header='<div class="hero4 live4">'+big('Output per second',speed(l))+big('Hourly rate',l.perHour>0?money(l.perHour)+'/hr':'—')+big('Active streams',streams.filter(a=>a.streaming||a.tokPerSec>0).length)+big('Mean first token',times.length?Math.round(times.reduce((a,b)=>a+b,0)/times.length)+' ms':'—')+'</div>';
         const paths=streams.map(a=>{
@@ -16089,37 +16154,25 @@ final class DashboardServer {
         const label=e?(e.localLog?'Local log':'Primary gateway'):source?.route==='subscription'?'Subscription':'Unverified';
         return '<button class="node4"'+drill('app',a.name)+'>'+icon(a.name)+'<span>'+esc(a.name)+'<small>'+speed(a)+'</small></span></button><button class="node4 mid4" data-jump="routing">'+label+'</button>'+(e?.model?'<button class="node4"'+drill('model',e.model)+'>'+icon(e.model)+'<span>'+esc(e.model)+'<small>'+(e.spend==null?'Unpriced':money(e.spend)+' billed')+'</small></span></button>':'<div class="node4">No recent model</div>');
         }).join('');
-        return header+box(line('<h2>Live paths</h2>','<small>Latest observed request per app</small>')+'<div class="paths4"><small>HARNESS</small><small>SOURCE</small><small>MODEL</small>'+paths+'</div>'+(paths?'':none))+'<div class="grid4">'+box(monthly)+box(line('<h2>Spike alerts</h2>',go('timeline',data.spikeEnabled===false?'Off':'View activity →'))+'<p class="fine4">'+esc(ins.warnings?.[0]||'Compare recent requests with your current burn rate.')+'</p>')+'</div>';
+        return header+box(line('<h2>Live paths</h2>','<small>Latest observed request per app</small>')+'<div class="paths4"><small>HARNESS</small><small>SOURCE</small><small>MODEL</small>'+paths+'</div>'+(paths?'':none))+'<div class="grid4">'+box(line('<h2>This Mac</h2>',go('hardware','Local compute →'))+'<p class="fine4">'+(data.ramGB?Math.round(data.ramGB)+' GB memory':'Memory unavailable')+(data.gpuPct!=null?' · '+data.gpuPct+'% GPU':'')+'</p>')+box(line('<h2>Spike alerts</h2>',go('timeline',data.spikeEnabled===false?'Off':'View activity →'))+'<p class="fine4">'+esc(ins.warnings?.[0]||'Compare recent requests with your current burn rate.')+'</p>')+'</div>'+'<div class="activity4" data-part="'+activityKey+'">'+line('<b>Activity'+(['sessions','routing'].includes(activityKey)?' · '+period:'')+'</b>',pick)+more+'</div>';
        }
        if(view==='modelcmp'){
+        if(!models.length)return box(line('<h2>No models recorded for '+esc(period)+'</h2>',go('gateways','View sources →'))+'<p class="fine4">Try a longer date range or connect a source that reports model names.</p>')+fold('routingrec',renderRoutingRec(r))+fold('stats',body,'Detailed model statistics');
         const list=models.map(m=>({...m,lat:(ops.models||[]).find(x=>x.name===m.name)?.avgLatency,app:events.find(e=>e.model===m.name)?.app||''})).sort((a,b)=>latency4?(b.lat||0)-(a.lat||0):b.spend-a.spend);
         const shown=list.filter(m=>(m.name+' '+m.app).toLowerCase().includes(modelQuery.toLowerCase()));
         const sum=list.reduce((n,m)=>n+(m.spend||0),0);
         const rows=shown.map(m=>'<button class="entry4"'+drill('model',m.name)+'>'+icon(m.name)+'<span>'+esc(m.name)+'<small>'+esc(m.app)+'</small></span><small>'+(m.lat?Math.round(m.lat)+' ms':'—')+'</small>'+esc(fmtSpendPlain(m.spend,inferCostSource(m,{kind:'model',name:m.name}),m.tokens))+'</button>').join('');
         const shares=shown.map(m=>{let p=sum?100*m.spend/sum:0;return line(esc(m.name),'<b>'+p.toFixed(1)+'%</b>')+track(p)}).join('');
-        return '<div class="grid4">'+box(line('<h2>Models</h2>','<button class="link4" id="sort4">'+(latency4?'Latency ↓':'Spend ↓')+'</button>')+'<input class="search" id="modelsearch" style="width:100%" placeholder="Search app or model" value="'+esc(modelQuery)+'">'+(rows||'<p>No matching models</p>'))+box('<h2 style="margin-bottom:20px">Spend by model</h2>'+shares)+'</div><details><summary class="btn">Detailed model statistics</summary>'+body+'</details>';
+        return '<div class="grid4">'+box(line('<h2>Models</h2>','<button class="link4" id="sort4">'+(latency4?'Latency ↓':'Spend ↓')+'</button>')+'<input class="search" id="modelsearch" style="width:100%" placeholder="Search app or model" value="'+esc(modelQuery)+'">'+(rows||'<p>No matching models</p>'))+box('<h2 style="margin-bottom:20px">Spend by model</h2>'+(shares||'<p class="fine4">No matching spend in this period.</p>'))+'</div>'+fold('routingrec',renderRoutingRec(r))+fold('stats',body,'Detailed model statistics');
        }
        if(view==='budgets'){
         const pct=cap?Math.min(100,total/cap*100):0;
         const ring='<div class="ring4" style="background:conic-gradient(var(--accent4) '+pct+'%,var(--line) 0)"><div><small>Monthly total</small><strong>'+money(total)+'</strong><small>'+(cap?'of '+money(cap):'No limit')+'</small></div></div>';
         const plans=(s.items||[]).map(x=>'<div class="entry4">'+icon(x.name)+'<span>'+esc(x.name)+' <small>'+esc(x.tier||'')+'</small></span>'+money(x.monthlyUSD)+'/mo</div>').join('');
-        return box('<div class="pair4" style="gap:6%">'+ring+'<div style="flex:1"><h2>'+balance(total,cap)+'</h2><p class="fine4">Plan fees plus month-to-date API charges</p>'+line('Subscriptions',money(s.monthlySubsUSD||0))+'<hr style="border:0;border-top:1px solid var(--line);margin:15px 0">'+line('Metered API',money(s.mtdAPISpendUSD??data.mtdAPISpendUSD??0))+'</div></div>')+box(line('<h2>Month-end forecast</h2>','<b>'+ (Number.isFinite(ins.forecast)?money(ins.forecast):'—')+'</b>')+'<small>Plan fees plus projected API charges</small>')+box(line('<h2>Subscriptions</h2>','<button class="link4" id="addplanbtn">+ Add plan</button>')+plans+go('plans','Review plans →'));
+        return box('<div class="pair4" style="gap:6%">'+ring+'<div style="flex:1"><h2>'+balance(total,cap)+'</h2><p class="fine4">Plan fees plus month-to-date API charges</p>'+line('Subscriptions',money(s.monthlySubsUSD||0))+'<hr style="border:0;border-top:1px solid var(--line);margin:15px 0">'+line('Metered API',money(s.mtdAPISpendUSD??data.mtdAPISpendUSD??0))+'</div></div>')+(outlook?box(outlook+'<small>Plan fees plus projected API charges</small>'):'')+'<div data-part="plans">'+box(line('<h2>Subscriptions</h2>','<button class="link4" id="addplanbtn">+ Add plan</button>')+(plans||'<p class="fine4">Add a plan to include recurring fees in your monthly total.</p>')+notes(ins.reviews))+'</div>'+(kb.maxBudget||kb.teamMaxBudget?fold('runway',renderRunway(r,true),'Budget runway · '+period):'<p class="fine4" data-part="runway">Runway requires a key or team budget.</p>');
        }
-       const meterTable=rows=>table(['Project','Application','Model','Tokens','tok/s','Billed','API equiv.'],rows.map(m=>[m.project,m.app,m.model,fmtTok(m.tokens),m.speed.toFixed(1),m.billed==null?'—':money(m.billed),m.equivalent==null?'—':money(m.equivalent)]));
-       if(view==='meters')return panel('Custom sources',meterTable(data.meters||[])+'<p>Latest meters-v4.json snapshot · separate from ledger totals to avoid double counting. API equivalents use configured rates per million tokens.</p>');
-       if(view==='projects'){
-       const map=new Map();
-       for(const a of r.apps||[]){const k=Object.hasOwn(ins.projects||{},a.name)?ins.projects[a.name]:'Unassigned',x=map.get(k)||[k,[],0,0];x[1].push(a.name);x[2]+=a.tokens||0;x[3]+=a.spend||0;map.set(k,x)}
-       return panel('Project usage',table(['Project','Applications','Tokens','Recorded spend'],Array.from(map.values()).sort((a,b)=>b[2]-a[2]).map(x=>[x[0],x[1].join(' · '),fmtTok(x[2]),money(x[3])]))+'<p>Grouped by application mappings in insights.json.</p>')+((data.meters||[]).length?panel('Repository mappings · custom snapshot',meterTable(data.meters)):'')}
-       if(view==='timeline')return panel('Recent activity','<p>Latest 120 records · primary gateway and local logs · independent of date filter</p>'+table(['Time','Application','Model','Source','Tokens','Billed'],events.map(e=>[new Date(e.at*1000).toLocaleTimeString(),e.app,e.model,e.localLog?'Local log':'Gateway',fmtTok(e.tokens),e.spend==null?'—':money(e.spend)])));
-       if(view==='plans')return panel('Monthly commitments','<strong>'+money(s.monthlySubsUSD||0)+'</strong>'+table(['Application','Plan','Monthly'],(s.items||[]).map(x=>[x.name,x.tier||'Custom',money(x.monthlyUSD)])))+panel('Plan review',(ins.reviews||[]).map(x=>'<p>'+esc(x)+'</p>').join('')||'<p>Add a plan and equivalent rate in Preferences for comparisons.</p>');
-       if(view==='hardware'){
-       let local=events.filter(e=>e.localLog&&e.seconds>0);
-       return panel('This Mac',table(['Physical memory','GPU load','GPU memory'],[[data.ramGB?Math.round(data.ramGB)+' GB':'—',data.gpuPct==null?'Unavailable':data.gpuPct+'%',data.gpuBytes==null?'Unavailable':(data.gpuBytes/1073741824).toFixed(2)+' GB']])+'<p>System-wide readings. Local logs can include remote models.</p>')+panel('Recent local records',table(['Application','Model','Output','Elapsed','Output / second'],local.slice(0,15).map(e=>[e.app,e.model,fmtTok(e.output),e.seconds.toFixed(2)+' s',(e.output/e.seconds).toFixed(1)])))+panel('Local model comparison',meterTable((data.meters||[]).filter(m=>m.local))+'<p>API equivalent uses your configured per-million rate. Electricity and hardware costs excluded.</p>')}
-       if(view==='machines'){
-       const current={version:4,at:Date.now(),period,tokens:r.tokens,spend:r.spend};
-       return panel('Offline snapshots','<a class="vbtn" download="TokenBurn.json" href="'+exportURL('json',btoa(JSON.stringify(current)))+'">Save snapshot</a> <button class="btn" id="load4">Import JSON</button> <button class="btn" id="clear4">Clear</button><p>'+snapshotError+'</p>'+table(['Device','Captured','Period','Tokens','Spend'],[current,...snapshots].map((x,i)=>[i?'Snapshot '+i:'This Mac',new Date(x.at).toLocaleString(),x.period,fmtTok(x.tokens),money(x.spend)]))+'<p>Imported totals stay in this window. Shared accounts may overlap.</p>')+(Object.keys(ins.team||{}).length?panel('Shared workspace',table(['Device','Monthly spend'],Object.entries(ins.team))):'')}
-       if(view==='share')return panel('Share your burn','<canvas width="1600" height="900" id="graphic"></canvas><a class="vbtn" download="TokenBurn.png" id="save4">Save PNG</a><p>Only totals and the daily trend are included.</p>');
+       if(view==='prefs')return box(line('<h2>Preferences</h2>','<button class="btn" id="openprefsbtn">Open settings</button>')+line('Monthly limit and plans',go('budgets','Budgets →')))+
+         '<div data-part="gateways">'+detail('gateways')+'</div>'+fold('meters',utility('meters'))+fold('logos',detail('logos'));
        return body}
       function makeReport(r){
        const c=$('graphic'),g=c.getContext('2d'),bg=g.createLinearGradient(0,900,1550,0);bg.addColorStop(0,'#070921');bg.addColorStop(1,'#0117be');g.fillStyle=bg;g.fillRect(0,0,1600,900);
