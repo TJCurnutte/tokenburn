@@ -2,6 +2,12 @@
 
 TokenBurn shows your LiteLLM and local AI harness token usage live on macOS across three native surfaces — a **Floating Dynamic Island** with pulsing active-app badges, a **Menu Bar Pill & Popover** (`1D / 1W / 1M / 1Y` stacked bar chart, virtual-key budget bar & sparkline), and a **Native Expanded App (`⌘D`)** comparing actual proxy spend against cache-aware Direct API cost. Free and open source (MIT License).
 
+## Dashboard in 4.0.2
+
+Open Overview for project trends, billing details and monthly forecasts. Live combines recent activity and local compute. Models compares billed rates at three hypothetical traffic shares without changing routing. Budgets groups subscriptions and runway. Use Command-K to find a tool, Settings for custom sources and logos, or Overview → Export for PNGs and offline snapshots.
+
+[Dashboard walkthrough](https://github.com/TJCurnutte/tokenburn/blob/main/docs/v4.md)
+
 ## Surfaces & Features
 
 - **Floating Dynamic Island** — draggable, magnetic snap-to-grid capsule with theme-matched glow, pulsing circular app logos while streaming, 12-bar sparkline, and expandable active-harness drawer
@@ -53,4 +59,4 @@ Yes. TokenBurn automatically runs a loopback-only dashboard on `127.0.0.1:48321`
 - Tests: `python3 tests/headline_check.py`, `ab_fixture_check.py`, `replay_check.py --check`, `./scripts/release-verify.sh`
 - Disclaimer: TokenBurn is an independent open-source project and is not affiliated with or endorsed by BerriAI, Inc. LiteLLM is a trademark of BerriAI, Inc.
 
-[Free 3.0 insights and optional workspace sharing](https://github.com/TJCurnutte/tokenburn/blob/main/docs/insights.md) · Team summaries use an explicitly configured synced folder.
+[Free insights and optional workspace sharing](https://github.com/TJCurnutte/tokenburn/blob/main/docs/insights.md) · Team summaries use an explicitly configured synced folder.

@@ -2,6 +2,12 @@
 
 > Native macOS menu bar & Floating Dynamic Island app that shows live LiteLLM and local AI harness token usage (`tok/s`), virtual-key budgets, and burn rate (`$/hr`). Universal (`arm64` + `x86_64`, macOS 13+), free, open source (MIT License), one Swift file.
 
+## Dashboard in 4.0.2
+
+Open Overview for project trends, billing details and monthly forecasts. Live combines recent activity and local compute. Models compares billed rates at three hypothetical traffic shares without changing routing. Budgets groups subscriptions and runway. Use Command-K to find a tool, Settings for custom sources and logos, or Overview → Export for PNGs and offline snapshots.
+
+[Dashboard walkthrough](https://github.com/TJCurnutte/tokenburn/blob/main/docs/v4.md)
+
 ## Overview
 
 - [TokenBurn](https://tokenburn.neural-forge.io/): live output `tok/s` and `$/hr` across a Floating Dynamic Island, Menu Bar Pill & Popover (`1D / 1W / 1M / 1Y`), and Native Expanded App (`⌘D`).
@@ -36,4 +42,4 @@
 
 TokenBurn is an independent open-source project and is not affiliated with or endorsed by BerriAI, Inc. LiteLLM is a trademark of BerriAI, Inc.
 
-[Free 3.0 insights and optional workspace sharing](https://github.com/TJCurnutte/tokenburn/blob/main/docs/insights.md) · Team summaries use an explicitly configured synced folder.
+[Free insights and optional workspace sharing](https://github.com/TJCurnutte/tokenburn/blob/main/docs/insights.md) · Team summaries use an explicitly configured synced folder.

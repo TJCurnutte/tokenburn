@@ -6,7 +6,7 @@
 
 **Know what your agents are burning before the invoice does.**
 
-[Explore 4.0 · Projects, custom sources, Mac telemetry and offline snapshots](docs/v4.md)
+[Explore 4.0.2 · Project trends, routing comparisons and monthly budgets](docs/v4.md)
 
 *Live output `tok/s` and `$/hr` across a Floating Dynamic Island, Menu Bar Pill & Popover, and Native Expanded Dashboard · Universal macOS 13+ (`arm64` + `x86_64`).*
 
@@ -34,9 +34,20 @@
 
 No dashboard tab to babysit. No `kubectl get wallet`. Just the menu bar you're already staring at, now telling you the truth about your burn rate.
 
-## Dashboard
+## What's new in 4.0.2
 
-Check **Overview** for forecasts and warnings, **Live** for activity, **Models** for comparisons, and **Budgets** for recurring fees. Choose annual billing in Preferences. Project mapping, individual plan estimates, additional key budgets and multi-Mac reports are optional.
+Already using TokenBurn? Choose **Check for Updates** in the Mac app, then **Update & Relaunch**.
+
+| Dashboard | What you can do |
+| --- | --- |
+| Overview | Check projected spend against your monthly limit, review billing and compare two weeks of project activity. |
+| Live | Follow requests from harness to model, inspect sessions and check local compute. |
+| Models | Compare measured rates and estimate the difference if you moved 10%, 20% or 30% of tokens. Routing stays under your control. |
+| Budgets | Review subscriptions, API charges and key or team budget runway. |
+
+Use **⌘K** to jump to a tool. Find custom sources and app logos in Settings. Use Overview → Export for a shareable PNG or offline snapshot.
+
+Weekly comparisons require two complete UTC weeks of observations. Cost scenarios use attributed billed rates and assume unchanged token volume. Test the alternative model on your workload before switching.
 
 **Every feature is free.** [Set up advanced features](docs/insights.md) · [Support development](https://donate.stripe.com/4gM4gAf3J6SR1kjdB08k800)
 
