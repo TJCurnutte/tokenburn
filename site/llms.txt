@@ -13,7 +13,7 @@
 
 - [1-Line Installer](https://tokenburn.neural-forge.io/install.sh): `curl -fsSL https://tokenburn.neural-forge.io/install.sh | sh` (pulls SHA-256-verified release from GitHub Releases and opens cleanly).
 - [Homebrew Tap](https://github.com/TJCurnutte/homebrew-tap): `brew install --cask TJCurnutte/tap/tokenburn`.
-- [Download TokenBurn](https://github.com/TJCurnutte/tokenburn/releases/latest/download/TokenBurn.zip): v3.1.0, Universal macOS 13+ zipped app bundle (`arm64` + `x86_64`).
+- [Download TokenBurn](https://github.com/TJCurnutte/tokenburn/releases/latest/download/TokenBurn.zip): v4.0.0, Universal macOS 13+ zipped app bundle (`arm64` + `x86_64`).
 - [SHA-256](https://github.com/TJCurnutte/tokenburn/releases/latest/download/TokenBurn.zip.sha256): verify the download before opening.
 - [Version manifest](https://github.com/TJCurnutte/tokenburn/releases/latest/download/version.json): machine-readable release version, build number, and SHA-256 checksum (mirrored at `https://tokenburn.neural-forge.io/downloads/version.json`).
 - [Build from source](https://github.com/TJCurnutte/tokenburn#build-from-source): clone, then `./build.sh`.

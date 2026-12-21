@@ -6,11 +6,13 @@
 
 **Know what your agents are burning before the invoice does.**
 
+[Explore 4.0 · Projects, custom sources, Mac telemetry and offline snapshots](docs/v4.md)
+
 *Live output `tok/s` and `$/hr` across a Floating Dynamic Island, Menu Bar Pill & Popover, and Native Expanded Dashboard · Universal macOS 13+ (`arm64` + `x86_64`).*
 
 [![macOS](https://img.shields.io/badge/macOS-13%2B%20Universal-black?logo=apple&logoColor=white)](https://tokenburn.neural-forge.io)
 [![Swift](https://img.shields.io/badge/Swift-5-orange?logo=swift&logoColor=white)](/main.swift)
-[![Version](https://img.shields.io/badge/version-3.1.0-blue)](https://tokenburn.neural-forge.io)
+[![Version](https://img.shields.io/badge/version-4.0.0-blue)](https://tokenburn.neural-forge.io)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](/LICENSE)
 [![Download](https://img.shields.io/badge/download-zip-success)](https://github.com/TJCurnutte/tokenburn/releases/latest/download/TokenBurn.zip)
 [![Stars](https://img.shields.io/github/stars/TJCurnutte/tokenburn?style=social)](https://github.com/TJCurnutte/tokenburn/stargazers)

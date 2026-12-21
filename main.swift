@@ -1,4 +1,5 @@
 import AppKit
+import IOKit
 import CryptoKit
 import ImageIO
 import UniformTypeIdentifiers
@@ -8549,6 +8550,8 @@ struct InsightOptions: Decodable {
         let category: String?
     }
     let projects: [String:String]?
+    let repositories: [String:String]?
+    let localRates: [String:Double]?
     let plans: [String:Plan]?
     let gateways: [Gateway]?
     let reports: Bool?
@@ -14523,13 +14526,30 @@ final class DashboardServer {
       .kpis { grid-template-columns: repeat(2, 1fr); }
       .pair, .subgrid { grid-template-columns: 1fr; }
     }
+    </style><style>
+    .shell{display:block} .shell aside{display:flex;position:relative;height:auto;flex-direction:row;align-items:center;justify-content:space-between;flex-wrap:wrap;background:var(--panel);padding:15px 3%;border:0;border-bottom:1px solid var(--line);overflow:visible;z-index:5}
+    aside>.navsec,aside>.side,aside>.spacer,aside>.gw-pill{display:none!important}
+    #tabs,#subtabs{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
+    #tabs button,#subtabs button,#tools summary,.vbtn{display:inline-block;background:none;cursor:pointer;border:0;font:600 13px system-ui;color:var(--muted);padding:9px 16px;border-radius:30px;text-decoration:none}
+    #tabs button:hover,#subtabs button:hover,#tools summary,#subtabs .picked{background:var(--panel2);color:var(--ink)}
+    #tabs .picked,.vbtn{background:var(--select);color:var(--selected)}
+    #tray{position:absolute;right:3%;top:90%;background:var(--panel);padding:15px;border:1px solid var(--line);border-radius:16px;display:grid;gap:8px;box-shadow:0 20px 48px #0002}
+    .shell main{margin:auto;padding:32px 4%;max-width:1460px}.head h1{font-size:37px}.head{align-items:center}
+    #subtabs{margin-bottom:18px;border-bottom:1px solid var(--line);padding-bottom:12px}#subtabs button{padding:7px 12px}
+    #notice:not(:empty){padding:12px 16px;border-radius:12px;background:#eb98211a;margin-bottom:16px;font-weight:550}
+    .vpanel{padding:25px;border-radius:20px;border:1px solid var(--line);background:var(--panel);margin:14px 0;overflow:auto}
+    .vpanel h2{font-size:22px;letter-spacing:-.04em;margin:0 0 15px}.vpanel p{color:var(--muted);line-height:1.65}.vpanel td{padding:15px 8px}.vpanel strong{font-size:34px;letter-spacing:-.04em}
+    .vpanel canvas{width:100%;max-width:660px;border-radius:18px;display:block;margin:20px 0}
+    @media(max-width:760px){#tabs{order:4;width:100%}#tabs button{padding:7px}.shell main{padding:16px}#tray{top:50%}}
     </style>
     <style id="runtime-theme"></style>
     </head>
     <body>
     <div class="shell">
       <aside>
-        <div class="brand"><img src="/api/icon?id=tokenburn" alt="">TokenBurn<small>3.1</small></div>
+        <div class="brand"><img src="/api/icon?id=tokenburn" alt="">TokenBurn<small>4.0</small></div>
+        <div id="tabs"></div>
+        <details id="tools"><summary>Controls ⌄</summary><div id="tray"></div></details>
         <div class="gw-pill"><span class="dot"></span><span id="gwlabel">LiteLLM</span></div>
         <div class="navsec">Monitor</div>
         <nav class="side" id="sidenav">
@@ -14580,7 +14600,10 @@ final class DashboardServer {
             <a class="btn" id="exportbtn" href="/api/export.csv" download>CSV</a>
           </div>
         </div>
+        <div id="subtabs"></div>
         <section id="openapps"></section>
+        <div id="notice"></div>
+        <input type="file" hidden id="snap" accept=".json">
         <div id="viewbody"></div>
       </main>
     </div>
@@ -15424,7 +15447,9 @@ final class DashboardServer {
         var tipEl = $('tooltip'); if (tipEl) tipEl.style.display = 'none';
         var pEl = $('periods'); if (pEl) pEl.style.display = (view === 'budgets' || view === 'gateways' || view === 'logos' || view === 'prefs') ? 'none' : '';
         var bEl = $('browserbtn'); if (bEl && location.search.indexOf('app=1') === -1) bEl.style.display = 'none';
+        if(typeof Element!=='undefined') body = studio(body,rng,live);
         $('viewbody').innerHTML = body;
+        if(view==='share' && $('graphic')) makeReport(rng);
         if (aid && $(aid)) {
           var ne = $(aid);
           ne.focus();
@@ -15862,6 +15887,60 @@ final class DashboardServer {
           render();
         }).catch(function () {});
       }
+      const groups={
+      Overview:{overview:'Summary',projects:'Projects',recon:'Reconcile',share:'Share'},
+      Live:{sessions:'Applications',timeline:'Timeline',meters:'Custom sources',fleet:'Fleet',opscost:'Session costs',machines:'Machines'},
+      Models:{modelcmp:'Compare',hardware:'Local compute',intelligence:'Insights',routingrec:'Routing advisor'},
+      Budgets:{budgets:'Spending',plans:'Subscriptions',runway:'Runway'},
+      Settings:{prefs:'Preferences',gateways:'Gateways',routing:'Observed routes',logos:'App logos'}};
+      let snapshots=[],snapshotError='';
+      function navigate(v){view=v;$('tools').open=false;render()}
+      if(typeof Element!=='undefined'){
+       ['islandbtn','pillbtn','privacybtn','themeseg'].forEach(id=>$('tray').appendChild($(id)));
+       $('tray').insertAdjacentHTML('beforeend','<button class="side-btn" id="settings4">Settings</button>');
+       $('settings4').onclick=()=>navigate('prefs');
+       for(let id of ['tabs','subtabs']) $(id).onclick=e=>{if(e.target.dataset.page)navigate(e.target.dataset.page)};
+       $('snap').onchange=async function(){
+       const f=this.files[0];if(!f)return;this.value='';
+       try{if(f.size>2048)throw Error();let s=JSON.parse(await f.text());
+       if(s.version!==4||!['1 Day','1 Week','1 Month','1 Year','All Time'].includes(s.period)||!['tokens','spend','at'].every(k=>Number.isFinite(s[k])&&s[k]>=0&&s[k]<1e15)||s.at> Date.now()+60000)throw Error();
+       if(!snapshots.some(x=>x.at===s.at&&x.tokens===s.tokens))snapshots.push({tokens:s.tokens,spend:s.spend,period:s.period,at:s.at});snapshotError=''
+       }catch{snapshotError='Invalid snapshot. Use a TokenBurn 4.0 export.'}render()};
+       document.addEventListener('click',e=>{if(e.target.id==='load4')$('snap').click();if(e.target.id==='clear4'){snapshots=[];snapshotError='';render()}});
+      }
+      function exportURL(type,bytes){return /TokenBurnNative/.test(navigator.userAgent)?'tokenburn-export://'+type+'#'+bytes:'data:'+(type==='png'?'image/png':'application/json')+';base64,'+bytes}
+      function studio(body,r,l){
+       const section=Object.keys(groups).find(k=>Object.hasOwn(groups[k],view))||'Overview';
+       const button=(v,label,active)=>'<button data-page="'+v+'" class="'+(active?'picked':'')+'" aria-pressed="'+active+'">'+label+'</button>';
+       $('tabs').innerHTML=Object.keys(groups).slice(0,4).map(k=>button(Object.keys(groups[k])[0],k,k===section)).join('');
+       $('subtabs').innerHTML=Object.entries(groups[section]).map(([v,label])=>button(v,label,v===view)).join('');
+       $('pagetitle').textContent=section;
+       $('notice').textContent=section==='Live'&&l.fiveMinTokPerSec>0&&l.tokPerSec>3*l.fiveMinTokPerSec?'Spike detected  ·  '+(l.tokPerSec/l.fiveMinTokPerSec).toFixed(1)+'× the five-minute rate':'';
+       const panel=(title,content)=>'<section class="vpanel"><h2>'+title+'</h2>'+content+'</section>';
+       const table=(head,rows)=>rows.length?'<table><thead><tr>'+head.map(h=>'<th>'+h+'</th>').join('')+'</tr></thead><tbody>'+rows.map(row=>'<tr>'+row.map(c=>'<td>'+esc(String(c))+'</td>').join('')+'</tr>').join('')+'</tbody></table>':'<p>No records yet.</p>';
+       const ins=data.insights||{},events=data.timeline||[],s=data.subscriptions||{};
+       const meterTable=rows=>table(['Project','Application','Model','Tokens','tok/s','Billed','API equiv.'],rows.map(m=>[m.project,m.app,m.model,fmtTok(m.tokens),m.speed.toFixed(1),m.billed==null?'—':money(m.billed),m.equivalent==null?'—':money(m.equivalent)]));
+       if(view==='meters')return panel('Custom sources',meterTable(data.meters||[])+'<p>Latest meters-v4.json snapshot · separate from ledger totals to avoid double counting. API equivalents use configured rates per million tokens.</p>');
+       if(view==='projects'){
+       const map=new Map();
+       for(const a of r.apps||[]){const k=Object.hasOwn(ins.projects||{},a.name)?ins.projects[a.name]:'Unassigned',x=map.get(k)||[k,[],0,0];x[1].push(a.name);x[2]+=a.tokens||0;x[3]+=a.spend||0;map.set(k,x)}
+       return panel('Project usage',table(['Project','Applications','Tokens','Recorded spend'],Array.from(map.values()).sort((a,b)=>b[2]-a[2]).map(x=>[x[0],x[1].join(' · '),fmtTok(x[2]),money(x[3])]))+'<p>Grouped by application mappings in insights.json.</p>')+((data.meters||[]).length?panel('Repository mappings · custom snapshot',meterTable(data.meters)):'')}
+       if(view==='timeline')return panel('Recent activity','<p>Latest 120 records · primary gateway and local logs · independent of date filter</p>'+table(['Time','Application','Model','Source','Tokens','Billed'],events.map(e=>[new Date(e.at*1000).toLocaleTimeString(),e.app,e.model,e.localLog?'Local log':'Gateway',fmtTok(e.tokens),e.spend==null?'—':money(e.spend)])));
+       if(view==='plans')return panel('Monthly commitments','<strong>'+money(s.monthlySubsUSD||0)+'</strong>'+table(['Application','Plan','Monthly'],(s.items||[]).map(x=>[x.name,x.tier||'Custom',money(x.monthlyUSD)])))+panel('Plan review',(ins.reviews||[]).map(x=>'<p>'+esc(x)+'</p>').join('')||'<p>Add a plan and equivalent rate in Preferences for comparisons.</p>');
+       if(view==='hardware'){
+       let local=events.filter(e=>e.localLog&&e.seconds>0);
+       return panel('This Mac',table(['Physical memory','GPU load','GPU memory'],[[data.ramGB?Math.round(data.ramGB)+' GB':'—',data.gpuPct==null?'Unavailable':data.gpuPct+'%',data.gpuBytes==null?'Unavailable':(data.gpuBytes/1073741824).toFixed(2)+' GB']])+'<p>System-wide readings. Local logs can include remote models.</p>')+panel('Recent local records',table(['Application','Model','Output','Elapsed','Output / second'],local.slice(0,15).map(e=>[e.app,e.model,fmtTok(e.output),e.seconds.toFixed(2)+' s',(e.output/e.seconds).toFixed(1)])))+panel('Local model comparison',meterTable((data.meters||[]).filter(m=>m.local))+'<p>API equivalent uses your configured per-million rate. Electricity and hardware costs excluded.</p>')}
+       if(view==='machines'){
+       const current={version:4,at:Date.now(),period,tokens:r.tokens,spend:r.spend};
+       return panel('Offline snapshots','<a class="vbtn" download="TokenBurn.json" href="'+exportURL('json',btoa(JSON.stringify(current)))+'">Save snapshot</a> <button class="btn" id="load4">Import JSON</button> <button class="btn" id="clear4">Clear</button><p>'+snapshotError+'</p>'+table(['Device','Captured','Period','Tokens','Spend'],[current,...snapshots].map((x,i)=>[i?'Snapshot '+i:'This Mac',new Date(x.at).toLocaleString(),x.period,fmtTok(x.tokens),money(x.spend)]))+'<p>Imported totals stay in this window. Shared accounts may overlap.</p>')+(Object.keys(ins.team||{}).length?panel('Shared workspace',table(['Device','Monthly spend'],Object.entries(ins.team))):'')}
+       if(view==='share')return panel('Share your burn','<canvas width="1600" height="900" id="graphic"></canvas><a class="vbtn" download="TokenBurn.png" id="save4">Save PNG</a><p>Only totals and the daily trend are included.</p>');
+       return body}
+      function makeReport(r){
+       const c=$('graphic'),g=c.getContext('2d'),bg=g.createLinearGradient(0,900,1550,0);bg.addColorStop(0,'#070921');bg.addColorStop(1,'#0117be');g.fillStyle=bg;g.fillRect(0,0,1600,900);
+       function line(text,x,y,size){g.fillStyle='white';g.font='600 '+size+'px system-ui';g.fillText(text,x,y)}
+       line('TokenBurn    /    '+period,88,120,45);line(fmtTok(r.tokens)+' tokens',80,335,134);line(money(r.spend)+' recorded spend',92,425,44);
+       const days=r.daily||[],max=Math.max(1,...days.map(x=>x.tokens));days.forEach((x,i)=>{g.fillStyle='#abcaff';let w=1420/days.length;g.fillRect(90+i*w,810,w*.83,-Math.max(4,x.tokens/max*300))});
+       $('save4').href=exportURL('png',c.toDataURL().split(',')[1])}
       poll(true);
       setInterval(function () { poll(false); }, 3000);
     })();
@@ -16300,6 +16379,55 @@ extension AppDelegate {
         }
         analysis["reviews"] = reviews.map { Privacy.redact($0) }
         payload["insights"] = analysis
+        struct Meter: Decodable {
+            let app, model: String
+            let repository: String?
+            let tokens, seconds: Double
+            let billedUSD: Double?
+            let local: Bool
+        }
+        let feed = WorkspaceInsights.root.appendingPathComponent("meters-v4.json")
+        if let attrs = try? FileManager.default.attributesOfItem(atPath: feed.path),
+           attrs[.type] as? FileAttributeType == .typeRegular, let size = attrs[.size] as? NSNumber, size.intValue <= 262144,
+           let bytes = try? Data(contentsOf:feed), let meters = try? JSONDecoder().decode([Meter].self,from:bytes), meters.count <= 256 {
+            payload["meters"] = meters.compactMap { m -> [String:Any]? in
+                guard m.tokens >= 0, m.tokens <= 1e14, m.seconds > 0.001, m.seconds <= 31536000,
+                      (m.billedUSD ?? 0) >= 0, (m.billedUSD ?? 0) < 1e10,
+                      [m.app,m.model].allSatisfy({ !$0.isEmpty && $0.count <= 80 }) else { return nil }
+                let project = m.repository.flatMap { config?.repositories?[$0] } ?? config?.projects?[m.app]
+                var row:[String:Any] = ["app":Privacy.label(.app,m.app),"model":Privacy.label(.model,m.model),
+                    "project":project.map { Privacy.label(.project,$0) } ?? "Unassigned",
+                    "tokens":m.tokens,"speed":m.tokens/m.seconds,"local":m.local]
+                row["billed"] = m.billedUSD
+                if m.local, let rate = config?.localRates?[m.model], rate >= 0, rate <= 1e6 {
+                    row["equivalent"] = rate * m.tokens / 1e6
+                }
+                return row
+            }
+        }
+        let v4Scope = Config.ProxyScope.stored == .mine ? LiteLLMSource.activeScopeKey : nil
+        let recent = ledger.recentEvents(gateway: "primary", scopeKey: v4Scope, includeLocal: true, limit: 120)
+        payload["timeline"] = recent.map { e -> [String:Any] in
+            var item: [String:Any] = ["at":e.start.timeIntervalSince1970,"app":Privacy.label(.app,e.source),
+                "model":Privacy.label(.model,e.model),"tokens":e.total,"localLog":e.gateway == "local",
+                "seconds":max(0,e.end.timeIntervalSince(e.start)), "output":e.completion]
+            if let billed = e.spend { item["spend"] = billed }
+            return item
+        }
+        payload["ramGB"] = Double(ProcessInfo.processInfo.physicalMemory) / 1073741824
+        var serviceList: io_iterator_t = 0
+        if IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOAccelerator"), &serviceList) == KERN_SUCCESS {
+            defer { IOObjectRelease(serviceList) }
+            while true {
+                let gpu = IOIteratorNext(serviceList)
+                if gpu == 0 { break }
+                defer { IOObjectRelease(gpu) }
+                if let metrics = IORegistryEntryCreateCFProperty(gpu, "PerformanceStatistics" as CFString,kCFAllocatorDefault,0)?.takeRetainedValue() as? [String: NSNumber] {
+                    payload["gpuPct"] = metrics["Device Utilization %"]
+                    payload["gpuBytes"] = metrics["In use system memory"]
+                }
+            }
+        }
         guard JSONSerialization.isValidJSONObject(payload),
               let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]),
               let text = String(data: data, encoding: .utf8) else { return "{}" }
@@ -17454,6 +17582,7 @@ final class DashboardWindowController: NSObject, NSWindowDelegate, WKNavigationD
             return
         }
         let cfg = WKWebViewConfiguration()
+        cfg.applicationNameForUserAgent = "TokenBurnNative"
         let wv = WKWebView(frame: NSRect(x: 0, y: 0, width: 1160, height: 780), configuration: cfg)
         wv.navigationDelegate = self
         wv.underPageBackgroundColor = TB.isLiteLLM ? TB.hex(TB.isLight ? 0xf6f8fc : 0x080809) : TB.panel
@@ -17482,6 +17611,20 @@ final class DashboardWindowController: NSObject, NSWindowDelegate, WKNavigationD
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        if let url = navigationAction.request.url, url.scheme == "tokenburn-export" {
+            decisionHandler(.cancel)
+            guard navigationAction.navigationType == .linkActivated, let encoded = url.fragment, encoded.count < 1500000,
+                  let bytes = Data(base64Encoded: encoded), let ext = url.host, ["json","png"].contains(ext) else { return }
+            DispatchQueue.main.async {
+                let panel = NSSavePanel()
+                panel.nameFieldStringValue = "TokenBurn." + ext
+                if panel.runModal() == .OK, let target = panel.url {
+                    do { try bytes.write(to:target, options:.atomic) }
+                    catch { NSApplication.shared.presentError(error) }
+                }
+            }
+            return
+        }
         if navigationAction.request.url?.path == "/api/export.csv" {
             decisionHandler(.cancel)
             DispatchQueue.main.async { [weak self] in self?.onExportCSV?() }
@@ -17622,6 +17765,20 @@ final class NotchIslandView: NSView {
 
     private var downScreenPt: NSPoint = .zero
     private var downWinOrigin: NSPoint = .zero
+    override func rightMouseDown(with event: NSEvent) {
+        let menu = NSMenu()
+        for (i,label) in ["Speed + cost","Speed","Today","Streaming apps"].enumerated() {
+            let item = menu.addItem(withTitle: label, action: #selector(selectMetric(_:)), keyEquivalent: "")
+            item.target = self
+            item.tag = i
+            item.state = Config.defaults.integer(forKey:"islandMetric") == i ? .on : .off
+        }
+        NSMenu.popUpContextMenu(menu, with: event, for: self)
+    }
+    @objc private func selectMetric(_ item:NSMenuItem) {
+        Config.defaults.set(item.tag,forKey:"islandMetric")
+        needsDisplay = true
+    }
     private var didDrag = false
     var onDragEnded: (() -> Void)?
 
@@ -17775,11 +17932,12 @@ final class NotchIslandView: NSView {
             }
             return rank(a) > rank(b)
         }
-        let rate = state.speed + (state.cost.isEmpty ? "" : " · " + state.cost)
+        let metricMode = Config.defaults.integer(forKey:"islandMetric")
+        let rate = metricMode == 1 ? state.speed : metricMode == 2 ? (state.todaySpend.isEmpty ? "Today —" : "Today " + state.todaySpend) : metricMode == 3 ? "\(state.apps.filter { $0.streaming }.count) streaming" : state.speed + (state.cost.isEmpty ? "" : " · " + state.cost)
         let origin = r.minX + 28
         let limit = divX - origin - 55 - (badges.isEmpty ? 0 : 56)
         let withDaily = rate + " (" + state.todaySpend + ")"
-        let dailyFits = !state.todaySpend.isEmpty && attr(withDaily, 12, ink, .semibold, mono: true).size().width <= limit
+        let dailyFits = metricMode == 0 && !state.todaySpend.isEmpty && attr(withDaily, 12, ink, .semibold, mono: true).size().width <= limit
         let metric = attr(dailyFits ? withDaily : rate, 12, ink, .semibold, mono: true)
         let scale = min(1, limit / max(metric.size().width, 1))
         NSGraphicsContext.saveGraphicsState()

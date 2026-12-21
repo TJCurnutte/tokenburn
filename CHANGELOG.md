@@ -2,6 +2,17 @@
 
 All notable changes to TokenBurn are documented in this file.
 
+## [4.0.0] — 2026-12-21
+
+### Added
+- **Four-tab dashboard** with Overview, Live, Models and Budgets. Open Controls for themes, privacy and preferences.
+- Inspect recent requests, throughput spikes, project totals, subscriptions and system GPU counters where available.
+- Right-click the floating Island to choose a metric. Save a PNG of totals without app or project names.
+- Import aggregate snapshots and configure optional custom meters. Read-only Python and MCP tools are separate source downloads. See docs/v4.md.
+
+### Changed
+- The dashboard moves sidebar tools into contextual tabs. Existing local history and account settings remain in place.
+
 ## [3.1.0] — 2026-12-20
 
 ### Added
