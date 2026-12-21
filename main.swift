@@ -16252,6 +16252,34 @@ extension AppDelegate {
     /// 60–300s window; per-range rollups come from the persisted daily history.
     /// The legacy estimated field (grokTokens) is never included in any total, chart
     /// or cost figure — the dashboard reports measured usage only.
+    private enum GPUReading {
+        static let lock = NSLock()
+        static var cached = [String:NSNumber]()
+        static var expires: TimeInterval = 0
+        static func sample() -> [String:NSNumber] {
+            lock.lock()
+            defer { lock.unlock() }
+            let now = ProcessInfo.processInfo.systemUptime
+            if now < expires { return cached }
+            expires = now + 3
+            cached.removeAll()
+            var serviceList: io_iterator_t = 0
+            if IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOAccelerator"), &serviceList) == KERN_SUCCESS {
+                defer { IOObjectRelease(serviceList) }
+                while true {
+                    let gpu = IOIteratorNext(serviceList)
+                    if gpu == 0 { break }
+                    defer { IOObjectRelease(gpu) }
+                    if let metrics = IORegistryEntryCreateCFProperty(gpu, "PerformanceStatistics" as CFString,kCFAllocatorDefault,0)?.takeRetainedValue() as? [String: NSNumber] {
+                        cached["gpuPct"] = metrics["Device Utilization %"]
+                        cached["gpuBytes"] = metrics["In use system memory"]
+                    }
+                }
+            }
+            return cached
+        }
+    }
+
     func dashboardStatsJSON() -> String {
         let window = windowSpan()
         let rates = liveRates(window: window)
@@ -16415,19 +16443,7 @@ extension AppDelegate {
             return item
         }
         payload["ramGB"] = Double(ProcessInfo.processInfo.physicalMemory) / 1073741824
-        var serviceList: io_iterator_t = 0
-        if IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOAccelerator"), &serviceList) == KERN_SUCCESS {
-            defer { IOObjectRelease(serviceList) }
-            while true {
-                let gpu = IOIteratorNext(serviceList)
-                if gpu == 0 { break }
-                defer { IOObjectRelease(gpu) }
-                if let metrics = IORegistryEntryCreateCFProperty(gpu, "PerformanceStatistics" as CFString,kCFAllocatorDefault,0)?.takeRetainedValue() as? [String: NSNumber] {
-                    payload["gpuPct"] = metrics["Device Utilization %"]
-                    payload["gpuBytes"] = metrics["In use system memory"]
-                }
-            }
-        }
+        for (key, value) in GPUReading.sample() { payload[key] = value }
         guard JSONSerialization.isValidJSONObject(payload),
               let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]),
               let text = String(data: data, encoding: .utf8) else { return "{}" }
