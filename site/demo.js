@@ -36,8 +36,8 @@
  menu();
  function notify(){for(const f of document.querySelectorAll('iframe'))f.contentWindow?.refreshDemo?.()}
  function draw(){
-  const rates=[214,129,16,53,0,0].map((v,i)=>scenario===2?0:Math.round(v*(1+.12*Math.sin(tick*.81+i*2))*(scenario===1&&i===0?7:1)));
-  state.rates=rates;state.cents=scenario===2?0:Math.round(rates[0]*.035+rates[2]*.1+rates[3]*.04)*(scenario===1?6:1);
+  const rates=(state.local?[0,207,0,0,0,71]:[214,129,16,53,0,0]).map((v,i)=>scenario===2?0:Math.round(v*(1+.12*Math.sin(tick*.81+i*2))*(scenario===1&&i===0?7:1)));
+  state.rates=rates;state.cents=state.local||scenario===2?0:Math.round(rates[0]*.035+rates[2]*.1+rates[3]*.04)*(scenario===1?6:1);
   state.spike=scenario===1;
   const reading=rates.reduce((a,b)=>a+b,0)+' tok/s · $'+(state.cents/100).toFixed(2)+'/hr';
   trigger.textContent='⚡ '+reading;
@@ -59,7 +59,8 @@
  }
  function update(){draw();notify()}
  state.update=update;
- controls.forEach((b,i)=>b.onclick=()=>{scenario=i;controls.forEach(c=>c.setAttribute('aria-pressed',c===b));update()});
+ state.select=(i,local=false)=>{state.local=local;scenario=i;const b=controls[i];controls.forEach(c=>c.setAttribute('aria-pressed',c===b));update()};
+ controls.forEach((b,i)=>b.onclick=()=>window.pickStory(i===1?1:0,i));
  settings.addEventListener('close',()=>{
   if(settings.returnValue==='save'){
    state.cap=+form.cap.value;state.fees=+form.fees.value;state.alerts=form.alerts.checked;update()
