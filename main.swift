@@ -6000,7 +6000,7 @@ private enum TB {
 
 /// Small drawn amber bolt (the dashboard brand mark) or 3D glass bolt in LiteLLM themes.
 final class BoltView: NSView {
-    private static var glassBolt: NSImage? = {
+    fileprivate static var glassBolt: NSImage? = {
         let candidates: [URL?] = [
             Bundle.main.url(forResource: "tokenburn", withExtension: "png", subdirectory: "icons"),
             URL(fileURLWithPath: FileManager.default.currentDirectoryPath + "/icons/tokenburn.png"),
@@ -9070,6 +9070,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 reply(self?.dashboardDetailJSON(kind: kind, name: name) ?? "{}")
             }
         }
+        dashboardWindow.onExportJSON = { [weak self] in
+            guard let self else { return }
+            let panel = NSSavePanel()
+            panel.allowedContentTypes = [.json]
+            panel.nameFieldStringValue = "TokenBurn-report.json"
+            if panel.runModal() == .OK, let dest = panel.url {
+                do { try Data(self.dashboardStatsJSON().utf8).write(to:dest, options:.atomic) }
+                catch { NSApplication.shared.presentError(error) }
+            }
+        }
         dashboardWindow.onExportCSV = { [weak self] in
             DispatchQueue.main.async { self?.exportCSV() }
         }
@@ -9536,7 +9546,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 if let st = rec?.bySource?[name] { todayTokens += st.t; todaySpend += st.s }
             }
             out.append(["name": Privacy.label(.app, spec.name),
-                        "bundleID": spec.bundleID,
+                        "bundleID": Privacy.enabled ? "" : spec.bundleID,
                         "running": isRunning,
                         "streaming": liveTokens / window.span > 0,
                         "tokPerSec": liveOut / window.span,
@@ -14542,6 +14552,60 @@ final class DashboardServer {
     .vpanel canvas{width:100%;max-width:660px;border-radius:18px;display:block;margin:20px 0}
     @media(max-width:760px){#tabs{order:4;width:100%}#tabs button{padding:7px}.shell main{padding:16px}#tray{top:50%}}
     </style>
+    <style>
+    body{font-family:-apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif;background:var(--canvas)}
+    .shell aside{display:grid;grid-template-columns:1fr auto 1fr;padding:16px 2.8%;gap:10px}
+    .brand small,.shell main>.head,#openapps,#pagetitle{display:none!important}
+    #tabs{background:var(--panel2);border-radius:16px;padding:4px;gap:2px}
+    #tabs button{display:flex;align-items:center;gap:8px;padding:11px 17px;font-size:14px;border-radius:11px}
+    #tabs button.picked{color:var(--accent4);background:var(--panel);box-shadow:0 3px 10px #09184c1c}
+    #tabs svg{width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:1.6;pointer-events:none}
+    .shell{--accent4:var(--from);--positive:#10ac83;--shade:0 4px 14px #06174a0a,0 0 0 1px var(--line)}
+    .shell.day{--accent4:#0117be;--positive:#008562;--canvas:#f4f6fc;--panel2:#f1f4fa;--muted:#52617a;--ink:#090f24;--line:#1228661c}
+    #right4,#bar4,.line4,.entry4,.node4,.pair4{display:flex;align-items:center;gap:12px}
+    #right4{justify-content:flex-end}#right4 button,#tools summary,#bar4 button,.link4,.entry4,.node4,#go4 button{cursor:pointer;font:600 14px inherit;color:var(--muted);background:none;border:0;padding:8px}
+    #right4 button,#bar4 button,.link4,.entry4,.node4,#go4 button{font:600 14px -apple-system,BlinkMacSystemFont,Arial,sans-serif}
+    #right4 #find4{border:1px solid var(--line);border-radius:10px}#tools summary{font-size:18px;padding:5px}#right4 #privacybtn{width:auto;color:var(--muted)}#right4 #privacybtn.on{color:var(--accent4)}
+    #bar4,.line4{justify-content:space-between}#bar4{margin:0 0 22px;flex-wrap:wrap}#bar4 #subtabs{padding:0;margin:0;border:none;gap:18px}
+    #bar4 #subtabs button{padding:9px 0;border-bottom:2px solid transparent;border-radius:0}#bar4 #subtabs .picked{border-color:var(--accent4);color:var(--accent4)}
+    .shell main{padding:24px 2.9% 32px;max-width:1260px}
+    .shell .seg{background:var(--panel2);border-radius:11px}#bar4 .seg button,.box4 .seg button{padding:7px 11px;font-size:12px;border-radius:8px}#bar4 .seg .on,.box4 .seg .on{background:var(--select);color:var(--selected)}
+    .box4,.shell .card,.shell .vpanel{background:var(--panel);border-radius:18px;padding:18px;box-shadow:var(--shade);border:0;min-width:0}
+    .box4 h2{font-size:17px;letter-spacing:-.55px;margin:0}.box4 small,.hero4 small,.fine4{color:var(--muted);font-size:12.5px;font-weight:500}
+    .grid4{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;margin:18px 0}.grid4.wide4{grid-template-columns:2fr 1fr}
+    .hero4{display:grid;grid-template-columns:2.5fr 1fr 1.12fr 1.12fr;align-items:center;gap:8px;margin:25px 0}
+    .hero4>div+div{border-left:1px solid var(--line);padding:6px 0 6px 18px}.hero4 b{display:block;font-size:clamp(21px,2.55vw,32px);letter-spacing:-.05em;margin:4px 0;overflow-wrap:anywhere}
+    .hero4>div:first-child b{font-size:clamp(40px,5vw,62px);color:var(--accent4);line-height:1.08}
+    .hero4.live4{grid-template-columns:repeat(4,1fr)}.live4>div+div{border:0;padding:0}.hero4.live4>div:first-child b{font-size:clamp(21px,2.55vw,32px)}
+    .track4{background:var(--line);height:8px;border-radius:10px;overflow:hidden;margin:14px 0}.track4 i{display:block;height:100%;background:linear-gradient(90deg,var(--from),var(--to));border-radius:10px}
+    .box4 .link4,#bar4 .link4{color:var(--accent4);padding:6px 0}.entry4,.node4{color:var(--ink);width:100%;text-align:left;min-width:0}.entry4{padding:13px 0;border-bottom:1px solid var(--line)}
+    .entry4:hover,.node4:hover,#go4 button:hover{background:var(--panel2)}.entry4 img,.node4 img{width:32px;height:32px;object-fit:contain;border-radius:9px}
+    .entry4 span,.node4 span{min-width:0;flex:1;overflow-wrap:anywhere}.node4 small,.entry4 small{display:block;margin-top:4px}
+    .paths4{display:grid;grid-template-columns:1fr .8fr 1fr;column-gap:12%;row-gap:17px;margin:20px 0}
+    .paths4>small{text-align:center;letter-spacing:2px;font-size:11px}.node4{background:var(--panel);border:1px solid var(--line);border-radius:14px;box-shadow:0 5px 12px #09194d0a;padding:12px}
+    .node4.mid4{position:relative;text-align:center;justify-content:center;background:color-mix(in srgb,var(--to) 15%,var(--panel))}
+    .mid4:before,.mid4:after{content:'';position:absolute;height:2px;width:56%;right:100%;background:linear-gradient(90deg,transparent,var(--to))}.mid4:after{left:100%}
+    .ring4{width:200px;aspect-ratio:1;border-radius:50%;padding:14px;flex:none}.ring4>div{height:100%;background:var(--panel);border-radius:50%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:7px}
+    .ring4 strong{font-size:30px;letter-spacing:-1px}.box4+.box4{margin-top:18px}.grid4>.box4{margin:0}
+    #go4{width:min(460px,90vw);background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:20px;padding:20px;box-shadow:0 24px 90px #0005}#go4::backdrop{background:#05103355}#go4 button{display:block;text-align:left;width:100%;padding:12px}#go4 input{width:100%;height:42px}#go4 section{max-height:50vh;overflow:auto}
+    #bar4 details{position:relative}#bar4 summary{cursor:pointer;display:block;padding:10px;background:var(--panel2);color:var(--accent4);font-weight:600;border-radius:10px}#exports4{position:absolute;right:0;top:105%;z-index:4;display:grid;gap:8px;padding:10px;background:var(--panel);box-shadow:var(--shade);border-radius:12px;min-width:160px}
+    #tray .side-btn{width:100%}#tray{z-index:10}.box4 #chart svg{width:100%;height:auto}.box4 select{color:var(--ink);background:var(--panel2);border:1px solid var(--line);padding:8px;border-radius:10px}
+    @media(max-width:980px){#tabs button{padding:10px}.shell aside{padding:12px 16px}#right4{gap:3px}.brand{font-size:17px}.hero4>div+div{padding-left:8px}}
+    @media(max-width:840px){.shell aside{grid-template-columns:1fr 1fr}#tabs{grid-column:1/-1;justify-content:center}.grid4,.grid4.wide4,.hero4,.hero4.live4{grid-template-columns:1fr 1fr}.grid4.wide4>.box4:first-child{grid-column:1/-1}.paths4{column-gap:4%}.mid4:after,.mid4:before{width:16%}.pair4{flex-wrap:wrap}}
+    @media(max-width:650px){.grid4,.grid4.wide4{grid-template-columns:1fr}.node4{flex-direction:column;padding:6px}.line4{flex-wrap:wrap}}
+    </style>
+    <style>
+    .shell:not(.day) .node4 img,.shell:not(.day) .entry4 img{background:#fff;padding:3px}
+    .shell:not(.day){--accent4:var(--to)}
+    .paths4{max-height:346px;overflow:auto;padding:5px 6px 12px;grid-template-rows:18px;grid-auto-rows:minmax(60px,auto)}
+    .paths4 .node4{min-height:60px}
+    #bar4 #subtabs details>div{max-height:50vh;overflow:auto}
+    #bar4 #subtabs details button{display:block;width:100%}
+    .box4 .line4>span{min-width:0}.line4 #modes{flex-wrap:wrap}
+    .box4 .grid4{max-height:148px;overflow:auto}.box4 .entry4{padding:10px 2px}
+    .shell #subtabs details[open] summary,.shell #subtabs summary:hover{color:var(--accent4)}
+    @media(prefers-reduced-motion:no-preference){.mid4:before,.mid4:after{background-size:200% 100%;animation:signal4 2.4s linear infinite;background-image:linear-gradient(90deg,transparent,var(--to),transparent,transparent)}@keyframes signal4{to{background-position:-200% 0}}}
+    </style>
     <style id="runtime-theme"></style>
     </head>
     <body>
@@ -14549,7 +14613,7 @@ final class DashboardServer {
       <aside>
         <div class="brand"><img src="/api/icon?id=tokenburn" alt="">TokenBurn<small>4.0</small></div>
         <div id="tabs"></div>
-        <details id="tools"><summary>Controls ⌄</summary><div id="tray"></div></details>
+        <div id="right4"><button id="find4" aria-label="Search tools">⌕　⌘K</button><details id="tools"><summary aria-label="Settings and controls">⚙</summary><div id="tray"></div></details></div>
         <div class="gw-pill"><span class="dot"></span><span id="gwlabel">LiteLLM</span></div>
         <div class="navsec">Monitor</div>
         <nav class="side" id="sidenav">
@@ -14600,7 +14664,8 @@ final class DashboardServer {
             <a class="btn" id="exportbtn" href="/api/export.csv" download>CSV</a>
           </div>
         </div>
-        <div id="subtabs"></div>
+        <dialog id="go4"><div class="line4"><input class="search" id="q4" placeholder="Jump to a tool"><form method="dialog"><button>✕</button></form></div><section id="matches4"></section></dialog>
+        <div id="bar4"><div id="subtabs"></div><div class="pair4" id="actions4"><span id="status4"></span><details id="export4"><summary>Export ↗</summary><div id="exports4"></div></details></div></div>
         <section id="openapps"></section>
         <div id="notice"></div>
         <input type="file" hidden id="snap" accept=".json">
@@ -14849,7 +14914,10 @@ final class DashboardServer {
             var mx = ((pts[i - 1][0] + pts[i][0]) / 2).toFixed(1);
             d += ' C' + mx + ' ' + pts[i - 1][1].toFixed(1) + ' ' + mx + ' ' + pts[i][1].toFixed(1) + ' ' + pts[i][0].toFixed(1) + ' ' + pts[i][1].toFixed(1);
           }
-          s.push('<path d="' + d + ' V' + (padT + ih) + ' H' + pts[0][0].toFixed(1) + 'Z" fill="' + col + '" opacity="' + alpha + '"/>');
+          const grad='usage'+s.length;
+          s.push('<defs><linearGradient id="'+grad+'" x1="0%" y1="0%" x2="0%" y2="100%"><stop stop-color="'+col+'" stop-opacity=".44"/><stop offset="100%" stop-color="'+col+'" stop-opacity=".025"/></linearGradient></defs>');
+          s.push('<path d="' + d + ' V' + (padT + ih) + ' H' + pts[0][0].toFixed(1) + 'Z" fill="url(#'+grad+')"/>');
+          if(pts.length<=31)pts.forEach(p=>s.push('<circle cx="'+p[0]+'" cy="'+p[1]+'" r="3.4" fill="'+col+'"/>'));
           s.push('<path d="' + d + '" fill="none" stroke="' + col + '" stroke-width="2.4" stroke-linecap="round"/>');
         }
         if (mode === 'localproxy') {
@@ -15514,6 +15582,7 @@ final class DashboardServer {
         applyThemeCSS(t);
         document.querySelectorAll('#themeseg button').forEach(function (x) { x.classList.toggle('on', x === b); });
         postAPI('/api/theme?set=' + t);
+        if(typeof Element!=='undefined') document.querySelector('.shell').classList.toggle('day',t==='litellm-light');
       };
       $('islandbtn').onclick = function () { postAPI('/api/mode?set=island'); };
       $('pillbtn').onclick = function () { postAPI('/api/mode?set=pill'); };
@@ -15522,7 +15591,7 @@ final class DashboardServer {
       function applyPrivacyUI() {
         var b = $('privacybtn');
         if (b) {
-          b.textContent = 'Privacy mask: ' + (PRIVACY ? 'on' : 'off');
+          b.textContent = PRIVACY ? 'Masked' : 'Mask';
           b.classList.toggle('on', PRIVACY);
         }
         document.documentElement.setAttribute('data-tb-privacy', PRIVACY ? '1' : '0');
@@ -15534,6 +15603,7 @@ final class DashboardServer {
           .then(function (r) { return r.ok ? r.json() : null; })
           .then(function (j) {
             if (!j || !j.ok) return;
+            purgePrivateView();
             PRIVACY = turningOn;
             applyPrivacyUI();
             // The stats payloads are masked server-side, but the cached snapshot in
@@ -15568,7 +15638,7 @@ final class DashboardServer {
       document.addEventListener('keydown', function (ev) {
         if (ev.key === 'Escape' && !drawerEl.hidden) { closeDetail(); return; }
         if (ev.key === '/' && document.activeElement && document.activeElement.tagName !== 'INPUT') {
-          var s = document.querySelector('.search');
+          var s = document.querySelector('#viewbody .search');
           if (s) { ev.preventDefault(); s.focus(); }
         }
         if ((ev.metaKey || ev.ctrlKey) && ev.key >= '1' && ev.key <= '5') {
@@ -15867,11 +15937,22 @@ final class DashboardServer {
         var bCs = b.costSource && VALID_COST_SOURCES[b.costSource] ? b.costSource
           : ((b.spend || 0) > 0 ? 'billed' : ((b.tokens || 0) > 0 && (b.localTokens || 0) >= (b.tokens || 0) ? 'local' : ((b.tokens || 0) > 0 ? 'unknown' : 'billed')));
         tip.innerHTML = '<b>' + esc(dayLabel(b.date)) + '</b><br>' + fmtTok(b.tokens) + ' tok · ' + esc(fmtSpendPlain(b.spend, bCs, b.tokens));
+        if(view==='overview'&&scope4!=='all')tip.innerHTML='<b>'+esc(dayLabel(b.date))+'</b><br>'+fmtTok(b.tokens)+' '+(scope4==='local'?'local':'gateway')+' tokens';
         tip.style.display = 'block';
         tip.style.left = Math.min(window.innerWidth - 180, ev.clientX + 12) + 'px';
         tip.style.top = Math.max(8, ev.clientY - 54) + 'px';
       });
 
+      function purgePrivateView(){
+        closeDetail();
+        drawerEl.innerHTML='';
+        data=null; lastStatsText=''; curBuckets=[];
+        modelQuery=appQuery=logoQuery=opsQuery.sessions=opsQuery.models='';
+        for(const id of ['viewbody','openapps','notice','tooltip']){
+          const node=$(id); if(node)node.textContent='';
+        }
+        $('viewbody').textContent='Refreshing usage…';
+      }
       var lastStatsText = '', statsReqSeq = 0;
       function poll(initial) {
         if (!initial && document.hidden) return;
@@ -15883,23 +15964,51 @@ final class DashboardServer {
           if (seq !== statsReqSeq) return;
           if (!initial && txt === lastStatsText) return;
           lastStatsText = txt;
-          data = JSON.parse(txt);
+          const incoming=JSON.parse(txt);
+          if(typeof incoming.privacy==='boolean'&&incoming.privacy!==PRIVACY){
+            purgePrivateView(); PRIVACY=incoming.privacy; applyPrivacyUI();
+          }
+          data = incoming;
           render();
         }).catch(function () {});
       }
       const groups={
       Overview:{overview:'Summary',projects:'Projects',recon:'Reconcile',share:'Share'},
-      Live:{sessions:'Applications',timeline:'Timeline',meters:'Custom sources',fleet:'Fleet',opscost:'Session costs',machines:'Machines'},
+      Live:{traffic:'Traffic',sessions:'Sessions',routing:'Observed routes',timeline:'Timeline',meters:'Custom sources',fleet:'Fleet',opscost:'Session costs',machines:'Machines'},
       Models:{modelcmp:'Compare',hardware:'Local compute',intelligence:'Insights',routingrec:'Routing advisor'},
-      Budgets:{budgets:'Spending',plans:'Subscriptions',runway:'Runway'},
-      Settings:{prefs:'Preferences',gateways:'Gateways',routing:'Observed routes',logos:'App logos'}};
-      let snapshots=[],snapshotError='';
+      Budgets:{budgets:'Monthly',plans:'Subscriptions',runway:'Runway'},
+      Settings:{prefs:'Preferences',gateways:'Sources',logos:'App logos'}};
+      let snapshots=[],snapshotError='',latency4=false,scope4='all';
       function navigate(v){view=v;$('tools').open=false;render()}
       if(typeof Element!=='undefined'){
-       ['islandbtn','pillbtn','privacybtn','themeseg'].forEach(id=>$('tray').appendChild($(id)));
+       mode='tokens';
+       ['islandbtn','pillbtn','themeseg','browserbtn'].forEach(id=>$('tray').appendChild($(id)));
+       $('right4').insertBefore($('privacybtn'),$('tools'));
+       $('actions4').insertBefore($('periods'),$('export4'));
+       $('periods').children[1].textContent='7D';
+       ['copysumbtn','exportjsonbtn','exportbtn'].forEach(id=>$('exports4').appendChild($(id)));
+       $('exports4').insertAdjacentHTML('beforeend','<button data-jump="share">Share PNG</button>');
+       const searchTools=()=>{
+         const q=$('q4').value.toLowerCase();
+         $('matches4').innerHTML=Object.entries(groups).flatMap(([group,tools])=>Object.entries(tools).filter(([key,name])=>(group+' '+name+' '+key).toLowerCase().includes(q)).map(([key,name])=>'<button data-jump="'+key+'">'+group+'　/　'+name+'</button>')).join('')||'No matching tools';
+       };
+       $('find4').onclick=()=>{$('q4').value='';searchTools();$('go4').showModal();$('q4').focus()};
+       $('q4').oninput=searchTools;
+       document.addEventListener('keydown',e=>{
+         if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='k'){e.preventDefault();$('find4').click()}
+         if(e.target===$('q4')&&e.key==='Enter'){e.preventDefault();$('matches4').querySelector('button')?.click()}
+       });
+       document.addEventListener('click',e=>{
+         if(!e.target.closest('#tools'))$('tools').open=false;
+         if(!e.target.closest('#export4')||e.target.closest('#exports4'))$('export4').open=false;
+         const jump=e.target.closest('[data-jump]');
+         if(jump){$('go4').close();navigate(jump.dataset.jump)}
+         if(e.target.id==='sort4'){latency4=!latency4;render()}
+       });
+       document.addEventListener('change',e=>{if(e.target.id==='scope4'){scope4=e.target.value;mode='tokens';render()}});
        $('tray').insertAdjacentHTML('beforeend','<button class="side-btn" id="settings4">Settings</button>');
        $('settings4').onclick=()=>navigate('prefs');
-       for(let id of ['tabs','subtabs']) $(id).onclick=e=>{if(e.target.dataset.page)navigate(e.target.dataset.page)};
+       for(let id of ['tabs','subtabs']) $(id).onclick=e=>{const v=e.target.closest('[data-page]');if(v)navigate(v.dataset.page)};
        $('snap').onchange=async function(){
        const f=this.files[0];if(!f)return;this.value='';
        try{if(f.size>2048)throw Error();let s=JSON.parse(await f.text());
@@ -15913,12 +16022,89 @@ final class DashboardServer {
        const section=Object.keys(groups).find(k=>Object.hasOwn(groups[k],view))||'Overview';
        const button=(v,label,active)=>'<button data-page="'+v+'" class="'+(active?'picked':'')+'" aria-pressed="'+active+'">'+label+'</button>';
        $('tabs').innerHTML=Object.keys(groups).slice(0,4).map(k=>button(Object.keys(groups[k])[0],k,k===section)).join('');
+       const keepMenu=$('subtabs').dataset.view===view&&!!$('subtabs').querySelector('details[open]');
+       $('subtabs').dataset.view=view;
        $('subtabs').innerHTML=Object.entries(groups[section]).map(([v,label])=>button(v,label,v===view)).join('');
        $('pagetitle').textContent=section;
+       document.querySelector('.shell').classList.toggle('day',data.theme!=='litellm'&&data.theme!=='ember');
+       const paths=['M3 3h7v7H3zM14 3h7v7H14zM3 14h7v7H3zM14 14h7v7H14z','M2 12h5l3-9 4 18 3-9h5','M12 2l3 7 7 3-7 3-3 7-3-7-7-3 7-3z','M3 7h18v13H3zM4 7V4h14v3M21 12h-6v4h6'];
+       Array.from($('tabs').children).forEach((b,i)=>b.insertAdjacentHTML('afterbegin','<svg viewBox="0 0 24 24"><path d="'+paths[i]+'"/></svg>'));
+       const primary=['overview','recon','traffic','sessions','routing','modelcmp','intelligence','routingrec','budgets','runway','prefs','gateways','logos'];
+       const extra=Array.from($('subtabs').children).filter(b=>!primary.includes(b.dataset.page)&&b.dataset.page!==view);
+       if(extra.length){
+         extra.forEach(b=>b.remove());
+         $('subtabs').insertAdjacentHTML('beforeend','<details style="position:relative"><summary>•••</summary><div style="position:absolute;z-index:3;display:grid;min-width:155px;background:var(--panel);box-shadow:var(--shade);padding:10px;border-radius:12px">'+extra.map(b=>b.outerHTML).join('')+'</div></details>');
+       }
+       $('periods').style.display=section==='Settings'||section==='Budgets'||['traffic','timeline','meters','fleet','opscost','hardware'].includes(view)?'none':'';
+       if(keepMenu&&$('subtabs').querySelector('details'))$('subtabs').querySelector('details').open=true;
+       $('export4').style.display=section==='Overview'?'':'none';
+       $('status4').innerHTML=view==='traffic'?'<span style="color:var(--positive)">● '+(l.offline?'Offline':l.tokPerSec>0?'Streaming':'Idle')+'</span>':view==='budgets'?'<button class="link4" id="limit4">Edit limit</button>':'';
+       if($('limit4'))$('limit4').onclick=()=>postAPI('/api/prefs?tab=2');
        $('notice').textContent=section==='Live'&&l.fiveMinTokPerSec>0&&l.tokPerSec>3*l.fiveMinTokPerSec?'Spike detected  ·  '+(l.tokPerSec/l.fiveMinTokPerSec).toFixed(1)+'× the five-minute rate':'';
        const panel=(title,content)=>'<section class="vpanel"><h2>'+title+'</h2>'+content+'</section>';
        const table=(head,rows)=>rows.length?'<table><thead><tr>'+head.map(h=>'<th>'+h+'</th>').join('')+'</tr></thead><tbody>'+rows.map(row=>'<tr>'+row.map(c=>'<td>'+esc(String(c))+'</td>').join('')+'</tr>').join('')+'</tbody></table>':'<p>No records yet.</p>';
        const ins=data.insights||{},events=data.timeline||[],s=data.subscriptions||{};
+       const icon=n=>'<img alt="" src="'+esc(iconSrc(n))+'">';
+       const go=(key,label)=>'<button class="link4" data-jump="'+key+'">'+label+'</button>';
+       const drill=(k,n)=>' data-dk="'+k+'" data-dn="'+esc(n)+'"';
+       const line=(a,b)=>'<div class="line4"><span>'+a+'</span><span>'+b+'</span></div>';
+       const box=x=>'<section class="box4">'+x+'</section>';
+       const big=(k,v,n='')=>'<div><small>'+k+'</small><b>'+v+'</b><small>'+n+'</small></div>';
+       const track=p=>'<div class="track4"><i style="width:'+Math.min(100,Math.max(0,p))+'%"></i></div>';
+       const total=s.mtdTotalUSD??data.mtdAPISpendUSD??0,cap=s.monthlyCapUSD||0,kb=data.keyBudget||{};
+       const balance=(a,c)=>c?money(Math.abs(c-a))+(a>c?' over':' left'):'No limit set';
+       const gauge=(title,a,c)=>'<div style="margin:14px 0">'+line('<b>'+title+'</b>',c?'<b>'+Math.round(a/c*100)+'%</b>':'')+track(c?a/c*100:0)+line('<small>'+money(a)+(c?' of '+money(c):'')+'</small>','<b style="color:'+(c&&a>c?'var(--rose)':'var(--positive)')+'">'+balance(a,c)+'</b>')+'</div>';
+       const monthly=gauge('Monthly budget',total,cap);
+       const apps=r.apps||[],ops=data.operations||{},models=r.models||[];
+       const active=new Map();
+       const linked=new Set();
+       for(const a of data.openApps||[]){
+         if(!a.name||!(a.running||a.streaming||a.tokPerSec>0))continue;
+         active.set(a.name,a);
+         for(const alias of a.linked||[])linked.add(alias);
+       }
+       for(const a of data.liveApps||[])if(a.name&&a.tokPerSec>0&&!linked.has(a.name)&&!active.has(a.name))active.set(a.name,a);
+       const streams=[...active.values()].sort((a,b)=>(b.tokPerSec||0)-(a.tokPerSec||0));
+       const speed=a=>fmtRate(a.tokPerSec||0)+' tok/s';
+       const perApp=a=>{const source=apps.find(x=>x.name===a.name);return source?.route==='subscription'?'Subscription':source?.route==='local'?'Local log':a.perHour>0?money(a.perHour)+'/hr':''};
+       const none='<p class="fine4">Waiting for activity</p>';
+       if(view==='overview'){
+        const el=document.createElement('div');el.innerHTML=body;
+        const k=[...el.querySelectorAll('#kpis .kpi')],value=i=>esc(k[i].querySelector('.value').textContent),note=i=>esc(k[i].querySelector('.note').textContent);
+        const hero='<div class="hero4">'+big('●　Metered spend　/　'+period,value(1),note(1))+big('Tokens burned',value(0))+big('Direct API est.',value(2),savingsMeta(r).isPartial?note(2):'')+'<div class="clickable"'+drill('savings',period)+'><small>Est. savings ›</small><b style="color:'+(r.savings<0?'var(--rose)':'var(--positive)')+'">'+value(3)+'</b></div></div>';
+        const selected=scope4==='all'?chartBuckets(r):chartBuckets(r).map(x=>({...x,tokens:x[scope4+'Tokens']||0}));
+        const options=[['all','All sources'],['proxy','Gateway'],['local','Local records']].map(([key,label])=>'<option value="'+key+'" '+(key===scope4?'selected':'')+'>'+label+'</option>').join('');
+        const modes=(scope4==='all'?['tokens','spend','combined','localproxy']:['tokens']).map(m=>'<button class="'+(mode===m?'on':'')+'" data-m="'+m+'">'+({tokens:'Tokens',spend:'Spend',combined:'Both',localproxy:'Split'})[m]+'</button>').join('');
+        const usage=box(line('<h2>Usage</h2>','<select id="scope4" aria-label="Usage source">'+options+'</select>')+line('<small>'+fmtTok(scope4==='all'?r.tokens:r[scope4+'Tokens']||0)+' tokens</small>','<div id="modes" class="seg">'+modes+'</div>')+'<div id="chart">'+renderChartSVG(selected)+'</div>'+hourlyUnallocNote(r)+line(go('recon','Reconcile charges ›'),'<small>Source filter applies to chart only</small>'));
+        const limits=box(monthly+(kb.maxBudget?gauge('API · '+esc(kb.budgetDuration||'key'),kb.spend||0,kb.maxBudget):'')+(kb.teamMaxBudget?gauge('Team',kb.teamSpend||0,kb.teamMaxBudget):'')+go('runway','Check runway →'));
+        const rows=streams.slice(0,6).map(a=>'<button class="entry4"'+drill('app',a.name)+'>'+icon(a.name)+'<span>'+esc(a.name)+'</span><small>'+speed(a)+'</small>'+perApp(a)+'</button>').join('');
+        return hero+'<div class="grid4 wide4">'+usage+limits+'</div>'+box(line('<h2>Live sessions　<small>'+speed(l)+'</small></h2>',go('traffic','See traffic ↗'))+'<div class="grid4" style="margin:0;row-gap:0">'+(rows||none)+'</div>');
+       }
+       if(view==='traffic'){
+        const times=events.map(e=>e.firstMS).filter(Number.isFinite);
+        const header='<div class="hero4 live4">'+big('Output per second',speed(l))+big('Hourly rate',l.perHour>0?money(l.perHour)+'/hr':'—')+big('Active streams',streams.filter(a=>a.streaming||a.tokPerSec>0).length)+big('Mean first token',times.length?Math.round(times.reduce((a,b)=>a+b,0)/times.length)+' ms':'—')+'</div>';
+        const paths=streams.map(a=>{
+        const matches=n=>n===a.name||(a.linked||[]).includes(n);
+        const e=events.find(x=>matches(x.app)),source=apps.find(x=>matches(x.name));
+        const label=e?(e.localLog?'Local log':'Primary gateway'):source?.route==='subscription'?'Subscription':'Unverified';
+        return '<button class="node4"'+drill('app',a.name)+'>'+icon(a.name)+'<span>'+esc(a.name)+'<small>'+speed(a)+'</small></span></button><button class="node4 mid4" data-jump="routing">'+label+'</button>'+(e?.model?'<button class="node4"'+drill('model',e.model)+'>'+icon(e.model)+'<span>'+esc(e.model)+'<small>'+(e.spend==null?'Unpriced':money(e.spend)+' billed')+'</small></span></button>':'<div class="node4">No recent model</div>');
+        }).join('');
+        return header+box(line('<h2>Live paths</h2>','<small>Latest observed request per app</small>')+'<div class="paths4"><small>HARNESS</small><small>SOURCE</small><small>MODEL</small>'+paths+'</div>'+(paths?'':none))+'<div class="grid4">'+box(monthly)+box(line('<h2>Spike alerts</h2>',go('timeline',data.spikeEnabled===false?'Off':'View activity →'))+'<p class="fine4">'+esc(ins.warnings?.[0]||'Compare recent requests with your current burn rate.')+'</p>')+'</div>';
+       }
+       if(view==='modelcmp'){
+        const list=models.map(m=>({...m,lat:(ops.models||[]).find(x=>x.name===m.name)?.avgLatency,app:events.find(e=>e.model===m.name)?.app||''})).sort((a,b)=>latency4?(b.lat||0)-(a.lat||0):b.spend-a.spend);
+        const shown=list.filter(m=>(m.name+' '+m.app).toLowerCase().includes(modelQuery.toLowerCase()));
+        const sum=list.reduce((n,m)=>n+(m.spend||0),0);
+        const rows=shown.map(m=>'<button class="entry4"'+drill('model',m.name)+'>'+icon(m.name)+'<span>'+esc(m.name)+'<small>'+esc(m.app)+'</small></span><small>'+(m.lat?Math.round(m.lat)+' ms':'—')+'</small>'+esc(fmtSpendPlain(m.spend,inferCostSource(m,{kind:'model',name:m.name}),m.tokens))+'</button>').join('');
+        const shares=shown.map(m=>{let p=sum?100*m.spend/sum:0;return line(esc(m.name),'<b>'+p.toFixed(1)+'%</b>')+track(p)}).join('');
+        return '<div class="grid4">'+box(line('<h2>Models</h2>','<button class="link4" id="sort4">'+(latency4?'Latency ↓':'Spend ↓')+'</button>')+'<input class="search" id="modelsearch" style="width:100%" placeholder="Search app or model" value="'+esc(modelQuery)+'">'+(rows||'<p>No matching models</p>'))+box('<h2 style="margin-bottom:20px">Spend by model</h2>'+shares)+'</div><details><summary class="btn">Detailed model statistics</summary>'+body+'</details>';
+       }
+       if(view==='budgets'){
+        const pct=cap?Math.min(100,total/cap*100):0;
+        const ring='<div class="ring4" style="background:conic-gradient(var(--accent4) '+pct+'%,var(--line) 0)"><div><small>Monthly total</small><strong>'+money(total)+'</strong><small>'+(cap?'of '+money(cap):'No limit')+'</small></div></div>';
+        const plans=(s.items||[]).map(x=>'<div class="entry4">'+icon(x.name)+'<span>'+esc(x.name)+' <small>'+esc(x.tier||'')+'</small></span>'+money(x.monthlyUSD)+'/mo</div>').join('');
+        return box('<div class="pair4" style="gap:6%">'+ring+'<div style="flex:1"><h2>'+balance(total,cap)+'</h2><p class="fine4">Plan fees plus month-to-date API charges</p>'+line('Subscriptions',money(s.monthlySubsUSD||0))+'<hr style="border:0;border-top:1px solid var(--line);margin:15px 0">'+line('Metered API',money(s.mtdAPISpendUSD??data.mtdAPISpendUSD??0))+'</div></div>')+box(line('<h2>Month-end forecast</h2>','<b>'+ (Number.isFinite(ins.forecast)?money(ins.forecast):'—')+'</b>')+'<small>Plan fees plus projected API charges</small>')+box(line('<h2>Subscriptions</h2>','<button class="link4" id="addplanbtn">+ Add plan</button>')+plans+go('plans','Review plans →'));
+       }
        const meterTable=rows=>table(['Project','Application','Model','Tokens','tok/s','Billed','API equiv.'],rows.map(m=>[m.project,m.app,m.model,fmtTok(m.tokens),m.speed.toFixed(1),m.billed==null?'—':money(m.billed),m.equivalent==null?'—':money(m.equivalent)]));
        if(view==='meters')return panel('Custom sources',meterTable(data.meters||[])+'<p>Latest meters-v4.json snapshot · separate from ledger totals to avoid double counting. API equivalents use configured rates per million tokens.</p>');
        if(view==='projects'){
@@ -16315,6 +16501,7 @@ extension AppDelegate {
         var payload: [String: Any] = [
             "iconRevision": AppIconLibrary.shared.revision,
             "iconCatalog": iconCatalog,
+            "privacy": Privacy.enabled,
             "notchIsland": Config.defaults.bool(forKey: Config.notchKey),
             "theme": TB.theme.rawValue,
             "live": live,
@@ -16433,12 +16620,15 @@ extension AppDelegate {
                 return row
             }
         }
+        payload["spikeEnabled"] = Config.defaults.object(forKey: Config.spikeAlertsKey) == nil || Config.defaults.bool(forKey: Config.spikeAlertsKey)
         let v4Scope = Config.ProxyScope.stored == .mine ? LiteLLMSource.activeScopeKey : nil
         let recent = ledger.recentEvents(gateway: "primary", scopeKey: v4Scope, includeLocal: true, limit: 120)
         payload["timeline"] = recent.map { e -> [String:Any] in
             var item: [String:Any] = ["at":e.start.timeIntervalSince1970,"app":Privacy.label(.app,e.source),
                 "model":Privacy.label(.model,e.model),"tokens":e.total,"localLog":e.gateway == "local",
                 "seconds":max(0,e.end.timeIntervalSince(e.start)), "output":e.completion]
+            let first = e.genStart.timeIntervalSince(e.start)
+            if first > 0 && first < 120 { item["firstMS"] = first * 1000 }
             if let billed = e.spend { item["spend"] = billed }
             return item
         }
@@ -17572,6 +17762,7 @@ struct IslandState: Equatable {
 final class DashboardWindowController: NSObject, NSWindowDelegate, WKNavigationDelegate {
     private var window: NSWindow?
     private var webView: WKWebView?
+    var onExportJSON: (() -> Void)?
     var onExportCSV: (() -> Void)?
     /// User closed the window (red X / ⌘W). Programmatic `close()` bypasses the delegate
     /// on purpose: callers that tear the dashboard down already restore the other
@@ -17633,12 +17824,18 @@ final class DashboardWindowController: NSObject, NSWindowDelegate, WKNavigationD
                   let bytes = Data(base64Encoded: encoded), let ext = url.host, ["json","png"].contains(ext) else { return }
             DispatchQueue.main.async {
                 let panel = NSSavePanel()
+                panel.allowedContentTypes = ext == "json" ? [.json] : [.png]
                 panel.nameFieldStringValue = "TokenBurn." + ext
                 if panel.runModal() == .OK, let target = panel.url {
                     do { try bytes.write(to:target, options:.atomic) }
                     catch { NSApplication.shared.presentError(error) }
                 }
             }
+            return
+        }
+        if navigationAction.request.url?.path == "/api/export.json" {
+            decisionHandler(.cancel)
+            DispatchQueue.main.async { [weak self] in self?.onExportJSON?() }
             return
         }
         if navigationAction.request.url?.path == "/api/export.csv" {
@@ -17766,20 +17963,21 @@ final class NotchIslandView: NSView {
         guard expanded else { return [] }
         let g = Self.glowPad
         let r = bounds.insetBy(dx: g, dy: g)
-        let y = r.maxY - 34
-        let labels = [("alerts", "Spike Alerts"), ("prefs", "Prefs…")]
+        let y = r.maxY - 42
+        let labels = [("alerts", "Spike Alerts"), ("prefs", "Settings")]
         var out: [(String, NSRect)] = []
         var x: CGFloat = r.minX + 14
         let gap: CGFloat = 6
         let w = (r.width - 28 - gap * CGFloat(labels.count - 1)) / CGFloat(labels.count)
         for (id, _) in labels {
-            out.append((id, NSRect(x: x, y: y, width: w, height: 22)))
+            out.append((id, NSRect(x: x, y: y, width: w, height: 30)))
             x += w + gap
         }
         return out
     }
 
     private var downScreenPt: NSPoint = .zero
+    private var trackingPress = false
     private var downWinOrigin: NSPoint = .zero
     override func rightMouseDown(with event: NSEvent) {
         let menu = NSMenu()
@@ -17802,9 +18000,10 @@ final class NotchIslandView: NSView {
         let pt = convert(event.locationInWindow, from: nil)
         let g = Self.glowPad
         let r = bounds.insetBy(dx: g, dy: g)
-        let inTop = NSRect(x: r.minX, y: r.minY, width: r.width, height: 38).contains(pt)
+        let inTop = r.insetBy(dx:0,dy:expanded ? 0 : -6).contains(pt)
         let inDrawer = expanded && r.height > 45 && NSRect(x: r.minX, y: r.minY + 45, width: r.width, height: r.height - 45).contains(pt)
-        guard inTop || inDrawer else { return }
+        trackingPress = inTop || inDrawer
+        guard trackingPress else { return }
         downScreenPt = NSEvent.mouseLocation
         downWinOrigin = window?.frame.origin ?? .zero
         didDrag = false
@@ -17812,6 +18011,7 @@ final class NotchIslandView: NSView {
 
     override func mouseDragged(with event: NSEvent) {
         let cur = NSEvent.mouseLocation
+        guard trackingPress else { return }
         let dx = cur.x - downScreenPt.x
         let dy = cur.y - downScreenPt.y
         if !didDrag && hypot(dx, dy) > 4 {
@@ -17825,12 +18025,15 @@ final class NotchIslandView: NSView {
     override func mouseUp(with event: NSEvent) {
         if didDrag {
             didDrag = false
+            trackingPress = false
             onDragEnded?()
             return
         }
         let pt = convert(event.locationInWindow, from: nil)
         let rects = actionRects()
-        if pt.y <= Self.glowPad + 38 {
+        guard trackingPress else { return }
+        trackingPress = false
+        if !expanded || pt.y <= Self.glowPad + 46 {
             if rects[0].contains(pt) { onClick?(); return }
             if rects[1].contains(pt) { onPopover?(); return }
             if rects[2].contains(pt) { onHide?(); return }
@@ -17846,7 +18049,7 @@ final class NotchIslandView: NSView {
 
     static let glowPad: CGFloat = 14
     static func size(expanded: Bool, notchWidth: CGFloat, topInset: CGFloat, appCount: Int = 4) -> NSSize {
-        let h = expanded ? CGFloat(44 + min(max(appCount, 1), 6) * 34 + 54) : 38
+        let h = expanded ? CGFloat(56 + min(max(appCount, 1), 6) * 46 + 48) : 38
         return NSSize(width: 460 + glowPad * 2, height: h + glowPad * 2)
     }
 
@@ -17863,8 +18066,8 @@ final class NotchIslandView: NSView {
         let base: NSColor = TB.isLiteLLM
             ? (isLight ? NSColor.white : (TB.theme == .litellm ? TB.hex(0x101219) : TB.hex(0x1a1311)))
             : TB.panel
-        let topRect = NSRect(x: r.minX, y: r.minY, width: r.width, height: 38)
-        let topCorner: CGFloat = 19
+        let topRect = expanded ? r : r.insetBy(dx:0,dy:-6)
+        let topCorner: CGFloat = expanded ? 26 : 25
         let topPath = NSBezierPath(roundedRect: topRect, xRadius: topCorner, yRadius: topCorner)
         let edge = TB.accentText.withAlphaComponent(active ? 0.65 : 0.28)
 
@@ -17911,33 +18114,18 @@ final class NotchIslandView: NSView {
         halo.lineWidth = 1
         halo.stroke()
 
-        // Detached floating drawer card when expanded (7pt transparent gap)
-        if expanded && r.height > 45 {
-            let drawerRect = NSRect(x: r.minX, y: r.minY + 45, width: r.width, height: r.height - 45)
-            let drawerPath = NSBezierPath(roundedRect: drawerRect, xRadius: 18, yRadius: 18)
-            NSGraphicsContext.saveGraphicsState()
-            let dShadow = NSShadow()
-            dShadow.shadowColor = TB.hex(0x0a0f32, isLight ? 0.22 : 0.48)
-            dShadow.shadowBlurRadius = 12
-            dShadow.shadowOffset = NSSize(width: 0, height: -3)
-            dShadow.set()
-            base.withAlphaComponent(TB.reduceTransparency || TB.highContrast ? 1 : 0.98).setFill()
-            drawerPath.fill()
-            NSGraphicsContext.restoreGraphicsState()
-            TB.line.setStroke()
-            drawerPath.lineWidth = 1
-            drawerPath.stroke()
+        if expanded {
+            TB.line.setFill()
+            NSRect(x:r.minX+18,y:r.minY+46,width:r.width-36,height:1).fill()
         }
         let cy = r.minY + 19
         let ink = TB.ink
         let muted = TB.muted
-        let orbColor = state.streaming ? TB.emerald : TB.accentText
-        let orbRect = NSRect(x: r.minX + 14, y: cy - 4, width: 8, height: 8)
-        orbColor.withAlphaComponent(0.35).setFill()
-        NSBezierPath(ovalIn: orbRect.insetBy(dx: -2.5, dy: -2.5)).fill()
-        orbColor.setFill()
-        NSBezierPath(ovalIn: orbRect).fill()
-
+        if let bolt = BoltView.glassBolt {
+            bolt.draw(in:NSRect(x:r.minX+9,y:cy-13,width:26,height:26),from:.zero,operation:.sourceOver,fraction:1,respectFlipped:true,hints:nil)
+        } else {
+            attr("⚡︎",16,TB.accentText,.bold).draw(at:NSPoint(x:r.minX+12,y:cy-10))
+        }
         // Left: live metric + mini-sparkline + todaySpend + subtle peek
         // Reserve action targets, sparkline and at least one full badge first.
         let rects = actionRects()
@@ -17950,11 +18138,12 @@ final class NotchIslandView: NSView {
         }
         let metricMode = Config.defaults.integer(forKey:"islandMetric")
         let rate = metricMode == 1 ? state.speed : metricMode == 2 ? (state.todaySpend.isEmpty ? "Today —" : "Today " + state.todaySpend) : metricMode == 3 ? "\(state.apps.filter { $0.streaming }.count) streaming" : state.speed + (state.cost.isEmpty ? "" : " · " + state.cost)
-        let origin = r.minX + 28
+        let origin = r.minX + 37
         let limit = divX - origin - 55 - (badges.isEmpty ? 0 : 56)
-        let withDaily = rate + " (" + state.todaySpend + ")"
-        let dailyFits = metricMode == 0 && !state.todaySpend.isEmpty && attr(withDaily, 12, ink, .semibold, mono: true).size().width <= limit
-        let metric = attr(dailyFits ? withDaily : rate, 12, ink, .semibold, mono: true)
+        let displayRate = rate.replacingOccurrences(of: "⚡︎", with: "").replacingOccurrences(of:"⚡",with:"").trimmingCharacters(in:.whitespaces)
+        let withDaily = displayRate + " (" + state.todaySpend + ")"
+        let dailyFits = metricMode == 0 && !state.todaySpend.isEmpty && attr(withDaily, 14, ink, .semibold, mono: true).size().width <= limit
+        let metric = attr(dailyFits ? withDaily : displayRate, 14, ink, .semibold, mono: true)
         let scale = min(1, limit / max(metric.size().width, 1))
         NSGraphicsContext.saveGraphicsState()
         let tr = NSAffineTransform()
@@ -17967,13 +18156,13 @@ final class NotchIslandView: NSView {
         let bars = state.sparkline
         if !bars.isEmpty {
             let maxV = max(bars.max() ?? 1, 1)
-            let bw: CGFloat = 2.2, gap: CGFloat = 1.2, maxH: CGFloat = 13
+            let bw: CGFloat = 2.8, gap: CGFloat = 1.6, maxH: CGFloat = 22
             for (bi, v) in bars.suffix(12).enumerated() {
                 let bh = max(2.5, CGFloat(v / maxV) * maxH)
                 let bx = curX + CGFloat(bi) * (bw + gap)
-                let by = cy + maxH / 2 - bh
+                let by = cy - bh / 2
                 let alpha: CGFloat = bi == bars.suffix(12).count - 1 ? 1.0 : 0.45 + 0.45 * CGFloat(bi) / 12.0
-                orbColor.withAlphaComponent(alpha).setFill()
+                TB.accentText.withAlphaComponent(alpha).setFill()
                 NSBezierPath(roundedRect: NSRect(x: bx, y: by, width: bw, height: bh), xRadius: 1, yRadius: 1).fill()
             }
             curX += CGFloat(min(bars.count, 12)) * (bw + gap) + 6
@@ -18031,7 +18220,7 @@ final class NotchIslandView: NSView {
         div.lineWidth = 1; div.stroke()
 
         // Right: 3 icon-only quick actions (Dashboard, Popover, Dock/Hide)
-        let icons = ["arrow.up.left.and.arrow.down.right", "rectangle.expand.vertical", "menubar.dock.rectangle"]
+        let icons = ["arrow.up.right", "rectangle.expand.vertical", "menubar.dock.rectangle"]
         for (i, box) in rects.enumerated() {
             if hoveredAction == i {
                 (isLight ? NSColor.black.withAlphaComponent(0.08) : NSColor.white.withAlphaComponent(0.12)).setFill()
@@ -18047,13 +18236,13 @@ final class NotchIslandView: NSView {
         }
         guard expanded else { return }
 
-        // Active apps list inside detached drawerRect (starts at r.minY + 45)
-        var ry: CGFloat = r.minY + 52
+        // App rows share the top surface and its focus ring.
+        var ry: CGFloat = r.minY + 56
         for row in state.apps.prefix(6) {
             badge(row, x: r.minX + 14, y: ry + 14)
-            let dt = attr(row.detail, 11, row.streaming ? TB.accentText : muted, .medium, mono: true)
+            let dt = attr(row.detail, 13, row.streaming ? TB.accentText : muted, .medium, mono: true)
             let dw = min(210, ceil(dt.size().width))
-            let nm = attr(row.name, 12, ink, .semibold)
+            let nm = attr(row.name, 14, ink, .semibold)
             let opts: NSString.DrawingOptions = [.usesLineFragmentOrigin, .truncatesLastVisibleLine]
             let trend = row.streaming && row.samples.count > 1 && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
             if trend {
@@ -18070,18 +18259,20 @@ final class NotchIslandView: NSView {
             }
             nm.draw(with: NSRect(x: r.minX + 52, y: ry + 6, width: r.width - 80 - dw - (trend ? 64 : 0), height: 17), options: opts)
             dt.draw(with: NSRect(x: r.maxX - 16 - dw, y: ry + 7, width: dw, height: 16), options: opts)
-            ry += 34
+            TB.line.setFill()
+            NSRect(x:r.minX+18,y:ry+36,width:r.width-36,height:0.7).fill()
+            ry += 46
         }
         let alertsOn = Config.defaults.object(forKey: Config.spikeAlertsKey) == nil || Config.defaults.bool(forKey: Config.spikeAlertsKey)
         let labels = [("alerts", alertsOn ? "Spike Alerts ✓" : "Spike Alerts"),
-                      ("prefs", "Prefs…")]
+                      ("prefs", "Settings")]
         for (idx, item) in drawerActionRects().enumerated() {
             let box = item.rect
-            (isLight ? NSColor.black.withAlphaComponent(0.05) : NSColor.white.withAlphaComponent(0.08)).setFill()
+            (isLight ? TB.accentText.withAlphaComponent(0.055) : NSColor.white.withAlphaComponent(0.08)).setFill()
             NSBezierPath(roundedRect: box, xRadius: 7, yRadius: 7).fill()
             (isLight ? NSColor.black.withAlphaComponent(0.10) : NSColor.white.withAlphaComponent(0.12)).setStroke()
             NSBezierPath(roundedRect: box, xRadius: 7, yRadius: 7).stroke()
-            let t = attr(labels[idx].1, 10, ink, .medium)
+            let t = attr(labels[idx].1, 12, TB.accentText, .semibold)
             t.draw(at: NSPoint(x: box.midX - t.size().width / 2, y: box.midY - t.size().height / 2))
         }
     }

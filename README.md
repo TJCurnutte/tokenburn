@@ -12,7 +12,7 @@
 
 [![macOS](https://img.shields.io/badge/macOS-13%2B%20Universal-black?logo=apple&logoColor=white)](https://tokenburn.neural-forge.io)
 [![Swift](https://img.shields.io/badge/Swift-5-orange?logo=swift&logoColor=white)](/main.swift)
-[![Version](https://img.shields.io/badge/version-4.0.0-blue)](https://tokenburn.neural-forge.io)
+[![Version](https://img.shields.io/badge/version-4.0.1-blue)](https://tokenburn.neural-forge.io)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](/LICENSE)
 [![Download](https://img.shields.io/badge/download-zip-success)](https://github.com/TJCurnutte/tokenburn/releases/latest/download/TokenBurn.zip)
 [![Stars](https://img.shields.io/github/stars/TJCurnutte/tokenburn?style=social)](https://github.com/TJCurnutte/tokenburn/stargazers)
@@ -20,7 +20,7 @@
 
 ⭐ If TokenBurn saves you from a surprise invoice, **[star the repo](https://github.com/TJCurnutte/tokenburn)** — it genuinely helps others find it.
 
-<img src="docs/island-showcase.png" width="520" alt="TokenBurn Floating Dynamic Island expanded drawer: live 412 tok/s and $0.11/hr header, 12-bar sparkline, pulsing active harness logos, per-harness token rates, Spike Alerts toggle, and Prefs button">
+<img src="docs/island-showcase.png" width="520" alt="TokenBurn Dynamic Island with a glass bolt, live rates, connected app rows, spike alerts and settings">
 
 <p>
   <img src="docs/app-menu.png" width="410" alt="TokenBurn popover in Ember theme: 1W interactive CoreGraphics trace, /key/info virtual-key budget bar, Open & live apps, Top models, and 5-icon footer (Expand Dashboard, Copy, Dynamic Island, Prefs, and ⋯ menu)">
@@ -54,7 +54,7 @@ Click the menu bar pill → **Prefs… (`⌘,`) → Theme → LiteLLM Dark** (or
 - **`Mine / All` proxy scope:** On shared team proxies, switch **Prefs… → Proxy Scope → Mine only** to filter `/spend/logs/ui` and `/user/daily/activity` to your own `user_id` resolved from `/key/info`.
 
 <div align="center">
-<img src="docs/dashboard.png" width="840" alt="TokenBurn Native Expanded App (⌘D): comparing $13.66 actual LiteLLM proxy spend against $775.71 Direct API estimate ($762.05 estimated savings) across daily curves, open applications, and models">
+<img src="docs/dashboard.png" width="840" alt="TokenBurn Studio overview with sample spend, estimated savings, usage, budgets and live sessions">
 </div>
 
 ## 🔥 The Menu Bar Pill

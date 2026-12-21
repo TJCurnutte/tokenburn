@@ -145,6 +145,22 @@ final class E2ERunner: NSObject, WKNavigationDelegate {
             window.onerror = function(m) { errs.push(String(m)); };
             var tabs = ['overview', 'sessions', 'budgets', 'intelligence', 'gateways', 'routing', 'logos', 'prefs'];
             var logocount = 0;
+            function selectStudio(selector, expected) {
+                var button = document.querySelector(selector);
+                if (!button || !button.getClientRects().length) throw new Error('Missing visible control '+selector);
+                button.click();
+                if (!document.querySelector(expected)) throw new Error('Studio render failed '+expected);
+            }
+            selectStudio('#tabs [data-page="traffic"]', '.paths4');
+            selectStudio('#tabs [data-page="modelcmp"]', '#sort4');
+            selectStudio('#tabs [data-page="budgets"]', '.ring4');
+            selectStudio('#tabs [data-page="overview"]', '#scope4');
+            selectStudio('#subtabs summary', '#subtabs details[open]');
+            selectStudio('#subtabs [data-page="share"]', '#graphic');
+            if (!document.querySelector('#save4').href.includes('image/png')) throw new Error('Missing PNG export');
+            selectStudio('#find4', '#go4[open]');
+            selectStudio('#matches4 [data-jump="overview"]', '.hero4');
+            if (document.querySelector('#go4[open]')) throw new Error('Palette failed to close');
             tabs.forEach(function(t) {
                 var b = document.querySelector('[data-v="' + t + '"]');
                 if (!b) throw new Error('Missing nav ' + t);

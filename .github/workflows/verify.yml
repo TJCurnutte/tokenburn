@@ -72,28 +72,25 @@ jobs:
           TAG="${GITHUB_REF_NAME}"
           VER="${TAG#v}"
           REL_TITLE="$(python3 scripts/release-notes.py "$VER" --title)"
-          if gh release view "$TAG" --json assets -q '.assets[].name' 2>/dev/null | grep -qx 'TokenBurn.zip'; then
-            echo "Release $TAG already contains pre-verified TokenBurn.zip; preserving SHA-256 parity with Homebrew tap and site."
-            SHA="$(gh release download "$TAG" -p 'TokenBurn.zip.sha256' -O - 2>/dev/null | awk '{print $1}' || true)"
-            if [ -n "$SHA" ]; then
-              python3 scripts/release-notes.py "$VER" --sha "$SHA" > /tmp/release-notes.md
-            else
-              python3 scripts/release-notes.py "$VER" > /tmp/release-notes.md
-            fi
-            gh release edit "$TAG" --title "$REL_TITLE" --notes-file /tmp/release-notes.md
+          # Ship the exact archive checked by release-verify, including on retry.
+          test "$VER" = "$(python3 -c 'import json;print(json.load(open("site/downloads/version.json"))["version"])')"
+          SHA="$(awk '{print $1}' site/downloads/TokenBurn.zip.sha256)"
+          python3 scripts/release-notes.py "$VER" --sha "$SHA" > /tmp/release-notes.md
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            CHECK_DIR="$(mktemp -d)"
+            gh release download "$TAG" --dir "$CHECK_DIR" -p TokenBurn.zip -p TokenBurn.zip.sha256 -p version.json
+            for file in TokenBurn.zip TokenBurn.zip.sha256 version.json; do
+              cmp "site/downloads/$file" "$CHECK_DIR/$file"
+            done
           else
-            mkdir -p /tmp/tb-ci-out
-            TOKENBURN_APP_OUT=/tmp/tb-ci-out/TokenBurn.app ./build.sh --package-only
-            SHA="$(awk '{print $1}' site/downloads/TokenBurn.zip.sha256)"
-            python3 scripts/release-notes.py "$VER" --sha "$SHA" > /tmp/release-notes.md
-            if gh release view "$TAG" >/dev/null 2>&1; then
-              gh release upload "$TAG" site/downloads/TokenBurn.zip site/downloads/TokenBurn.zip.sha256 site/downloads/version.json --clobber
-              gh release edit "$TAG" --title "$REL_TITLE" --notes-file /tmp/release-notes.md
-            else
-              gh release create "$TAG" site/downloads/TokenBurn.zip site/downloads/TokenBurn.zip.sha256 site/downloads/version.json \
-                --title "$REL_TITLE" --notes-file /tmp/release-notes.md
-            fi
+            gh release create "$TAG" --verify-tag site/downloads/TokenBurn.zip site/downloads/TokenBurn.zip.sha256 site/downloads/version.json --title "$REL_TITLE" --notes-file /tmp/release-notes.md
           fi
+          # Never roll back the site or tap on a retry of an older tag.
+          if [ "$(gh release view --json tagName -q .tagName)" != "$TAG" ]; then
+            echo "Skipping downstream publication for a non-current release."
+            exit 0
+          fi
+          echo "CURRENT_RELEASE=yes" >> "$GITHUB_ENV"
           if [ -n "$HOMEBREW_TAP_TOKEN" ]; then
             git clone "https://x-access-token:${HOMEBREW_TAP_TOKEN}@github.com/TJCurnutte/homebrew-tap.git" /tmp/homebrew-tap
             HOMEBREW_TAP_DIR=/tmp/homebrew-tap ./scripts/sync-homebrew-tap.sh
@@ -108,7 +105,7 @@ jobs:
           fi
 
       - name: Deploy site to Vercel on tag push (when VERCEL_TOKEN is configured)
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: env.CURRENT_RELEASE == 'yes'
         env:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
           VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}

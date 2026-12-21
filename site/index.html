@@ -28,7 +28,7 @@
 <meta name="twitter:image" content="https://tokenburn.neural-forge.io/og.png?v=4">
 <meta name="twitter:image:alt" content="TokenBurn macOS Dynamic Island and LiteLLM token usage monitor">
 <script type="application/ld+json">
-{"@context":"https://schema.org","@graph":[{"@type":"SoftwareApplication","name":"TokenBurn","operatingSystem":"macOS 13 or later","softwareRequirements":"macOS 13.0 or later (Apple silicon & Intel)","applicationCategory":"UtilitiesApplication","applicationSubCategory":"DeveloperTools","softwareVersion":"4.0.0","dateModified":"2026-12-21","isAccessibleForFree":true,"license":"https://opensource.org/licenses/MIT","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"downloadUrl":"https://github.com/TJCurnutte/tokenburn/releases/latest/download/TokenBurn.zip","codeRepository":"https://github.com/TJCurnutte/tokenburn","screenshot":"https://tokenburn.neural-forge.io/dashboard.png","author":{"@type":"Person","name":"Travis Curnutte","url":"https://traviscurnutte.io"},"featureList":["Floating Dynamic Island with pulsing active-harness badges","Menu bar pill with live output tok/s and tier-colored $/hr","1D / 1W / 1M / 1Y Interactive usage traces","LiteLLM /key/info virtual-key budget burn-down and RPM/TPM headroom","Cache-aware Direct API cost comparison dashboard (127.0.0.1:48321)","Zero telemetry, MIT open source, single Swift file"]},{"@type":"WebSite","name":"TokenBurn","url":"https://tokenburn.neural-forge.io/"},{"@type":"FAQPage","mainEntity":[{"@type":"Question","name":"What is TokenBurn?","acceptedAnswer":{"@type":"Answer","text":"TokenBurn is a free, MIT-licensed native macOS app that displays live LiteLLM proxy and local AI harness token usage (tok/s and $/hr) across a Floating Dynamic Island, Menu Bar Pill, and Expanded Cost Dashboard."}},{"@type":"Question","name":"How do I install TokenBurn without macOS Gatekeeper warnings?","acceptedAnswer":{"@type":"Answer","text":"Install via Homebrew (brew install --cask TJCurnutte/tap/tokenburn) or curl (curl -fsSL https://tokenburn.neural-forge.io/install.sh | sh). Both verify the SHA-256 checksum from GitHub Releases and clear quarantine automatically."}},{"@type":"Question","name":"How do I monitor LiteLLM token usage on macOS?","acceptedAnswer":{"@type":"Answer","text":"Open TokenBurn Preferences (Cmd+,), enter your LiteLLM proxy URL and sk-... API key (or let TokenBurn auto-discover them from .env), and click Save."}},{"@type":"Question","name":"Does TokenBurn collect my data?","acceptedAnswer":{"@type":"Answer","text":"No. TokenBurn sends zero telemetry or analytics. Optional sharing writes monthly totals to a synced folder. Requests go to your configured LiteLLM proxies plus a SHA-256-verified GitHub Releases version.json update check."}},{"@type":"Question","name":"How does TokenBurn compare LiteLLM spend vs Direct API cost?","acceptedAnswer":{"@type":"Answer","text":"The Expanded App (Cmd+D) compares actual LiteLLM proxy spend against cache-aware Direct API retail estimates across daily curves, applications, and models."}}]}]}
+{"@context":"https://schema.org","@graph":[{"@type":"SoftwareApplication","name":"TokenBurn","operatingSystem":"macOS 13 or later","softwareRequirements":"macOS 13.0 or later (Apple silicon & Intel)","applicationCategory":"UtilitiesApplication","applicationSubCategory":"DeveloperTools","softwareVersion":"4.0.1","dateModified":"2026-12-21","isAccessibleForFree":true,"license":"https://opensource.org/licenses/MIT","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"downloadUrl":"https://github.com/TJCurnutte/tokenburn/releases/latest/download/TokenBurn.zip","codeRepository":"https://github.com/TJCurnutte/tokenburn","screenshot":"https://tokenburn.neural-forge.io/dashboard.png","author":{"@type":"Person","name":"Travis Curnutte","url":"https://traviscurnutte.io"},"featureList":["Floating Dynamic Island with pulsing active-harness badges","Menu bar pill with live output tok/s and tier-colored $/hr","1D / 1W / 1M / 1Y Interactive usage traces","LiteLLM /key/info virtual-key budget burn-down and RPM/TPM headroom","Cache-aware Direct API cost comparison dashboard (127.0.0.1:48321)","Zero telemetry, MIT open source, single Swift file"]},{"@type":"WebSite","name":"TokenBurn","url":"https://tokenburn.neural-forge.io/"},{"@type":"FAQPage","mainEntity":[{"@type":"Question","name":"What is TokenBurn?","acceptedAnswer":{"@type":"Answer","text":"TokenBurn is a free, MIT-licensed native macOS app that displays live LiteLLM proxy and local AI harness token usage (tok/s and $/hr) across a Floating Dynamic Island, Menu Bar Pill, and Expanded Cost Dashboard."}},{"@type":"Question","name":"How do I install TokenBurn without macOS Gatekeeper warnings?","acceptedAnswer":{"@type":"Answer","text":"Install via Homebrew (brew install --cask TJCurnutte/tap/tokenburn) or curl (curl -fsSL https://tokenburn.neural-forge.io/install.sh | sh). Both verify the SHA-256 checksum from GitHub Releases and clear quarantine automatically."}},{"@type":"Question","name":"How do I monitor LiteLLM token usage on macOS?","acceptedAnswer":{"@type":"Answer","text":"Open TokenBurn Preferences (Cmd+,), enter your LiteLLM proxy URL and sk-... API key (or let TokenBurn auto-discover them from .env), and click Save."}},{"@type":"Question","name":"Does TokenBurn collect my data?","acceptedAnswer":{"@type":"Answer","text":"No. TokenBurn sends zero telemetry or analytics. Optional sharing writes monthly totals to a synced folder. Requests go to your configured LiteLLM proxies plus a SHA-256-verified GitHub Releases version.json update check."}},{"@type":"Question","name":"How does TokenBurn compare LiteLLM spend vs Direct API cost?","acceptedAnswer":{"@type":"Answer","text":"The Expanded App (Cmd+D) compares actual LiteLLM proxy spend against cache-aware Direct API retail estimates across daily curves, applications, and models."}}]}]}
 </script>
 <style>
 *{box-sizing:border-box}
@@ -175,7 +175,7 @@ intro.onanimationend=e=>{if(e.animationName==='fade')intro.hidden=true};
 if(new URLSearchParams(location.search).get('skipIntro')!=='1')replay();
 </script>
 <header class="wrap">
-<div class="brand"><img src="tokenburn-glass.png" width="32" height="32" alt="">TokenBurn <span>v4.0.0</span></div>
+<div class="brand"><img src="tokenburn-glass.png" width="32" height="32" alt="">TokenBurn <span>v4.0.1</span></div>
 <button id="replay"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 10a8.5 8.5 0 1 1 1 7M4 3v7h7"/></svg>Replay intro</button>
 </header>
 <main>
@@ -239,7 +239,7 @@ if(new URLSearchParams(location.search).get('skipIntro')!=='1')replay();
 </section>
 <section class="wrap cost" id="cost">
 <h2>True proxy &amp; API cost</h2>
-<p>Compare LiteLLM spend with a cache-aware Direct API estimate. Try Insights &amp; subscriptions below.</p>
+<p>Compare recorded spend with a cache-aware Direct API estimate. Explore the dashboard with sample data.</p>
 <iframe id="hands-on" loading="lazy" title="Interactive TokenBurn dashboard with sample data"></iframe>
 <a href="dashboard.png" style="display:inline-block;margin-top:24px">View full-size dashboard ↗</a>
 </section>
@@ -259,9 +259,9 @@ if(new URLSearchParams(location.search).get('skipIntro')!=='1')replay();
 <li>Optional: press <code>⌘,</code> to add or override a LiteLLM URL + <code>sk-...</code> key.</li>
 </ol>
 <details><summary>Manual .zip &amp; SHA-256</summary>
-<p>Version 4.0.0 is not notarized. Terminal install clears quarantine automatically; for a browser <code>.zip</code> download, allow TokenBurn in <strong>System Settings → Privacy &amp; Security → Open Anyway</strong> or run:</p>
+<p>Version 4.0.1 is not notarized. Terminal install clears quarantine automatically; for a browser <code>.zip</code> download, allow TokenBurn in <strong>System Settings → Privacy &amp; Security → Open Anyway</strong> or run:</p>
 <code>xattr -dr com.apple.quarantine /Applications/TokenBurn.app</code>
-<code id="sha-line">351d951e9aef3da7e851cabf4febad96fbff37e44bbffb77c71ec424dad15d3c</code>
+<code id="sha-line">fed12d674ffff99b525ff517569a889f512f2c2e792067d0549e8fb280fc12a5</code>
 </details></div>
 </section>
 <section class="wrap star" aria-label="Star on GitHub">
@@ -359,7 +359,7 @@ buttons.forEach((button,index)=>button.onclick=()=>{
 });
 </script>
 <script type="text/plain" id="dashboard-source"><!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-tb-privacy="0">
 <head>
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
@@ -367,9 +367,9 @@ buttons.forEach((button,index)=>button.onclick=()=>{
 <style>
 :root {
   --bg:#09090b; --canvas:#09090b; --panel:#111114; --panel2:#16161a; --rail:#16161a;
-  --line:rgba(255,255,255,0.09); --ink:#f4f4f5; --muted:#475569;
-  --amber:#0117be; --amber-dim:#b97e2b; --emerald:#0284c7; --rose:#fb7185;
-  --from:#ff9128; --to:#ffce70; --ring:#0117be28; --select:#0117be; --selected:#241703;
+  --line:rgba(255,255,255,0.09); --ink:#f4f4f5; --muted:#8f8f98;
+  --amber:#ffb340; --amber-dim:#b97e2b; --emerald:#34d399; --rose:#fb7185;
+  --from:#ff9128; --to:#ffce70; --ring:#ffb34028; --select:#ffb340; --selected:#241703;
   --mono:ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
 }
 * { box-sizing: border-box; }
@@ -416,6 +416,7 @@ nav.side svg { width: 16px; height: 16px; flex: none; }
   border-radius: 9px; padding: 7px 10px; font: inherit; font-size: 12px; font-weight: 600; cursor: pointer;
 }
 .side-btn:hover { filter: brightness(0.96); }
+#privacybtn.on { border-color: var(--amber); color: var(--amber); }
 main { padding: 26px 28px 36px; min-width: 0; max-width: 1220px; }
 .head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 20px; }
 .head h1 { margin: 0; font-size: 28px; font-weight: 720; letter-spacing: -0.045em; line-height: 1.1; }
@@ -471,6 +472,12 @@ th.num, td.num { text-align: right; }
 td { padding: 8px 6px; border-bottom: 1px solid var(--line); font-size: 13px; }
 tr:last-child td { border-bottom: 0; }
 .sav-pos { color: var(--emerald); font-weight: 600; }
+.sav-neg { color: var(--rose); font-weight: 600; }
+.prov-tag { display: inline-block; font-size: 10px; font-weight: 600; padding: 1px 5px; border-radius: 5px; margin-left: 5px; vertical-align: middle; background: var(--panel2); border: 1px solid var(--line); color: var(--muted); }
+.prov-est { color: var(--amber); border-color: color-mix(in srgb, var(--amber) 35%, transparent); }
+.prov-muted { color: var(--muted); }
+.cov-banner { font-size: 12px; color: var(--muted); background: var(--panel2); border: 1px solid var(--line); border-radius: 9px; padding: 8px 11px; margin-bottom: 12px; }
+.drawer-kpi .sub { font-size: 11px; color: var(--muted); margin-top: 2px; }
 .dial { width: 176px; aspect-ratio: 1; margin: 14px auto; border-radius: 100%; display: grid; place-items: center; }
 .dial > div { background: var(--panel); width: 152px; aspect-ratio: 1; border-radius: 100%; display: grid; align-content: center; text-align: center; gap: 3px; }
 .dial strong { font-size: 28px; letter-spacing: -0.04em; }
@@ -481,6 +488,32 @@ tr:last-child td { border-bottom: 0; }
 .logocard { border: 1px solid var(--line); background: var(--panel2); border-radius: 10px; padding: 10px; text-align: center; font-size: 11.5px; }
 .logocard .appbadge { margin: 0 auto 6px; width: 34px; height: 34px; }
 .logocard .disc { width: 30px; height: 30px; }
+.clickable { cursor: pointer; transition: background 0.14s ease, border-color 0.14s ease, transform 0.12s ease; }
+.row.clickable { margin: 0 -10px; padding: 11px 10px; border-radius: 10px; }
+.row.clickable:hover, tr.clickable:hover td { background: var(--panel2); }
+.chip.clickable:hover { border-color: var(--amber); transform: translateY(-1px); }
+.card.clickable:hover { border-color: var(--amber); }
+.chev { color: var(--muted); font-size: 14px; margin-left: 6px; opacity: 0.7; }
+.drawer-backdrop[hidden], .drawer[hidden] { display: none !important; }
+.drawer-backdrop { position: fixed; inset: 0; background: rgba(4, 7, 18, 0.52); backdrop-filter: blur(3px); z-index: 90; }
+.drawer { position: fixed; top: 0; right: 0; bottom: 0; width: min(540px, 92vw); background: var(--panel); border-left: 1px solid var(--line); z-index: 91; overflow-y: auto; padding: 20px 22px 28px; box-shadow: -12px 0 36px rgba(0, 0, 0, 0.35); }
+.drawer-head { display: flex; align-items: center; gap: 12px; padding-bottom: 14px; border-bottom: 1px solid var(--line); margin-bottom: 16px; }
+.drawer-title { font-size: 18px; font-weight: 700; letter-spacing: -0.03em; margin: 0; }
+.drawer-sub { font-size: 12px; color: var(--muted); margin-top: 2px; word-break: break-all; }
+.drawer-close { margin-left: auto; background: var(--panel2); border: 1px solid var(--line); color: var(--ink); border-radius: 8px; width: 30px; height: 30px; cursor: pointer; font-size: 16px; line-height: 1; }
+.drawer-close:hover { border-color: var(--amber); }
+.drawer-kpis { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-bottom: 16px; }
+.drawer-kpi { background: var(--panel2); border: 1px solid var(--line); border-radius: 10px; padding: 11px 13px; }
+.drawer-kpi .label { font-size: 11px; color: var(--muted); font-weight: 560; }
+.drawer-kpi .val { font-size: 20px; font-weight: 700; letter-spacing: -0.03em; margin-top: 2px; }
+.drawer-sec { margin-top: 16px; }
+.drawer-sec h3 { font-size: 12.5px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin: 0 0 8px; }
+.pill-tag { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: var(--panel2); border: 1px solid var(--line); color: var(--ink); }
+.pill-tag.live { border-color: var(--emerald); color: var(--emerald); }
+.period-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.period-box { background: var(--panel2); border: 1px solid var(--line); border-radius: 9px; padding: 8px 10px; text-align: center; }
+.period-box small { display: block; color: var(--muted); font-size: 11px; }
+.period-box b { display: block; font-size: 13.5px; margin-top: 2px; }
 .logocard img { width: 22px; height: 22px; }
 #tooltip { position: fixed; display: none; pointer-events: none; z-index: 20; background: #0a0f32; color: #fff; border-radius: 8px; padding: 8px 11px; font-size: 12px; box-shadow: 0 8px 24px rgba(0,0,0,.35); }
 .empty { color: var(--muted); padding: 24px 0; text-align: center; font-size: 13px; }
@@ -490,24 +523,84 @@ tr:last-child td { border-bottom: 0; }
   .kpis { grid-template-columns: repeat(2, 1fr); }
   .pair, .subgrid { grid-template-columns: 1fr; }
 }
-:root { --bg:#f8fafc; --canvas:#f6f8fc; --from:#0117be; --to:#4878ff; --ring:#0117be20; --select:#0117be; --selected:white; --panel:#ffffff; --panel2:#f1f5f9; --line:rgba(15,23,42,0.12);
-  --ink:#080809; --muted:#475569; --amber:#0117be; --amber-dim:#3b52ff; --emerald:#059669; --rose:#dc2626; }
-nav.periods button.on { background:#0117be; border-color:#0117be; color:#ffffff; }
-td { border-bottom: 1px solid rgba(15,23,42,0.06); }
-.badge.live { background: rgba(5,150,105,.12); color: #059669; }
-.badge.open { background: rgba(1,23,190,.10); color: #0117be; }
-.badge.local { background: rgba(15,23,42,.06); color: #475569; }
-.bar { background:#e2e8f0; }
-#tooltip { background:#ffffff; box-shadow: 0 6px 24px rgba(15,23,42,.14); }
-.llm { font: 600 11px -apple-system, BlinkMacSystemFont, sans-serif; color:#0117be;
-  background:rgba(1,23,190,0.08); border:1px solid rgba(1,23,190,0.30);
-  border-radius:6px; padding:2px 8px; margin-left:8px; }
+</style><style>
+.shell{display:block} .shell aside{display:flex;position:relative;height:auto;flex-direction:row;align-items:center;justify-content:space-between;flex-wrap:wrap;background:var(--panel);padding:15px 3%;border:0;border-bottom:1px solid var(--line);overflow:visible;z-index:5}
+aside>.navsec,aside>.side,aside>.spacer,aside>.gw-pill{display:none!important}
+#tabs,#subtabs{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
+#tabs button,#subtabs button,#tools summary,.vbtn{display:inline-block;background:none;cursor:pointer;border:0;font:600 13px system-ui;color:var(--muted);padding:9px 16px;border-radius:30px;text-decoration:none}
+#tabs button:hover,#subtabs button:hover,#tools summary,#subtabs .picked{background:var(--panel2);color:var(--ink)}
+#tabs .picked,.vbtn{background:var(--select);color:var(--selected)}
+#tray{position:absolute;right:3%;top:90%;background:var(--panel);padding:15px;border:1px solid var(--line);border-radius:16px;display:grid;gap:8px;box-shadow:0 20px 48px #0002}
+.shell main{margin:auto;padding:32px 4%;max-width:1460px}.head h1{font-size:37px}.head{align-items:center}
+#subtabs{margin-bottom:18px;border-bottom:1px solid var(--line);padding-bottom:12px}#subtabs button{padding:7px 12px}
+#notice:not(:empty){padding:12px 16px;border-radius:12px;background:#eb98211a;margin-bottom:16px;font-weight:550}
+.vpanel{padding:25px;border-radius:20px;border:1px solid var(--line);background:var(--panel);margin:14px 0;overflow:auto}
+.vpanel h2{font-size:22px;letter-spacing:-.04em;margin:0 0 15px}.vpanel p{color:var(--muted);line-height:1.65}.vpanel td{padding:15px 8px}.vpanel strong{font-size:34px;letter-spacing:-.04em}
+.vpanel canvas{width:100%;max-width:660px;border-radius:18px;display:block;margin:20px 0}
+@media(max-width:760px){#tabs{order:4;width:100%}#tabs button{padding:7px}.shell main{padding:16px}#tray{top:50%}}
 </style>
-<style id="demo-theme"></style></head>
+<style>
+body{font-family:-apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif;background:var(--canvas)}
+.shell aside{display:grid;grid-template-columns:1fr auto 1fr;padding:16px 2.8%;gap:10px}
+.brand small,.shell main>.head,#openapps,#pagetitle{display:none!important}
+#tabs{background:var(--panel2);border-radius:16px;padding:4px;gap:2px}
+#tabs button{display:flex;align-items:center;gap:8px;padding:11px 17px;font-size:14px;border-radius:11px}
+#tabs button.picked{color:var(--accent4);background:var(--panel);box-shadow:0 3px 10px #09184c1c}
+#tabs svg{width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:1.6;pointer-events:none}
+.shell{--accent4:var(--from);--positive:#10ac83;--shade:0 4px 14px #06174a0a,0 0 0 1px var(--line)}
+.shell.day{--accent4:#0117be;--positive:#008562;--canvas:#f4f6fc;--panel2:#f1f4fa;--muted:#52617a;--ink:#090f24;--line:#1228661c}
+#right4,#bar4,.line4,.entry4,.node4,.pair4{display:flex;align-items:center;gap:12px}
+#right4{justify-content:flex-end}#right4 button,#tools summary,#bar4 button,.link4,.entry4,.node4,#go4 button{cursor:pointer;font:600 14px inherit;color:var(--muted);background:none;border:0;padding:8px}
+#right4 button,#bar4 button,.link4,.entry4,.node4,#go4 button{font:600 14px -apple-system,BlinkMacSystemFont,Arial,sans-serif}
+#right4 #find4{border:1px solid var(--line);border-radius:10px}#tools summary{font-size:18px;padding:5px}#right4 #privacybtn{width:auto;color:var(--muted)}#right4 #privacybtn.on{color:var(--accent4)}
+#bar4,.line4{justify-content:space-between}#bar4{margin:0 0 22px;flex-wrap:wrap}#bar4 #subtabs{padding:0;margin:0;border:none;gap:18px}
+#bar4 #subtabs button{padding:9px 0;border-bottom:2px solid transparent;border-radius:0}#bar4 #subtabs .picked{border-color:var(--accent4);color:var(--accent4)}
+.shell main{padding:24px 2.9% 32px;max-width:1260px}
+.shell .seg{background:var(--panel2);border-radius:11px}#bar4 .seg button,.box4 .seg button{padding:7px 11px;font-size:12px;border-radius:8px}#bar4 .seg .on,.box4 .seg .on{background:var(--select);color:var(--selected)}
+.box4,.shell .card,.shell .vpanel{background:var(--panel);border-radius:18px;padding:18px;box-shadow:var(--shade);border:0;min-width:0}
+.box4 h2{font-size:17px;letter-spacing:-.55px;margin:0}.box4 small,.hero4 small,.fine4{color:var(--muted);font-size:12.5px;font-weight:500}
+.grid4{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;margin:18px 0}.grid4.wide4{grid-template-columns:2fr 1fr}
+.hero4{display:grid;grid-template-columns:2.5fr 1fr 1.12fr 1.12fr;align-items:center;gap:8px;margin:25px 0}
+.hero4>div+div{border-left:1px solid var(--line);padding:6px 0 6px 18px}.hero4 b{display:block;font-size:clamp(21px,2.55vw,32px);letter-spacing:-.05em;margin:4px 0;overflow-wrap:anywhere}
+.hero4>div:first-child b{font-size:clamp(40px,5vw,62px);color:var(--accent4);line-height:1.08}
+.hero4.live4{grid-template-columns:repeat(4,1fr)}.live4>div+div{border:0;padding:0}.hero4.live4>div:first-child b{font-size:clamp(21px,2.55vw,32px)}
+.track4{background:var(--line);height:8px;border-radius:10px;overflow:hidden;margin:14px 0}.track4 i{display:block;height:100%;background:linear-gradient(90deg,var(--from),var(--to));border-radius:10px}
+.box4 .link4,#bar4 .link4{color:var(--accent4);padding:6px 0}.entry4,.node4{color:var(--ink);width:100%;text-align:left;min-width:0}.entry4{padding:13px 0;border-bottom:1px solid var(--line)}
+.entry4:hover,.node4:hover,#go4 button:hover{background:var(--panel2)}.entry4 img,.node4 img{width:32px;height:32px;object-fit:contain;border-radius:9px}
+.entry4 span,.node4 span{min-width:0;flex:1;overflow-wrap:anywhere}.node4 small,.entry4 small{display:block;margin-top:4px}
+.paths4{display:grid;grid-template-columns:1fr .8fr 1fr;column-gap:12%;row-gap:17px;margin:20px 0}
+.paths4>small{text-align:center;letter-spacing:2px;font-size:11px}.node4{background:var(--panel);border:1px solid var(--line);border-radius:14px;box-shadow:0 5px 12px #09194d0a;padding:12px}
+.node4.mid4{position:relative;text-align:center;justify-content:center;background:color-mix(in srgb,var(--to) 15%,var(--panel))}
+.mid4:before,.mid4:after{content:'';position:absolute;height:2px;width:56%;right:100%;background:linear-gradient(90deg,transparent,var(--to))}.mid4:after{left:100%}
+.ring4{width:200px;aspect-ratio:1;border-radius:50%;padding:14px;flex:none}.ring4>div{height:100%;background:var(--panel);border-radius:50%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:7px}
+.ring4 strong{font-size:30px;letter-spacing:-1px}.box4+.box4{margin-top:18px}.grid4>.box4{margin:0}
+#go4{width:min(460px,90vw);background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:20px;padding:20px;box-shadow:0 24px 90px #0005}#go4::backdrop{background:#05103355}#go4 button{display:block;text-align:left;width:100%;padding:12px}#go4 input{width:100%;height:42px}#go4 section{max-height:50vh;overflow:auto}
+#bar4 details{position:relative}#bar4 summary{cursor:pointer;display:block;padding:10px;background:var(--panel2);color:var(--accent4);font-weight:600;border-radius:10px}#exports4{position:absolute;right:0;top:105%;z-index:4;display:grid;gap:8px;padding:10px;background:var(--panel);box-shadow:var(--shade);border-radius:12px;min-width:160px}
+#tray .side-btn{width:100%}#tray{z-index:10}.box4 #chart svg{width:100%;height:auto}.box4 select{color:var(--ink);background:var(--panel2);border:1px solid var(--line);padding:8px;border-radius:10px}
+@media(max-width:980px){#tabs button{padding:10px}.shell aside{padding:12px 16px}#right4{gap:3px}.brand{font-size:17px}.hero4>div+div{padding-left:8px}}
+@media(max-width:840px){.shell aside{grid-template-columns:1fr 1fr}#tabs{grid-column:1/-1;justify-content:center}.grid4,.grid4.wide4,.hero4,.hero4.live4{grid-template-columns:1fr 1fr}.grid4.wide4>.box4:first-child{grid-column:1/-1}.paths4{column-gap:4%}.mid4:after,.mid4:before{width:16%}.pair4{flex-wrap:wrap}}
+@media(max-width:650px){.grid4,.grid4.wide4{grid-template-columns:1fr}.node4{flex-direction:column;padding:6px}.line4{flex-wrap:wrap}}
+</style>
+<style>
+.shell:not(.day) .node4 img,.shell:not(.day) .entry4 img{background:#fff;padding:3px}
+.shell:not(.day){--accent4:var(--to)}
+.paths4{max-height:346px;overflow:auto;padding:5px 6px 12px;grid-template-rows:18px;grid-auto-rows:minmax(60px,auto)}
+.paths4 .node4{min-height:60px}
+#bar4 #subtabs details>div{max-height:50vh;overflow:auto}
+#bar4 #subtabs details button{display:block;width:100%}
+.box4 .line4>span{min-width:0}.line4 #modes{flex-wrap:wrap}
+.box4 .grid4{max-height:148px;overflow:auto}.box4 .entry4{padding:10px 2px}
+.shell #subtabs details[open] summary,.shell #subtabs summary:hover{color:var(--accent4)}
+@media(prefers-reduced-motion:no-preference){.mid4:before,.mid4:after{background-size:200% 100%;animation:signal4 2.4s linear infinite;background-image:linear-gradient(90deg,transparent,var(--to),transparent,transparent)}@keyframes signal4{to{background-position:-200% 0}}}
+</style>
+<style id="runtime-theme"></style>
+</head>
 <body>
 <div class="shell">
   <aside>
-    <div class="brand"><img src="tokenburn-glass.png" alt="">TokenBurn<small>3.0</small></div>
+    <div class="brand"><img src="tokenburn-glass.png" alt="">TokenBurn<small style="display:inline!important">Demo</small></div>
+    <div id="tabs"></div>
+    <div id="right4"><button id="find4" aria-label="Search tools">⌕　⌘K</button><details id="tools"><summary aria-label="Settings and controls">⚙</summary><div id="tray"></div></details></div>
     <div class="gw-pill"><span class="dot"></span><span id="gwlabel">LiteLLM</span></div>
     <div class="navsec">Monitor</div>
     <nav class="side" id="sidenav">
@@ -515,6 +608,13 @@ td { border-bottom: 1px solid rgba(15,23,42,0.06); }
       <button data-v="sessions">Live sessions</button>
       <button data-v="budgets">Budgets</button>
       <button data-v="intelligence">Intelligence</button>
+      <div class="navsec">Operations</div>
+      <button data-v="fleet">Live fleet</button>
+      <button data-v="opscost">Session cost</button>
+      <button data-v="modelcmp">Model compare</button>
+      <button data-v="recon">Reconcile</button>
+      <button data-v="routingrec">Routing</button>
+      <button data-v="runway">Runway</button>
       <div class="navsec">Manage</div>
       <button data-v="gateways">Gateways</button>
       <button data-v="routing">Routing</button>
@@ -523,6 +623,8 @@ td { border-bottom: 1px solid rgba(15,23,42,0.06); }
     </nav>
     <div class="spacer"></div>
     <button class="side-btn" id="islandbtn" type="button">Dynamic Island</button>
+    <button class="side-btn" id="pillbtn" type="button">Menu Bar Pill</button>
+    <button class="side-btn" id="privacybtn" type="button" title="Mask aliases, models, gateways and projects on screen, in copies and in exports">Privacy mask: off</button>
     <div class="seg" id="themeseg">
       <button data-t="litellm-light">Light</button>
       <button data-t="litellm">Dark</button>
@@ -543,103 +645,75 @@ td { border-bottom: 1px solid rgba(15,23,42,0.06); }
           <button data-p="1 Year">1Y</button>
           <button data-p="All Time">All</button>
         </div>
+        <button class="btn" id="browserbtn" type="button">Browser</button>
+        <button class="btn" id="copysumbtn">Copy summary</button>
+        <a class="btn" id="exportjsonbtn" href="/api/export.json" download>JSON</a>
         <a class="btn" id="exportbtn" href="/api/export.csv" download>CSV</a>
       </div>
     </div>
+    <dialog id="go4"><div class="line4"><input class="search" id="q4" placeholder="Jump to a tool"><form method="dialog"><button>✕</button></form></div><section id="matches4"></section></dialog>
+    <div id="bar4"><div id="subtabs"></div><div class="pair4" id="actions4"><span id="status4"></span><details id="export4"><summary>Export ↗</summary><div id="exports4"></div></details></div></div>
     <section id="openapps"></section>
+    <div id="notice"></div>
+    <input type="file" hidden id="snap" accept=".json">
     <div id="viewbody"></div>
   </main>
 </div>
 <div id="tooltip"></div>
 <script>
+// Synthetic offline adapter for the website's two dashboard frames.
 (function(){
-  var SAMPLE = {
-    theme: "litellm-light",
-    openApps: [
-      { name: "Factory", streaming: true, running: true, tokPerSec: 168, todayTokens: 1420000000, trackingMode: "LiteLLM proxy" },
-      { name: "Antigravity", streaming: true, running: true, tokPerSec: 108, todayTokens: 595300000, trackingMode: "Local session" },
-      { name: "Grok Bot", streaming: true, running: true, tokPerSec: 16, todayTokens: 120000000, trackingMode: "Cloud bridge" },
-      { name: "Codex", streaming: false, running: true, tokPerSec: 0, todayTokens: 312000000, trackingMode: "Local session" },
-      { name: "Claude", streaming: false, running: true, tokPerSec: 0, todayTokens: 240000000, trackingMode: "LiteLLM proxy" },
-      { name: "Cursor", streaming: false, running: true, tokPerSec: 0, todayTokens: 95000000, trackingMode: "LiteLLM proxy" }
-    ],
-    live: { tokPerSec: 292, perHour: 0.09, statusText: "Connected · 24 RPM · 142k TPM" },
-    keyBudget: { spend: 42.80, maxBudget: 200.0 },
-    subscriptions: {
-      enabled: true, monthlySubsUSD: 430.0, mtdAPISpendUSD: 38.40, mtdTotalUSD: 468.40, monthlyCapUSD: 600.0,
-      items: [
-        { name: "Claude", tier: "Max 20x", monthlyUSD: 200.0 },
-        { name: "Codex", tier: "ChatGPT Pro", monthlyUSD: 200.0 },
-        { name: "Cursor", tier: "Pro", monthlyUSD: 20.0 },
-        { name: "GitHub Copilot", tier: "Pro", monthlyUSD: 10.0 }
-      ]
-    },
-    ranges: {
-      "1 Day": { tokens: 2480000000, proxyTokens: 2070000000, localTokens: 410000000, completion: 610000000, spend: 3.12, requests: 21400, directListPrice: 84.20, allDirectEstimate: 96.40, savings: 81.08, savingsPct: 96.3, daily: [], models: [], apps: [] },
-      "1 Week": {
-        tokens: 11640000000, proxyTokens: 10120000000, localTokens: 1520000000, completion: 2840000000, spend: 12.49, requests: 142800, directListPrice: 395.60, allDirectEstimate: 442.80, savings: 383.11, savingsPct: 96.8,
-        daily: [
-          { date: "2026-12-09", tokens: 940000000, proxyTokens: 820000000, localTokens: 120000000, spend: 0.92 },
-          { date: "2026-12-10", tokens: 1660000000, proxyTokens: 1450000000, localTokens: 210000000, spend: 1.64 },
-          { date: "2026-12-11", tokens: 4120000000, proxyTokens: 3740000000, localTokens: 380000000, spend: 4.48 },
-          { date: "2026-12-12", tokens: 2150000000, proxyTokens: 1890000000, localTokens: 260000000, spend: 2.12 },
-          { date: "2026-12-13", tokens: 1530000000, proxyTokens: 1340000000, localTokens: 190000000, spend: 1.48 },
-          { date: "2026-12-14", tokens: 1340000000, proxyTokens: 1120000000, localTokens: 220000000, spend: 1.15 },
-          { date: "2026-12-15", tokens: 1040000000, proxyTokens: 900000000, localTokens: 140000000, spend: 0.70 }
-        ],
-        models: [
-          { name: "GLM-5.3", tokens: 4820000000, directEstimate: 192.80, spend: 6.40, savings: 186.40 },
-          { name: "GLM-5.3-Flash", tokens: 3180000000, directEstimate: 64.50, spend: 1.92, savings: 62.58 },
-          { name: "claude-sonnet-5", tokens: 1940000000, directEstimate: 116.40, spend: 4.17, savings: 112.23 },
-          { name: "gemini-4-hydrogen", tokens: 1080000000, directEstimate: 14.20, spend: 0, savings: 14.20 },
-          { name: "gpt-5.6", tokens: 620000000, directEstimate: 7.70, spend: 0, savings: 7.70 }
-        ],
-        apps: [
-          { name: "Factory", tokens: 5120000000, spend: 6.10 },
-          { name: "Antigravity", tokens: 2450000000, spend: 0 },
-          { name: "Codex", tokens: 1890000000, spend: 2.15 },
-          { name: "Claude", tokens: 1320000000, spend: 3.84 },
-          { name: "Grok Bot", tokens: 860000000, spend: 0.40 }
-        ]
-      }
-    }
+  const labels=['Factory','Antigravity','Grok Bot','Codex','Claude','Cursor'];
+  const models=['GLM-5.3','Gemini','Grok','GPT-5','Sonnet','Qwen'];
+  const tokens=[5.12,2.45,.86,1.89,1.32,0], spend=[6.10,0,.40,2.15,3.84,0], rates=[168,108,16,0,0,0];
+  const data={theme:'litellm-light',privacy:false,live:{tokPerSec:292,perHour:.09,fiveMinTokPerSec:210},
+    keyBudget:{spend:42.80,maxBudget:200,budgetDuration:'weekly'},
+    subscriptions:{enabled:true,monthlySubsUSD:430,mtdAPISpendUSD:38.40,mtdTotalUSD:468.40,monthlyCapUSD:600,
+      items:['Claude','Codex','Cursor','GitHub Copilot'].map((name,i)=>({name,tier:['Max','Pro','Pro','Pro'][i],monthlyUSD:[200,200,20,10][i]}))},
+    insights:{forecast:486,projects:{Factory:'Studio',Codex:'Studio',Antigravity:'Research'}},
+    openApps:labels.map((name,i)=>({name,running:true,streaming:rates[i]>0,tokPerSec:rates[i],perHour:[.07,0,.02,0,0,0][i]})),
+    ranges:{},timeline:labels.map((app,i)=>({at:1797811200-i*90,app,model:models[i],localLog:i===1||i===5,firstMS:145+20*i,seconds:5,output:rates[i]*5,tokens:1880,spend:spend[i]?spend[i]/100:null})),
+    operations:{models:models.map((name,i)=>({name,avgLatency:340+i*100,requests:240,tokens:tokens[i]*1e9,spend:spend[i]})),sessions:[]}};
+  data.liveApps=data.openApps.filter(a=>a.streaming);
+  for(const [period,days] of Object.entries({'1 Day':1,'1 Week':7,'1 Month':30,'1 Year':365,'All Time':400})){
+    const f=days/7, weights=Array.from({length:days},(_,i)=>[7,14,10,21,19,15,11][i%7]),sum=weights.reduce((a,b)=>a+b);
+    const daily=weights.map((w,i)=>({date:new Date(Date.UTC(2026,11,15+i-days+1)).toISOString().slice(0,10),tokens:11.64e9*f*w/sum,proxyTokens:9.19e9*f*w/sum,localTokens:2.45e9*f*w/sum,spend:12.49*f*w/sum}));
+    const apps=labels.map((name,i)=>({name,tokens:tokens[i]*1e9*f,spend:spend[i]*f,route:spend[i]?'proxy':'local'}));
+    data.ranges[period]={dayCount:days,tokens:11.64e9*f,proxyTokens:9.19e9*f,localTokens:2.45e9*f,completion:2.84e9*f,spend:12.49*f,requests:20400*days,daily,apps,
+      models:apps.map((a,i)=>({...a,name:models[i]})),directListPrice:395.66*f,coveredSpend:12.49*f,coveragePct:100,savings:383.17*f,savingsPct:96.84};
+  }
+  window.demoIcon=(name,id)=>'icons/'+({'Factory':'factory','Antigravity':'antigravity','Grok Bot':'grokbot','Codex':'codex','Claude':'claude','Cursor':'cursor','GLM-5.3':'zai','Gemini':'gemini','Grok':'grokbot','GPT-5':'openai','Sonnet':'anthropic','Qwen':'qwen','GitHub Copilot':'github-copilot'}[name]||'tokenburn')+'.png';
+  function snapshot(){
+    let text=JSON.stringify(data);
+    if(data.privacy){labels.forEach((n,i)=>text=text.replaceAll(n,'App '+(i+1)));models.forEach((n,i)=>text=text.replaceAll(n,'Model '+(i+1)))}
+    return text;
+  }
+  window.fetch=async path=>{
+    const u=new URL(path,document.baseURI),q=u.searchParams;
+    if(u.pathname==='/api/stats')return new Response(snapshot());
+    if(u.pathname==='/api/theme')data.theme=q.get('set');
+    else if(u.pathname==='/api/privacy')data.privacy=q.get('set')==='on';
+    else if(u.pathname==='/api/mode')parent.previewMode(q.get('set')==='island'?0:1);
+    else if(u.pathname==='/api/detail'){
+      const name=q.get('name'),kind=q.get('kind'),r=JSON.parse(snapshot()).ranges['1 Week'];
+      return new Response(JSON.stringify({kind,name,...(kind==='model'?r.models:r.apps).find(x=>x.name===name)}));
+    }else if(u.pathname==='/api/prefs')alert('Open TokenBurn on your Mac to change settings.');
+    return new Response('{"ok":true}');
   };
-  window.fetch = function(url) {
-    if (typeof url === 'string' && url.indexOf('/api/stats') !== -1) {
-      return Promise.resolve(new Response(JSON.stringify(SAMPLE), { status: 200, headers: { 'Content-Type': 'application/json' } }));
-    }
-    return Promise.resolve(new Response('{}', { status: 200 }));
-  };
-  document.addEventListener('click', function(e) {
-    var tb = e.target && e.target.closest && e.target.closest('#themeseg button');
-    if (tb) {
-      var t = tb.getAttribute('data-t'); if (typeof SAMPLE !== 'undefined') SAMPLE.theme = t;
-      var st = document.getElementById('demo-theme');
-      if (t === 'litellm') {
-        st.textContent = ':root{--bg:#070a18;--canvas:#070a18;--panel:#0d1226;--panel2:#10162f;--rail:#10162f;--line:rgba(148,163,184,0.16);--ink:#f1f5f9;--muted:#94a3b8;--amber:#597fff;--emerald:#34d399;--from:#597fff;--to:#38bdf8;--ring:rgba(89,127,255,0.22);--select:#0117be;--selected:#ffffff;}';
-      } else if (t === 'ember') {
-        st.textContent = ':root{--bg:#09090b;--canvas:#09090b;--panel:#111114;--panel2:#16161a;--rail:#16161a;--line:rgba(255,255,255,0.09);--ink:#f4f4f5;--muted:#8f8f98;--amber:#ffb340;--emerald:#34d399;--from:#ff9128;--to:#ffce70;--ring:#ffb34028;--select:#ffb340;--selected:#241703;}';
-      } else {
-        st.textContent = '';
-      }
-      document.querySelectorAll('#themeseg button').forEach(function(b){ b.classList.toggle('on', b === tb); });
-    }
-    if (e.target && e.target.id === 'islandbtn') {
-      if (window.parent && typeof window.parent.previewMode === 'function') window.parent.previewMode(0);
-    }
-    if (e.target && e.target.id === 'exportbtn') {
-      e.preventDefault();
-      var csv = 'model,tokens,spend\nGLM-5.3,4820000000,6.40\nGLM-5.3-Flash,3180000000,1.92\nclaude-sonnet-5,1940000000,4.17\n';
-      var a = document.createElement('a');
-      a.href = URL.createObjectURL(new Blob([csv], {type:'text/csv'}));
-      a.download = 'tokenburn-sample.csv';
-      a.click();
-    }
+  document.addEventListener('click',e=>{
+    const link=e.target.closest('#exportjsonbtn,#exportbtn');
+    if(!link)return;
+    e.preventDefault();
+    const a=document.createElement('a'),json=link.id==='exportjsonbtn';
+    a.download='TokenBurn-sample.'+(json?'json':'csv');
+    a.href=URL.createObjectURL(new Blob([json?snapshot():'model,tokens,spend\n'+JSON.parse(snapshot()).ranges['1 Week'].models.map(x=>[x.name,x.tokens,x.spend].join(',')).join('\n')]));
+    a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
   });
 })();
+
 (function () {
   'use strict';
-  var CSRF = '__TB_CSRF__';
+  var CSRF = 'sample';
   var $ = function (id) { return document.getElementById(id); };
   var esc = function (s) {
     return String(s).replace(/[&<>"']/g, function (c) {
@@ -654,7 +728,14 @@ td { border-bottom: 1px solid rgba(15,23,42,0.06); }
     return String(Math.round(n));
   };
   var money = function (v) {
-    if (!isFinite(v) || v <= 0) return '$0.00';
+    if (v == null || !isFinite(v)) return '—';
+    if (v < 0) return '-' + money(-v);
+    if (v === 0) return '$0.00';
+    if (v < 0.0000005) return '<$0.000001';
+    if (v < 0.01) {
+      var d = Math.max(3, Math.min(6, Math.ceil(-Math.log10(v)) + 1));
+      return '$' + v.toFixed(d);
+    }
     if (v >= 1000) return '$' + v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     return '$' + v.toFixed(2);
   };
@@ -664,42 +745,177 @@ td { border-bottom: 1px solid rgba(15,23,42,0.06); }
     return n < 10 ? n.toFixed(1) : String(Math.round(n));
   };
   var dayLabel = function (iso) {
-    return new Date(iso.slice(0, 10) + 'T00:00:00Z').toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
-  };
-  function iconSrc(name, bid, id) {
-        var s = String(id || name || '').toLowerCase();
-        if (s.indexOf('tokenburn') !== -1) return 'tokenburn-glass.png';
-        if (s.indexOf('factory') !== -1) return 'icons/factory.png';
-        if (s.indexOf('antigravity') !== -1) return 'icons/antigravity.png';
-        if (s.indexOf('grok') !== -1) return 'icons/grokbot.png';
-        if (s.indexOf('codex') !== -1 || s.indexOf('chatgpt') !== -1) return 'icons/codex.png';
-        if (s.indexOf('claude') !== -1) return 'icons/claude.png';
-        if (s.indexOf('cursor') !== -1) return 'icons/cursor.png';
-        if (s.indexOf('glm') !== -1 || s.indexOf('zai') !== -1) return 'icons/zai.png';
-        if (s.indexOf('gemini') !== -1) return 'icons/gemini.png';
-        if (s.indexOf('gpt') !== -1 || s.indexOf('openai') !== -1) return 'icons/openai.png';
-        if (s.indexOf('copilot') !== -1) return 'icons/github-copilot.png';
-        if (s.indexOf('hermes') !== -1) return 'icons/hermes.png';
-        if (s.indexOf('ollama') !== -1) return 'icons/ollama.png';
-        if (s.indexOf('anthropic') !== -1) return 'icons/anthropic.png';
-        if (s.indexOf('openrouter') !== -1) return 'icons/openrouter.png';
-        return 'icons/factory.png';
+    if (!iso) return '';
+    var s = String(iso).trim();
+    if (/^\d{1,2}:\d{2}$/.test(s)) return s;
+    var hm = s.match(/^\d{4}-\d{2}-\d{2}[T ](\d{2}:\d{2})/);
+    if (hm) {
+      if (/[Zz]|[+-]\d{2}:?\d{2}$/.test(s)) {
+        var dt = new Date(s);
+        if (!isNaN(dt.getTime())) return dt.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: false });
       }
-      function _unusedIconSrc(name, bid, id) {
-    var rev = (data && data.iconRevision) || 1;
-    if (id) return '/api/icon?id=' + encodeURIComponent(id) + '&v=' + encodeURIComponent(rev);
-    return '/api/icon?name=' + encodeURIComponent(name || '') + (bid ? '&bid=' + encodeURIComponent(bid) : '') + '&v=' + encodeURIComponent(rev);
+      return hm[1];
+    }
+    if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
+      var d = new Date(s + 'T00:00:00Z');
+      if (!isNaN(d.getTime())) return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+    }
+    var parsed = new Date(s);
+    if (!isNaN(parsed.getTime())) return parsed.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+    return s;
+  };
+  var VALID_COST_SOURCES = { billed: 1, local: 1, subscription: 1, unknown: 1, estimated: 1, mixed: 1 };
+  function openAppInfo(name) {
+    var target = String(name || '').toLowerCase();
+    var apps = (data && data.openApps) || [];
+    for (var i = 0; i < apps.length; i++) {
+      if (String(apps[i].name || '').toLowerCase() === target) return apps[i];
+    }
+    return null;
   }
-  var data = null, view = 'overview', period = '1 Week', mode = 'combined', curBuckets = [];
+  function inferCostSource(item, ctx) {
+    var raw = item && item.costSource;
+    if (raw && VALID_COST_SOURCES[raw]) return raw;
+    ctx = ctx || {};
+    var spend = item && item.spend != null ? Number(item.spend) : 0;
+    var tokens = item && item.tokens != null ? Number(item.tokens) : 0;
+    var tm = String(ctx.trackingMode || '').toLowerCase();
+    var nm = String(ctx.name || (item && item.name) || '').toLowerCase();
+    if (!tm && nm && ctx.kind !== 'model' && ctx.kind !== 'gateway') {
+      var oa = openAppInfo(nm);
+      if (oa && oa.trackingMode) tm = String(oa.trackingMode).toLowerCase();
+    }
+    var isLocalDb = tm === 'local-db' || tm === 'log' || nm.indexOf('antigravity') >= 0;
+    var isLocal = tm === 'local' || nm.indexOf('(local)') >= 0;
+    if (spend > 0) {
+      if (isLocalDb || isLocal || (item && (item.localTokens || 0) > 0)) return 'mixed';
+      return 'billed';
+    }
+    if (ctx.fallbackSource && VALID_COST_SOURCES[ctx.fallbackSource]) return ctx.fallbackSource;
+    if (isLocalDb) return 'unknown';
+    if (isLocal) return 'local';
+    if (ctx.kind === 'gateway') return tokens > 0 ? 'unknown' : 'billed';
+    if (data && data.live && data.live.localOnly && ctx.kind === 'model') return 'local';
+    if (tokens > 0) return 'unknown';
+    if (tm && tm !== 'proxy') return 'unknown';
+    return ctx.kind === 'model' ? 'unknown' : 'billed';
+  }
+  function spendParts(spend, cs, tokens) {
+    var hasSpend = spend != null && isFinite(spend) && spend > 0;
+    if (cs === 'billed') {
+      return { text: money(spend || 0), tag: '', title: 'Billed spend', muted: false, unknown: false, estimated: false };
+    }
+    if (cs === 'estimated') {
+      return hasSpend
+        ? { text: '~' + money(spend), tag: 'est.', title: 'Estimated spend (not billed)', muted: false, unknown: false, estimated: true }
+        : { text: '—', tag: 'est.', title: 'No estimated spend', muted: true, unknown: true, estimated: true };
+    }
+    if (cs === 'local') {
+      return hasSpend
+        ? { text: money(spend), tag: 'local', title: 'Local + billed spend', muted: false, unknown: false, estimated: false }
+        : { text: 'local', tag: '', title: 'Local model/runtime (unmetered)', muted: true, unknown: true, estimated: false };
+    }
+    if (cs === 'subscription') {
+      return hasSpend
+        ? { text: money(spend), tag: 'plan', title: 'Subscription plan + metered spend', muted: false, unknown: false, estimated: false }
+        : { text: 'plan', tag: '', title: 'Covered by subscription plan (not API-billed)', muted: true, unknown: true, estimated: false };
+    }
+    if (cs === 'mixed') {
+      return hasSpend
+        ? { text: money(spend), tag: 'partial', title: 'Billed portion only; also includes unbilled/local usage', muted: false, unknown: false, estimated: false }
+        : { text: '—', tag: 'mixed', title: 'Mixed sources; no billed spend reported', muted: true, unknown: true, estimated: false };
+    }
+    return hasSpend
+      ? { text: money(spend), tag: 'partial', title: 'Partial spend reported', muted: false, unknown: false, estimated: false }
+      : { text: '—', tag: '', title: (tokens > 0 ? 'Cost not reported for this source' : 'No billed spend tracked'), muted: true, unknown: true, estimated: false };
+  }
+  function fmtSpendHTML(spend, cs, tokens) {
+    var p = spendParts(spend, cs, tokens);
+    var cls = p.muted ? ' class="prov-muted"' : '';
+    var tag = p.tag ? '<span class="prov-tag' + (p.estimated ? ' prov-est' : '') + '">' + esc(p.tag) + '</span>' : '';
+    return '<span' + cls + ' title="' + esc(p.title) + '">' + esc(p.text) + '</span>' + tag;
+  }
+  function fmtSpendPlain(spend, cs, tokens) {
+    var p = spendParts(spend, cs, tokens);
+    return p.tag ? (p.text + ' (' + p.tag + ')') : p.text;
+  }
+  // Savings comparability tracks pricing coverage: coveredSpend is the billed spend
+  // on models with a direct rate (backend includedInSavings). unmatchedSpend measures
+  // a different thing — app-level attribution residual — and must not gate savings.
+  function savingsMeta(obj) {
+    var totalSpend = (obj && obj.spend) || 0;
+    var coveredSpend = (obj && obj.coveredSpend != null && isFinite(obj.coveredSpend))
+      ? Math.max(0, Math.min(Number(obj.coveredSpend), Math.max(0, totalSpend)))
+      : (obj && obj.models || []).reduce(function (s, m) {
+          var cs = inferCostSource(m, { kind: 'model' });
+          var comparable = (cs === 'billed' || cs === 'mixed') && (m.spend || 0) > 0 && (m.directEstimate || 0) > 0;
+          return s + (comparable ? (m.spend || 0) : 0);
+        }, 0);
+    var unpricedSpend = Math.max(0, totalSpend - coveredSpend);
+    var coveragePct = (obj && obj.coveragePct != null && isFinite(obj.coveragePct))
+      ? Math.max(0, Math.min(100, obj.coveragePct))
+      : (totalSpend > 0 ? Math.min(100, coveredSpend / totalSpend * 100) : (coveredSpend > 0 ? 100 : 0));
+    var directEst = (obj && obj.directListPrice) || 0;
+    var hasComparison = directEst > 0 && coveredSpend > 0;
+    var isPartial = totalSpend > 0 && (unpricedSpend > 0.0000005 || coveragePct < 99.5);
+    return {
+      totalSpend: totalSpend,
+      coveredSpend: coveredSpend,
+      unpricedSpend: unpricedSpend,
+      coveragePct: coveragePct,
+      hasComparison: hasComparison,
+      isPartial: isPartial
+    };
+  }
+  function iconSrc(name,bid,id){return window.demoIcon(name,id)}
+  var data = null, view = 'overview', period = '1 Week', mode = 'combined', curBuckets = [], appSort = { key: 'tokens', desc: true }, modelSort = { key: 'tokens', desc: true }, appQuery = '', modelQuery = '', logoQuery = '';
   function range() { return (data && data.ranges && data.ranges[period]) || { tokens: 0, proxyTokens: 0, localTokens: 0, spend: 0, requests: 0, directListPrice: 0, savings: 0, savingsPct: 0, apps: [], models: [], daily: [] }; }
+  // 1 Day carries UTC hourly buckets plus an unallocated residual; every other
+  // period falls back to daily buckets.
+  function chartBuckets(rng) {
+    if (rng && rng.hourly && rng.hourly.length) return rng.hourly;
+    return (rng && rng.daily) || [];
+  }
+  function hourlyUnallocNote(rng) {
+    if (!rng || !rng.hourly || !rng.hourly.length) return '';
+    var u = rng.hourlyUnallocated;
+    if (!u || !isFinite(u.tokens) && !isFinite(u.spend)) return '';
+    if (!((u.spend || 0) > 0.0000005) && !((u.tokens || 0) > 0.5)) return '';
+    return '<span class="prov-tag prov-est" title="Usage the local ledger could not pin to a UTC hour; excluded from hourly buckets, still counted in the period totals">unallocated ' + esc(money(u.spend || 0)) + ' · ' + esc(fmtTok(u.tokens || 0)) + ' tok</span>';
+  }
+  var RATE_SOURCE_LABELS = { configured: 'custom rate', builtin: 'list rate', unsupported: 'unpriced' };
+  var MIX_SOURCE_LABELS = { measured: 'measured mix', range_output_assumed_cache: 'estimated mix', assumed: 'assumed mix' };
+  function modelProvBadge(m) {
+    if (!m) return '';
+    var rate = RATE_SOURCE_LABELS[m.rateSource];
+    var mix = MIX_SOURCE_LABELS[m.mixSource];
+    if (!rate && !mix) return '';
+    var text = [];
+    if (rate) text.push(rate);
+    if (mix) text.push(mix);
+    var title = [];
+    if (rate) title.push('Pricing: ' + (m.rateSource === 'configured' ? 'user-configured rates' : m.rateSource === 'builtin' ? 'built-in list prices' : 'no rate available'));
+    if (mix) title.push('Token mix: ' + (m.mixSource === 'measured' ? 'measured from requests' : m.mixSource === 'range_output_assumed_cache' ? 'output share measured, cache hit assumed' : 'assumed defaults'));
+    return '<span class="prov-tag' + (m.priced === false ? ' prov-est' : '') + '" title="' + esc(title.join(' · ')) + '">' + esc(text.join(' · ')) + '</span>';
+  }
   function postAPI(url) { fetch(url, { method: 'POST', headers: { 'X-TokenBurn-Token': CSRF } }); }
+  function applyThemeCSS(t) {
+    var st = $('runtime-theme'); if (!st) return;
+    if (t === 'litellm') {
+      st.textContent = ':root{--bg:#070a18;--canvas:#070a18;--panel:#0d1226;--panel2:#10162f;--rail:#10162f;--line:rgba(148,163,184,0.16);--ink:#f1f5f9;--muted:#94a3b8;--amber:#597fff;--emerald:#34d399;--from:#597fff;--to:#38bdf8;--ring:rgba(89,127,255,0.22);--select:#0117be;--selected:#ffffff;}';
+    } else if (t === 'ember') {
+      st.textContent = ':root{--bg:#09090b;--canvas:#09090b;--panel:#111114;--panel2:#16161a;--rail:#16161a;--line:rgba(255,255,255,0.09);--ink:#f4f4f5;--muted:#8f8f98;--amber:#ffb340;--emerald:#34d399;--from:#ff9128;--to:#ffce70;--ring:#ffb34028;--select:#ffb340;--selected:#241703;}';
+    } else {
+      st.textContent = ':root{--bg:#f6f8fc;--canvas:#f6f8fc;--panel:#ffffff;--panel2:#f1f4fa;--rail:#f1f4fa;--line:rgba(10,15,50,0.09);--ink:#0a0f32;--muted:#475569;--amber:#0117be;--emerald:#059669;--from:#0117be;--to:#597fff;--ring:rgba(1,23,190,0.12);--select:#0117be;--selected:#ffffff;}';
+    }
+  }
 
   function renderOpenApps(apps) {
     var box = $('openapps');
     var visible = (apps || []).filter(function (a) { return a.running || a.streaming || (a.todayTokens || 0) > 0; }).slice(0, 6);
     box.innerHTML = visible.map(function (a) {
       var st = a.streaming ? fmtRate(a.tokPerSec) + ' tok/s' : (a.todayTokens > 0 ? fmtTok(a.todayTokens) : 'open');
-      return '<span class="chip"><span class="chipbadge"><img src="' + esc(iconSrc(a.name, a.bundleID)) + '" alt=""/></span><b>' + esc(a.name) + '</b><span style="color:var(--muted)">' + esc(st) + '</span></span>';
+      return '<span class="chip clickable" data-dk="app" data-dn="' + esc(a.name) + '" title="Click for details"><span class="chipbadge"><img src="' + esc(iconSrc(a.name, a.bundleID)) + '" alt=""/></span><b>' + esc(a.name) + '</b><span style="color:var(--muted)">' + esc(st) + '</span></span>';
     }).join('');
   }
 
@@ -719,17 +935,39 @@ td { border-bottom: 1px solid rgba(15,23,42,0.06); }
     }
     function trace(arr, col, alpha) {
       var pts = arr.map(function (v, i) { return [cx(i), padT + ih - v / maxV * ih]; });
+      if (pts.length === 1) {
+        var y0 = pts[0][1].toFixed(1), xL = (padL + iw * 0.2).toFixed(1), xR = (padL + iw * 0.8).toFixed(1);
+        s.push('<path d="M' + xL + ' ' + y0 + ' H' + xR + ' V' + (padT + ih) + ' H' + xL + 'Z" fill="' + col + '" opacity="' + alpha + '"/>');
+        s.push('<line x1="' + xL + '" y1="' + y0 + '" x2="' + xR + '" y2="' + y0 + '" stroke="' + col + '" stroke-width="2.4" stroke-linecap="round"/>');
+        s.push('<circle cx="' + pts[0][0].toFixed(1) + '" cy="' + y0 + '" r="4.5" fill="' + col + '"/>');
+        return;
+      }
       var d = 'M' + pts[0][0].toFixed(1) + ' ' + pts[0][1].toFixed(1);
       for (var i = 1; i < pts.length; i++) {
         var mx = ((pts[i - 1][0] + pts[i][0]) / 2).toFixed(1);
         d += ' C' + mx + ' ' + pts[i - 1][1].toFixed(1) + ' ' + mx + ' ' + pts[i][1].toFixed(1) + ' ' + pts[i][0].toFixed(1) + ' ' + pts[i][1].toFixed(1);
       }
-      s.push('<path d="' + d + ' V' + (padT + ih) + ' H' + pts[0][0].toFixed(1) + 'Z" fill="' + col + '" opacity="' + alpha + '"/>');
+      const grad='usage'+s.length;
+      s.push('<defs><linearGradient id="'+grad+'" x1="0%" y1="0%" x2="0%" y2="100%"><stop stop-color="'+col+'" stop-opacity=".44"/><stop offset="100%" stop-color="'+col+'" stop-opacity=".025"/></linearGradient></defs>');
+      s.push('<path d="' + d + ' V' + (padT + ih) + ' H' + pts[0][0].toFixed(1) + 'Z" fill="url(#'+grad+')"/>');
+      if(pts.length<=31)pts.forEach(p=>s.push('<circle cx="'+p[0]+'" cy="'+p[1]+'" r="3.4" fill="'+col+'"/>'));
       s.push('<path d="' + d + '" fill="none" stroke="' + col + '" stroke-width="2.4" stroke-linecap="round"/>');
     }
     if (mode === 'localproxy') {
-      trace(daily.map(function (d) { return d.localTokens || 0; }), '#0284c7', 0.14);
+      trace(daily.map(function (d) { return d.localTokens || 0; }), '#34d399', 0.14);
       trace(daily.map(function (d) { return d.proxyTokens || 0; }), 'var(--from)', 0.16);
+    } else if (mode === 'combined') {
+      trace(vals, 'var(--from)', 0.16);
+      var maxS = Math.max.apply(null, daily.map(function (d) { return d.spend || 0; }).concat([0]));
+      if (maxS > 0) {
+        var spts = daily.map(function (d, i) { return [cx(i), padT + ih - (d.spend || 0) / maxS * ih]; });
+        var sd = 'M' + spts[0][0].toFixed(1) + ' ' + spts[0][1].toFixed(1);
+        for (var j = 1; j < spts.length; j++) {
+          var smx = ((spts[j - 1][0] + spts[j][0]) / 2).toFixed(1);
+          sd += ' C' + smx + ' ' + spts[j - 1][1].toFixed(1) + ' ' + smx + ' ' + spts[j][1].toFixed(1) + ' ' + spts[j][0].toFixed(1) + ' ' + spts[j][1].toFixed(1);
+        }
+        s.push('<path d="' + sd + '" fill="none" stroke="#fb7185" stroke-width="2.0" stroke-linecap="round" opacity="0.9"/>');
+      }
     } else {
       trace(vals, mode === 'spend' ? '#fb7185' : 'var(--from)', 0.16);
     }
@@ -745,34 +983,86 @@ td { border-bottom: 1px solid rgba(15,23,42,0.06); }
   }
 
   function renderOverview(rng) {
-    var html = '<section class="card kpis" id="kpis">' +
+    var html = '';
+    if (data.live && data.live.localOnly) {
+      html += '<section class="card" style="padding:12px 16px;display:flex;align-items:center;gap:12px"><span class="pill-tag live">Local-only mode</span><span class="grow" style="font-size:12.5px;color:var(--muted)">Tracking local harnesses (Claude Code, Codex, Factory, Antigravity, Ollama). Connect a LiteLLM proxy for spend &amp; team budgets.</span><button class="btn primary" id="connectgwbtn">Connect LiteLLM</button></section>';
+    }
+    var sm = savingsMeta(rng);
+    var rngCs = rng.costSource && VALID_COST_SOURCES[rng.costSource] ? rng.costSource : null;
+    var billedVal = money(rng.spend || 0), billedNote = 'Billed by proxy', billedStyle = '';
+    if (rngCs === 'estimated') {
+      billedVal = (rng.spend || 0) > 0 ? '~' + money(rng.spend) : '—';
+      billedNote = 'Estimated (not billed)';
+    } else if (rngCs === 'local' && !(rng.spend > 0)) {
+      billedVal = 'local'; billedNote = 'Local runtime (unmetered)'; billedStyle = ' style="color:var(--muted)"';
+    } else if (rngCs === 'subscription' && !(rng.spend > 0)) {
+      billedVal = 'plan'; billedNote = 'Covered by subscription'; billedStyle = ' style="color:var(--muted)"';
+    } else if (rngCs === 'unknown' && !(rng.spend > 0)) {
+      billedVal = '—'; billedNote = 'Cost not reported'; billedStyle = ' style="color:var(--muted)"';
+    } else if (!(rng.spend > 0) && (rng.tokens || 0) > 0 && ((data.live && data.live.localOnly) || !(rng.proxyTokens > 0))) {
+      billedVal = '—'; billedNote = 'No metered proxy spend'; billedStyle = ' style="color:var(--muted)"';
+    } else if ((rng.spend || 0) > 0 && ((rng.localTokens || 0) > 0 || rngCs === 'mixed')) {
+      billedNote = 'Billed by proxy · excludes unbilled';
+    } else if (!(rng.spend > 0) && !(rng.tokens > 0)) {
+      billedVal = '$0.00'; billedNote = 'No usage in period';
+    }
+    if ((rng.unpricedSpend || 0) > 0.0000005) billedNote += ' · ' + money(rng.unpricedSpend) + ' unpriced';
+    var directVal = sm.hasComparison ? ('~' + money(rng.directListPrice)) : '—';
+    var directStyle = sm.hasComparison ? '' : ' style="color:var(--muted)"';
+    var directNote = sm.hasComparison
+      ? (sm.isPartial ? ('Est. on ' + sm.coveragePct.toFixed(0) + '% of billed spend' + ((sm.unpricedSpend || 0) > 0.0000005 ? ' · ' + money(sm.unpricedSpend) + ' unpriced' : '')) : 'Cache-aware list-price est.')
+      : 'No comparable billed usage';
+    var savNeg = (rng.savings || 0) < 0;
+    var savVal = sm.hasComparison ? ((savNeg ? '' : '~') + money(rng.savings)) : '—';
+    var savStyle = !sm.hasComparison ? ' style="color:var(--muted)"' : (savNeg ? ' style="color:var(--rose)"' : '');
+    var savNote = !sm.hasComparison
+      ? 'No comparable billed usage'
+      : ((savNeg ? Math.abs(rng.savingsPct || 0).toFixed(1) + '% above direct' : (rng.savingsPct || 0).toFixed(1) + '% below direct') + (sm.isPartial ? ' · ' + sm.coveragePct.toFixed(0) + '% covered' : ''));
+    html += '<section class="card kpis" id="kpis">' +
       '<div class="kpi"><div class="label">Tokens burned</div><div class="value">' + fmtTok(rng.tokens) + '</div><div class="note">' + fmtTok(rng.localTokens) + ' local · ' + fmtTok(rng.completion) + ' out</div></div>' +
-      '<div class="kpi"><div class="label">LiteLLM spend</div><div class="value">' + money(rng.spend) + '</div><div class="note">Billed by proxy</div></div>' +
-      '<div class="kpi"><div class="label">Direct API est.</div><div class="value">' + money(rng.directListPrice) + '</div><div class="note">Cache-aware estimate</div></div>' +
-      '<div class="kpi"><div class="label">Est. savings</div><div class="value">' + money(rng.savings) + '</div><div class="note">' + (rng.savingsPct || 0).toFixed(1) + '% below direct</div></div>';
+      '<div class="kpi"><div class="label">Billed spend</div><div class="value"' + billedStyle + '>' + esc(billedVal) + '</div><div class="note">' + esc(billedNote) + '</div></div>' +
+      '<div class="kpi"><div class="label">Direct API est.</div><div class="value"' + directStyle + '>' + esc(directVal) + '</div><div class="note">' + esc(directNote) + '</div></div>' +
+      '<div class="kpi clickable" data-dk="savings" data-dn="' + esc(period) + '" title="Click for per-model savings breakdown"><div class="label">Est. savings ›</div><div class="value"' + savStyle + '>' + esc(savVal) + '</div><div class="note">' + esc(savNote) + '</div></div>';
     var kb = data.keyBudget, sub = data.subscriptions;
-    if (kb && kb.maxBudget > 0) {
-      var pct = Math.min(100, kb.spend / kb.maxBudget * 100);
-      html += '<div id="quota"><strong>Weekly budget ' + money(kb.spend) + ' / ' + money(kb.maxBudget) + '</strong><div class="bar"><i style="width:' + pct + '%"></i></div></div>';
+    if (kb && (kb.maxBudget > 0 || kb.teamMaxBudget > 0)) {
+      var resetTxt = '';
+      if (kb.resetAtEpoch) {
+        var hrs = Math.max(0, (kb.resetAtEpoch - Date.now() / 1000) / 3600);
+        resetTxt = hrs >= 24 ? (' · resets in ' + Math.round(hrs / 24) + 'd') : (' · resets in ' + Math.max(1, Math.round(hrs)) + 'h');
+      }
+      if (kb.maxBudget > 0) {
+        var pct = Math.min(100, kb.spend / kb.maxBudget * 100);
+        html += '<div id="quota"><strong>Key budget ' + money(kb.spend) + ' / ' + money(kb.maxBudget) + '</strong><div class="bar"><i style="width:' + pct + '%"></i></div><span>' + pct.toFixed(0) + '%' + resetTxt + '</span></div>';
+      }
+      if (kb.teamMaxBudget > 0) {
+        var tsp = kb.teamSpend || 0, tpct = Math.min(100, tsp / kb.teamMaxBudget * 100), tOver = tsp >= kb.teamMaxBudget;
+        var tLim = (kb.teamRpmLimit ? ' · ' + kb.teamRpmLimit + ' RPM' : '') + (kb.teamTpmLimit ? ' · ' + fmtTok(kb.teamTpmLimit) + ' TPM' : '');
+        html += '<div id="quota"><strong' + (tOver ? ' style="color:#fb7185"' : '') + '>Team budget' + (kb.teamId ? ' (' + esc(kb.teamId) + ')' : '') + ' ' + money(tsp) + ' / ' + money(kb.teamMaxBudget) + (tOver ? ' · OVER BUDGET' : '') + '</strong><div class="bar"><i style="width:' + tpct + '%' + (tOver ? ';background:#fb7185' : '') + '"></i></div><span>' + tpct.toFixed(0) + '%' + tLim + '</span></div>';
+      }
     }
     if (sub && sub.enabled) {
       var spct = sub.monthlyCapUSD > 0 ? Math.min(100, sub.mtdTotalUSD / sub.monthlyCapUSD * 100) : 0;
       html += '<div id="substrip"><strong>Monthly AI ' + money(sub.mtdTotalUSD) + (sub.monthlyCapUSD > 0 ? ' / ' + money(sub.monthlyCapUSD) : '') + '</strong>' +
         (sub.monthlyCapUSD > 0 ? '<div class="bar"><i style="width:' + spct + '%"></i></div>' : '') +
         '<span>' + money(sub.monthlySubsUSD) + '/mo subs + ' + money(sub.mtdAPISpendUSD) + ' MTD API</span>' +
-        (rng.allDirectEstimate > 0 ? '<span class="roi-pos">' + period + ' API-equiv ' + money(rng.allDirectEstimate) + '</span>' : '') + '</div>';
+        (data.insights && isFinite(data.insights.forecast) ? '<span style="' + (sub.monthlyCapUSD > 0 && data.insights.forecast > sub.monthlyCapUSD ? 'color:var(--amber);font-weight:600' : '') + '">· projects ~' + money(data.insights.forecast) + '/mo est.</span>' : '') +
+        (rng.allDirectEstimate > 0 ? '<span class="roi-pos">' + period + ' API-equiv ~' + money(rng.allDirectEstimate) + '</span>' : '') + '</div>';
     }
     html += '</section>';
 
+    var chartBk = chartBuckets(rng);
+    var hourlyChart = chartBk.length && rng.hourly && rng.hourly.length;
     html += '<section class="card"><div class="cardhead"><h2>Usage</h2><div class="legend">' +
-      (mode === 'localproxy' ? '<span><span class="sw" style="background:var(--from)"></span>Proxy</span><span><span class="sw" style="background:#0284c7"></span>Local</span>' : '') +
+      (mode === 'localproxy' ? '<span><span class="sw" style="background:var(--from)"></span>Proxy</span><span><span class="sw" style="background:#34d399"></span>Local</span>' : mode === 'combined' ? '<span><span class="sw" style="background:var(--from)"></span>Tokens</span><span><span class="sw" style="background:#fb7185"></span>Spend $</span>' : '') +
+      (hourlyChart ? '<span class="prov-muted">UTC hours</span>' : '') + hourlyUnallocNote(rng) +
       '</div><div class="spacer"></div><div class="seg" id="modes">' +
-      '<button data-m="combined" class="' + (mode !== 'localproxy' && mode !== 'spend' ? 'on' : '') + '">Tokens</button>' +
+      '<button data-m="combined" class="' + (mode === 'combined' ? 'on' : '') + '">Combined</button>' +
+      '<button data-m="tokens" class="' + (mode === 'tokens' ? 'on' : '') + '">Tokens</button>' +
       '<button data-m="localproxy" class="' + (mode === 'localproxy' ? 'on' : '') + '">Local vs Proxy</button>' +
-      '<button data-m="spend" class="' + (mode === 'spend' ? 'on' : '') + '">Spend</button></div></div><div id="chart">' + renderChartSVG(rng.daily || []) + '</div></section>';
+      '<button data-m="spend" class="' + (mode === 'spend' ? 'on' : '') + '">Spend</button></div></div><div id="chart">' + renderChartSVG(chartBk) + '</div></section>';
 
-    var liveRows = (data.openApps || []).slice(0, 4).map(function (a) {
-      return '<div class="row"><span class="appbadge ' + (a.streaming ? 'streaming' : '') + '"><span class="disc"><img src="' + esc(iconSrc(a.name, a.bundleID)) + '" alt=""></span></span><div class="grow"><b>' + esc(a.name) + '</b><br><small style="color:var(--muted)">' + esc(a.trackingMode || 'proxy') + '</small></div><b>' + (a.streaming ? fmtRate(a.tokPerSec) + ' tok/s' : fmtTok(a.todayTokens || 0)) + '</b></div>';
+    var liveRows = (data.openApps || []).filter(function (a) { return a.running || a.streaming || (a.todayTokens || 0) > 0; }).slice(0, 4).map(function (a) {
+      return '<div class="row clickable" data-dk="app" data-dn="' + esc(a.name) + '"><span class="appbadge ' + (a.streaming ? 'streaming' : '') + '"><span class="disc"><img src="' + esc(iconSrc(a.name, a.bundleID)) + '" alt=""></span></span><div class="grow"><b>' + esc(a.name) + '</b><br><small style="color:var(--muted)">' + esc(a.trackingMode || 'proxy') + '</small></div><b>' + (a.streaming ? fmtRate(a.tokPerSec) + ' tok/s' : fmtTok(a.todayTokens || 0)) + '</b><span class="chev">›</span></div>';
     }).join('') || '<div class="empty">No active sessions</div>';
 
     var bHTML = '';
@@ -790,10 +1080,28 @@ td { border-bottom: 1px solid rgba(15,23,42,0.06); }
     html += '<div class="pair"><section class="card"><div class="cardhead"><h2>Live sessions</h2></div>' + liveRows + '</section>' +
       '<section class="card"><div class="cardhead"><h2>Budget</h2><div class="spacer"></div><button class="btn" id="editprefs">Edit</button></div>' + bHTML + '</section></div>';
 
-    var models = (rng.models || []).slice(0, 8).map(function (m) {
-      return '<tr><td><div style="display:flex;align-items:center;gap:8px"><span class="appbadge"><span class="disc"><img src="' + esc(iconSrc(m.name)) + '" alt=""></span></span><b>' + esc(m.name) + '</b></div></td><td class="num">' + fmtTok(m.tokens) + '</td><td class="num">' + money(m.directEstimate) + '</td><td class="num">' + (m.spend > 0 ? money(m.spend) : 'local') + '</td><td class="num sav-pos">' + money(m.savings) + '</td></tr>';
+    var mRows = (rng.models || []).slice().filter(function (m) {
+      return !modelQuery || String(m.name || '').toLowerCase().indexOf(modelQuery.toLowerCase()) >= 0;
+    }).sort(function (a, b) {
+      if (modelSort.key === 'name') {
+        var an = String(a.name || '').toLowerCase(), bn = String(b.name || '').toLowerCase();
+        return modelSort.desc ? (an > bn ? -1 : 1) : (an < bn ? -1 : 1);
+      }
+      return modelSort.desc ? (b[modelSort.key] || 0) - (a[modelSort.key] || 0) : (a[modelSort.key] || 0) - (b[modelSort.key] || 0);
+    }).slice(0, 8);
+    var mCaps = (kb && kb.modelMaxBudget) || {}, mSpends = (kb && kb.modelSpend) || {};
+    var models = mRows.map(function (m) {
+      var cap = mCaps[m.name];
+      var capNote = cap > 0 ? '<br><small style="color:var(--muted)">cap ' + money(mSpends[m.name] || m.spend) + ' / ' + money(cap) + '</small>' : '';
+      var mCs = inferCostSource(m, { kind: 'model' });
+      var mComparable = (mCs === 'billed' || mCs === 'mixed') && (m.spend || 0) > 0 && (m.directEstimate || 0) > 0;
+      var mSavCell = mComparable
+        ? '<span class="' + ((m.savings || 0) < 0 ? 'sav-neg' : 'sav-pos') + '">' + ((m.savings || 0) < 0 ? '' : '~') + money(m.savings) + '</span>'
+        : '<span class="prov-muted">—</span>';
+      var mDirCell = (m.directEstimate || 0) > 0 ? ('~' + money(m.directEstimate)) : '<span class="prov-muted">—</span>';
+      return '<tr class="clickable" data-dk="model" data-dn="' + esc(m.name) + '"><td><div style="display:flex;align-items:center;gap:8px"><span class="appbadge"><span class="disc"><img src="' + esc(iconSrc(m.name)) + '" alt=""></span></span><div><b>' + esc(m.name) + '</b>' + modelProvBadge(m) + capNote + '</div></div></td><td class="num">' + fmtTok(m.tokens) + '</td><td class="num">' + mDirCell + '</td><td class="num">' + fmtSpendHTML(m.spend, mCs, m.tokens) + '</td><td class="num">' + mSavCell + '<span class="chev">›</span></td></tr>';
     }).join('') || '<tr><td colspan="5" class="empty">No model data yet</td></tr>';
-    html += '<section class="card"><div class="cardhead"><h2>Top models</h2></div><table><thead><tr><th>Model</th><th class="num">Tokens</th><th class="num">Direct est.</th><th class="num">Actual</th><th class="num">Savings</th></tr></thead><tbody>' + models + '</tbody></table></section>';
+    html += '<section class="card"><div class="cardhead"><h2>Top models</h2><div class="spacer"></div><input class="search" id="modelsearch" placeholder="Search models" value="' + esc(modelQuery) + '"/></div><table><thead><tr><th data-ms="name" style="cursor:pointer">Model</th><th class="num" data-ms="tokens" style="cursor:pointer">Tokens</th><th class="num" data-ms="directEstimate" style="cursor:pointer">Direct est.</th><th class="num" data-ms="spend" style="cursor:pointer">Spend</th><th class="num" data-ms="savings" style="cursor:pointer">Est. savings</th></tr></thead><tbody>' + models + '</tbody></table></section>';
     return html;
   }
 
@@ -812,53 +1120,449 @@ td { border-bottom: 1px solid rgba(15,23,42,0.06); }
       '<div>' + rows + '</div></div></section>';
   }
 
+  // ---- Operations (P2): reconciliation, live fleet, model comparison, routing advisor, runway ----
+  var opsSessionSort = { key: 'spend', desc: true }, opsModelSort = { key: 'spend', desc: true }, opsQuery = { sessions: '', models: '' };
+  function opsFeed() { return (data && data.operations) || null; }
+  function opsFresh() {
+    var od = opsFeed();
+    if (!od || !od.lastSuccessEpoch) return { ok: false, age: -1, label: 'no feed' };
+    var age = Math.max(0, Math.round(Date.now() / 1000 - od.lastSuccessEpoch));
+    var label = age < 60 ? age + 's ago' : (age < 3600 ? Math.round(age / 60) + 'm ago' : (age / 3600).toFixed(1) + 'h ago');
+    return { ok: age < 180, age: age, label: label };
+  }
+  function opsSorted(rows, sort) {
+    return (rows || []).slice().sort(function (a, b) {
+      if (sort.key === 'name') {
+        var an = String(a.name || '').toLowerCase(), bn = String(b.name || '').toLowerCase();
+        return sort.desc ? (an > bn ? -1 : 1) : (an < bn ? -1 : 1);
+      }
+      return sort.desc ? (b[sort.key] || 0) - (a[sort.key] || 0) : (a[sort.key] || 0) - (b[sort.key] || 0);
+    });
+  }
+  function opsDot(level) { return level === 'alert' ? '#fb7185' : level === 'warn' ? 'var(--amber)' : 'var(--emerald)'; }
+  function opsSignalRows(items, emptyText) {
+    return (items && items.length ? items : []).map(function (s) {
+      return '<div class="row"><span class="dot" style="background:' + opsDot(s[0]) + '"></span><span class="grow">' + s[1] + '</span><span style="color:var(--muted);font-size:11px">' + esc(String(s[0]).toUpperCase()) + '</span></div>';
+    }).join('') || '<div class="empty">' + esc(emptyText) + '</div>';
+  }
+  function opsChart(daily, attrPct) {
+    if (!daily || !daily.length) return '<div class="empty">No daily data yet</div>';
+    curBuckets = daily;
+    var W = 860, H = 190, padL = 50, padR = 20, padT = 18, padB = 26;
+    var iw = W - padL - padR, ih = H - padT - padB, n = daily.length, slot = iw / n;
+    var vals = daily.map(function (d) { return d.spend || 0; });
+    var maxV = Math.max.apply(null, vals.concat([0.0001]));
+    var cx = function (i) { return n === 1 ? padL + iw / 2 : padL + i * slot + slot / 2; };
+    var s = ['<svg viewBox="0 0 ' + W + ' ' + H + '">'];
+    for (var g = 0; g <= 3; g++) {
+      var y = padT + ih * (1 - g / 3);
+      s.push('<line x1="' + padL + '" y1="' + y + '" x2="' + (W - padR) + '" y2="' + y + '" stroke="var(--line)" stroke-dasharray="3 4"/>');
+      s.push('<text x="' + (padL - 8) + '" y="' + (y + 4) + '" fill="var(--muted)" font-size="11" text-anchor="end">' + money(maxV * g / 3) + '</text>');
+    }
+    function trace(arr, col) {
+      var pts = arr.map(function (v, i) { return [cx(i), padT + ih - v / maxV * ih]; });
+      if (pts.length === 1) { s.push('<circle cx="' + pts[0][0].toFixed(1) + '" cy="' + pts[0][1].toFixed(1) + '" r="4" fill="' + col + '"/>'); return; }
+      var d = 'M' + pts.map(function (p) { return p[0].toFixed(1) + ' ' + p[1].toFixed(1); }).join(' L');
+      s.push('<path d="' + d + '" fill="none" stroke="' + col + '" stroke-width="2.2" stroke-linecap="round"/>');
+    }
+    trace(vals, '#fb7185');
+    trace(daily.map(function (d) { return (d.spend || 0) * attrPct; }), 'var(--emerald)');
+    var step = Math.max(1, Math.ceil(n / 7));
+    for (var i = 0; i < n; i += step) {
+      var lab = String(daily[i].date || '');
+      s.push('<text x="' + cx(i).toFixed(1) + '" y="' + (H - 6) + '" fill="var(--muted)" font-size="11" text-anchor="middle">' + esc(lab.indexOf('-') < 0 ? lab : dayLabel(lab)) + '</text>');
+    }
+    for (var j = 0; j < n; j++) s.push('<rect data-i="' + j + '" x="' + (padL + j * slot).toFixed(1) + '" y="' + padT + '" width="' + slot.toFixed(1) + '" height="' + ih + '" fill="transparent"/>');
+    s.push('</svg>');
+    return s.join('');
+  }
+  function reconFlags(rng, ctx) {
+    var f = [], fresh = opsFresh(), od = opsFeed();
+    ['apps', 'models'].forEach(function (key) {
+      var rows = rng[key] || [];
+      var delta = rows.reduce(function (s, r) { return s + (r.tokens || 0); }, 0) - rng.tokens;
+      if (Math.abs(delta) > 0.5) f.push(['alert', key + ': ' + fmtTok(Math.abs(delta)) + (delta > 0 ? ' excess' : ' missing') + ' tokens vs daily totals']);
+    });
+    if (rng.spend > 0 && ctx.residual > Math.max(0.005, rng.spend * 0.05)) f.push(['alert', 'Residual spend ' + money(ctx.residual) + ' (' + ctx.residualPct.toFixed(1) + '% of period) is not attributed to any model']);
+    if ((rng.unmatchedSpend || 0) > 0.0001) f.push(['warn', 'Unmatched spend ' + money(rng.unmatchedSpend) + ' in ' + esc(period) + ' is not tied to an app or model']);
+    if (rng.spend > 0 && ctx.coverage < 95) f.push(['warn', 'Attribution coverage ' + ctx.coverage.toFixed(1) + '% — ' + money(Math.max(0, rng.spend - ctx.attributedSpend)) + ' unexplained']);
+    if ((ctx.unpricedSpend || 0) > 0.0001) f.push(['warn', 'Pricing coverage ' + ctx.pricingCoverage.toFixed(1) + '% — ' + money(ctx.unpricedSpend) + ' on models without rates is excluded from savings']);
+    if (!od) f.push(['warn', 'Operations feed not connected yet — session cost and latency views are waiting on the proxy']);
+    else if (!fresh.ok) f.push(['warn', 'Operations feed stale (' + fresh.label + ')']);
+    if (rng.tokens > 0 && (rng.proxyTokens || 0) === 0) f.push(['info', 'Period is local-only — reconciliation covers proxy spend']);
+    if (!f.length) f.push(['ok', 'All measured spend reconciles against attributed models']);
+    return f;
+  }
+  function renderRecon(rng) {
+    var fresh = opsFresh(), od = opsFeed();
+    var attributedSpend = 0;
+    (rng.models || []).forEach(function (m) { if (!m.isResidual && m.name !== 'other') attributedSpend += m.spend || 0; });
+    var appsSpend = 0;
+    (rng.apps || []).forEach(function (a) { appsSpend += a.spend || 0; });
+    var residual = Math.max(0, rng.spend - attributedSpend);
+    var unmatched = rng.unmatchedSpend || 0;
+    var residualPct = rng.spend > 0 ? residual / rng.spend * 100 : 0;
+    var attrPct = rng.spend > 0 ? Math.max(0, Math.min(1, attributedSpend / rng.spend)) : 0;
+    // Attribution quality (app residual) and pricing coverage (savings comparability)
+    // are distinct measures; keep them separate rather than reusing rng.coveragePct,
+    // which is pricing coverage only.
+    var coverage = rng.spend > 0
+      ? Math.max(0, Math.min(100, (rng.spend - unmatched) / rng.spend * 100))
+      : 100;
+    var coveredSpend = rng.coveredSpend || 0;
+    var pricingCoverage = (rng.coveragePct != null && isFinite(rng.coveragePct))
+      ? Math.max(0, Math.min(100, rng.coveragePct))
+      : (rng.spend > 0 ? Math.min(100, coveredSpend / rng.spend * 100) : (coveredSpend > 0 ? 100 : 0));
+    var unpriced = rng.unpricedSpend != null ? Math.max(0, rng.unpricedSpend) : Math.max(0, rng.spend - coveredSpend);
+    var qCol = coverage >= 98 ? 'var(--emerald)' : coverage >= 90 ? 'var(--amber)' : '#fb7185';
+    var qLbl = coverage >= 98 ? 'good coverage' : coverage >= 90 ? 'fair coverage' : 'poor coverage';
+    var pCol = pricingCoverage >= 98 ? 'var(--emerald)' : pricingCoverage >= 90 ? 'var(--amber)' : '#fb7185';
+    var html = '<section class="card kpis">' +
+      '<div class="kpi"><div class="label">Proxy spend · ' + esc(period) + '</div><div class="value">' + money(rng.spend) + '</div><div class="note">' + fmtTok(rng.requests || 0) + ' requests · ' + fmtTok(rng.proxyTokens || 0) + ' proxy tok</div></div>' +
+      '<div class="kpi"><div class="label">Attributed to models</div><div class="value">' + money(attributedSpend) + '</div><div class="note">' + (rng.spend > 0 ? (attrPct * 100).toFixed(1) + '% of spend' : 'no proxy spend') + '</div></div>' +
+      '<div class="kpi"><div class="label">Residual (unattributed)</div><div class="value" style="color:' + (residual > 0.0001 ? 'var(--amber)' : 'var(--emerald)') + '">' + money(residual) + '</div><div class="note">' + residualPct.toFixed(1) + '% of period spend</div></div>' +
+      '<div class="kpi"><div class="label">App residual (unmatched)</div><div class="value" style="color:' + (unmatched > 0.0001 ? 'var(--amber)' : 'inherit') + '">' + money(unmatched) + '</div><div class="note">spend not tied to an app or model</div></div>' +
+      '<div class="kpi"><div class="label">Attribution quality</div><div class="value" style="color:' + qCol + '">' + coverage.toFixed(1) + '%</div><div class="note">' + qLbl + '</div></div>' +
+      '<div class="kpi"><div class="label">Pricing coverage</div><div class="value" style="color:' + pCol + '">' + pricingCoverage.toFixed(1) + '%</div><div class="note">' + (unpriced > 0.0000005 ? money(unpriced) + ' unpriced' : 'all measured spend priced') + '</div></div>' +
+      '<div class="kpi"><div class="label">Feed freshness</div><div class="value" style="font-size:22px">' + esc(fresh.label) + '</div><div class="note">' + (fresh.ok ? 'operations live' : (od ? 'may lag' : 'waiting for proxy feed')) + '</div></div></section>';
+    html += '<section class="card"><div class="cardhead"><h2>Auto flags</h2></div>' + opsSignalRows(reconFlags(rng, { residual: residual, residualPct: residualPct, coverage: coverage, attributedSpend: attributedSpend, pricingCoverage: pricingCoverage, unpricedSpend: unpriced }), 'No flags') + '</section>';
+    html += '<section class="card"><div class="cardhead"><h2>Residual over time</h2><div class="legend"><span><span class="sw" style="background:#fb7185"></span>Spend</span><span><span class="sw" style="background:var(--emerald)"></span>Attributed (est.)</span>' + (rng.hourly && rng.hourly.length ? '<span class="prov-muted">UTC hours</span>' : '') + hourlyUnallocNote(rng) + '</div></div>' + opsChart(chartBuckets(rng), attrPct) + '</section>';
+    var pa = rng.pricingAssumptions || {};
+    var paRows = [];
+    var basis = { measured_requests: 'measured requests', measured_range: 'measured range output ratio', assumed_default: 'assumed default (5% output)' };
+    var cacheBasis = { measured_requests: 'measured requests', mixed: 'partially measured', assumed_heuristic: 'assumed heuristic (50/85%)' };
+    paRows.push(['Output ratio basis', basis[pa.outputRatioSource] || 'assumed']);
+    paRows.push(['Cache-hit basis', cacheBasis[pa.cacheHitSource] || 'assumed']);
+    paRows.push(['Models measured / priced / unpriced', (pa.measuredModelsCount || 0) + ' / ' + (pa.pricedModelsCount || 0) + ' / ' + (pa.unpricedModelsCount || 0)]);
+    paRows.push(['Savings floor & clamp', 'none applied — signed premiums preserved']);
+    html += '<section class="card"><div class="cardhead"><h2>Estimate basis</h2></div>' + paRows.map(function (kv) {
+      return '<div class="row"><span class="grow" style="color:var(--muted)">' + esc(kv[0]) + '</span><span>' + esc(kv[1]) + '</span></div>';
+    }).join('') + '</section>';
+    var appRows = opsSorted(rng.apps || [], { key: 'spend', desc: true }).slice(0, 6);
+    var modelRows = opsSorted(rng.models || [], { key: 'spend', desc: true }).slice(0, 6);
+    var appResid = Math.max(0, rng.spend - appsSpend);
+    var share = function (v) { return rng.spend > 0 ? (v / rng.spend * 100).toFixed(1) + '%' : '—'; };
+    html += '<div class="pair"><section class="card"><div class="cardhead"><h2>App residual</h2></div>' +
+      (appRows.length ? '<table><thead><tr><th>App</th><th class="num">Tokens</th><th class="num">Spend</th><th class="num">Share</th></tr></thead><tbody>' +
+        appRows.map(function (a) {
+          return '<tr><td><div style="display:flex;align-items:center;gap:8px"><span class="appbadge"><span class="disc"><img src="' + esc(iconSrc(a.name)) + '" alt=""></span></span><b>' + esc(a.name) + '</b></div></td><td class="num">' + fmtTok(a.tokens) + '</td><td class="num">' + money(a.spend) + '</td><td class="num">' + share(a.spend) + '</td></tr>';
+        }).join('') +
+        '<tr><td style="color:var(--muted)">All apps</td><td></td><td class="num">' + money(appsSpend) + '</td><td class="num">' + share(appsSpend) + '</td></tr>' +
+        '<tr><td style="color:' + (appResid > 0.0001 ? 'var(--amber)' : 'var(--emerald)') + '"><b>Residual</b></td><td></td><td class="num"><b>' + money(appResid) + '</b></td><td class="num">' + share(appResid) + '</td></tr></tbody></table>'
+        : '<div class="empty">No app data for ' + esc(period) + '</div>') + '</section>' +
+      '<section class="card"><div class="cardhead"><h2>Model residual</h2></div>' +
+      (modelRows.length ? '<table><thead><tr><th>Model</th><th class="num">Tokens</th><th class="num">Spend</th><th class="num">Share</th></tr></thead><tbody>' +
+        modelRows.map(function (m) {
+          return '<tr><td><div style="display:flex;align-items:center;gap:8px"><span class="appbadge"><span class="disc"><img src="' + esc(iconSrc(m.name)) + '" alt=""></span></span><b>' + esc(m.name) + '</b></div></td><td class="num">' + fmtTok(m.tokens) + '</td><td class="num">' + money(m.spend) + '</td><td class="num">' + share(m.spend) + '</td></tr>';
+        }).join('') +
+        '<tr><td style="color:var(--muted)">Attributed total</td><td></td><td class="num">' + money(attributedSpend) + '</td><td class="num">' + share(attributedSpend) + '</td></tr>' +
+        '<tr><td style="color:' + (residual > 0.0001 ? 'var(--amber)' : 'var(--emerald)') + '"><b>Residual</b></td><td></td><td class="num"><b>' + money(residual) + '</b></td><td class="num">' + share(residual) + '</td></tr></tbody></table>'
+        : '<div class="empty">No model data for ' + esc(period) + '</div>') + '</section></div>';
+    return html;
+  }
+  function renderOpsCost() {
+    var od = opsFeed();
+    var sessions = (od && od.sessions) || [];
+    var totSpend = 0, totTok = 0, totReq = 0;
+    sessions.forEach(function (s) { totSpend += s.spend || 0; totTok += s.tokens || 0; totReq += s.requests || 0; });
+    var rows = opsSorted(sessions, opsSessionSort).filter(function (s) {
+      return !opsQuery.sessions || String(s.name || '').toLowerCase().indexOf(opsQuery.sessions.toLowerCase()) >= 0;
+    });
+    var top = opsSorted(sessions, { key: 'spend', desc: true })[0] || null;
+    var html = '<section class="card kpis">' +
+      '<div class="kpi"><div class="label">Sessions tracked</div><div class="value">' + sessions.length + '</div><div class="note">recent proxy window</div></div>' +
+      '<div class="kpi"><div class="label">Session spend</div><div class="value">' + money(totSpend) + '</div><div class="note">' + fmtTok(totReq) + ' requests</div></div>' +
+      '<div class="kpi"><div class="label">Session tokens</div><div class="value">' + fmtTok(totTok) + '</div><div class="note">avg ' + money(totReq > 0 ? totSpend / totReq : 0) + ' per request</div></div>' +
+      '<div class="kpi"><div class="label">Top session</div><div class="value" style="font-size:20px">' + esc(top ? String(top.name) : '—') + '</div><div class="note">' + (top ? money(top.spend || 0) + ' · ' + fmtTok(top.tokens || 0) + ' tok' : 'no sessions yet') + '</div></div></section>';
+    html += '<section class="card"><div class="cardhead"><h2>Session cost</h2><div class="spacer"></div><input class="search" id="opsesssearch" placeholder="Filter sessions" value="' + esc(opsQuery.sessions) + '"/></div>' +
+      (rows.length ? '<table><thead><tr><th data-ocss="name" style="cursor:pointer">Session</th><th class="num" data-ocss="requests" style="cursor:pointer">Requests</th><th class="num" data-ocss="tokens" style="cursor:pointer">Tokens</th><th class="num" data-ocss="spend" style="cursor:pointer">Spend</th><th class="num">$ / request</th><th style="width:20%">Share of spend</th></tr></thead><tbody>' +
+        rows.map(function (s) {
+          var per = (s.requests || 0) > 0 ? (s.spend || 0) / s.requests : 0;
+          var sh = totSpend > 0 ? (s.spend || 0) / totSpend * 100 : 0;
+          return '<tr><td><b>' + esc(s.name) + '</b></td><td class="num">' + fmtTok(s.requests || 0) + '</td><td class="num">' + fmtTok(s.tokens || 0) + '</td><td class="num">' + money(s.spend || 0) + '</td><td class="num">' + (per > 0 ? money(per) : '—') + '</td><td><div style="display:flex;align-items:center;gap:8px"><div class="bar"><i style="width:' + Math.max(2, sh).toFixed(1) + '%"></i></div><span style="color:var(--muted);font-size:11.5px;min-width:40px;text-align:right">' + sh.toFixed(1) + '%</span></div></td></tr>';
+        }).join('') + '</tbody></table>'
+        : '<div class="empty">' + (od ? 'No sessions in the recent window yet' : 'Operations feed not connected yet — waiting for the proxy') + '</div>') + '</section>';
+    return html;
+  }
+  function renderFleet() {
+    var live = data.live || {}, lim = data.keyBudget || {};
+    var apps = (data.liveApps || []).slice().sort(function (a, b) { return (b.tokPerSec || 0) - (a.tokPerSec || 0); });
+    var totTps = apps.reduce(function (s, a) { return s + (a.tokPerSec || 0); }, 0);
+    var streaming = apps.filter(function (a) { return (a.tokPerSec || 0) > 0; });
+    var rpmOver = (lim.rpmLimit || 0) > 0 && (live.rpm || 0) > lim.rpmLimit;
+    var tpmOver = (lim.tpmLimit || 0) > 0 && (live.tpm || 0) > lim.tpmLimit;
+    var spike = (live.perHour || 0) > 0 && (live.fivePerHour || 0) > live.perHour * 2;
+    var html = '<section class="card kpis">' +
+      '<div class="kpi"><div class="label">Fleet throughput</div><div class="value">' + fmtRate(live.tokPerSec || 0) + '</div><div class="note">tok/s · ' + streaming.length + ' streaming app' + (streaming.length === 1 ? '' : 's') + '</div></div>' +
+      '<div class="kpi"><div class="label">Requests / min</div><div class="value" style="color:' + (rpmOver ? '#fb7185' : 'inherit') + '">' + fmtRate(live.rpm || 0) + '</div><div class="note">' + (rpmOver ? 'OVER key RPM limit ' + lim.rpmLimit : ((lim.rpmLimit || 0) > 0 ? 'key limit ' + lim.rpmLimit : 'no key RPM limit set')) + '</div></div>' +
+      '<div class="kpi"><div class="label">Tokens / min</div><div class="value" style="color:' + (tpmOver ? '#fb7185' : 'inherit') + '">' + fmtTok(live.tpm || 0) + '</div><div class="note">' + (tpmOver ? 'OVER key TPM limit ' + fmtTok(lim.tpmLimit) : ((lim.tpmLimit || 0) > 0 ? 'key limit ' + fmtTok(lim.tpmLimit) : 'no key TPM limit set')) + '</div></div>' +
+      '<div class="kpi"><div class="label">Burn rate</div><div class="value" style="color:' + (spike ? 'var(--amber)' : 'inherit') + '">' + money(live.perHour || 0) + '</div><div class="note">per hour' + (spike ? ' · 5-min spike ' + money(live.fivePerHour) + '/hr' : '') + '</div></div></section>';
+    var sig = [];
+    if (rpmOver) sig.push(['alert', 'Requests/min ' + Math.round(live.rpm) + ' exceeds the key RPM limit of ' + lim.rpmLimit]);
+    if (tpmOver) sig.push(['alert', 'Tokens/min ' + fmtTok(live.tpm) + ' exceeds the key TPM limit of ' + fmtTok(lim.tpmLimit)]);
+    if (live.proxyOffline) sig.push(['alert', 'Proxy offline — live rates are stale and requests may be failing']);
+    if (spike) sig.push(['warn', 'Spend spiking: last 5 minutes run ' + money(live.fivePerHour) + '/hr vs ' + money(live.perHour) + '/hr average']);
+    streaming.forEach(function (a) {
+      var sh = totTps > 0 ? (a.tokPerSec || 0) / totTps * 100 : 0;
+      if (sh > 60) sig.push(['warn', esc(a.name) + ' is driving ' + sh.toFixed(0) + '% of live fleet throughput']);
+      else if ((a.tokPerSec || 0) > 20000) sig.push(['warn', esc(a.name) + ' sustaining ' + fmtRate(a.tokPerSec) + ' tok/s']);
+    });
+    if (live.offline) sig.push(['info', 'Fleet quiet — no live burn detected anywhere']);
+    html += '<section class="card"><div class="cardhead"><h2>Runaway signals</h2></div>' + opsSignalRows(sig, 'No runaway signals right now') + '</section>';
+    html += '<section class="card"><div class="cardhead"><h2>Fleet (' + apps.length + ')</h2></div>' +
+      (apps.length ? '<table><thead><tr><th>App</th><th class="num">Live rate</th><th class="num">Tokens (window)</th><th class="num">Spend (window)</th><th style="width:22%">Share of throughput</th></tr></thead><tbody>' +
+        apps.map(function (a) {
+          var tps = a.tokPerSec || 0, sh = totTps > 0 ? tps / totTps * 100 : 0;
+          return '<tr><td><div style="display:flex;align-items:center;gap:8px"><span class="appbadge ' + (tps > 0 ? 'streaming' : '') + '"><span class="disc"><img src="' + esc(iconSrc(a.name)) + '" alt=""></span></span><b>' + esc(a.name) + '</b></div></td><td class="num" style="color:' + (tps > 0 ? 'var(--emerald)' : 'var(--muted)') + '">' + (tps > 0 ? fmtRate(tps) + ' tok/s' : 'idle') + '</td><td class="num">' + fmtTok(a.tokens || 0) + '</td><td class="num">' + money(a.spend || 0) + '</td><td><div style="display:flex;align-items:center;gap:8px"><div class="bar"><i style="width:' + Math.max(2, sh).toFixed(1) + '%"></i></div><span style="color:var(--muted);font-size:11.5px;min-width:40px;text-align:right">' + sh.toFixed(1) + '%</span></div></td></tr>';
+        }).join('') + '</tbody></table>' : '<div class="empty">No apps in the live window</div>') + '</section>';
+    return html;
+  }
+  function renderModelCmp(rng) {
+    var od = opsFeed();
+    var hasLat = !!(od && od.models && od.models.length);
+    var src = hasLat ? od.models : (rng.models || []);
+    var rows = opsSorted((src || []).map(function (m) {
+      var tok = m.tokens || 0, sp = m.spend || 0;
+      return { name: m.name, tokens: tok, spend: sp, requests: m.requests || 0, avgLatency: m.avgLatency || 0, p95Latency: m.p95Latency || 0, tokPerSec: m.tokPerSec || 0, cachePct: m.cachePct || 0, perM: tok > 0 ? sp / tok * 1e6 : 0 };
+    }), opsModelSort).filter(function (m) {
+      return !opsQuery.models || String(m.name || '').toLowerCase().indexOf(opsQuery.models.toLowerCase()) >= 0;
+    });
+    var totTok = 0, totSpend = 0, cacheTok = 0;
+    (src || []).forEach(function (m) { totTok += m.tokens || 0; totSpend += m.spend || 0; cacheTok += (m.tokens || 0) * (m.cachePct || 0) / 100; });
+    var fastest = rows.filter(function (m) { return m.tokPerSec > 0; }).sort(function (a, b) { return b.tokPerSec - a.tokPerSec; })[0] || null;
+    var cheapest = rows.filter(function (m) { return m.perM > 0; }).sort(function (a, b) { return a.perM - b.perM; })[0] || null;
+    var html = '<section class="card kpis">' +
+      '<div class="kpi"><div class="label">Models compared</div><div class="value">' + (src || []).length + '</div><div class="note">' + (hasLat ? 'operations feed' : 'period rollup — latency needs the feed') + '</div></div>' +
+      '<div class="kpi"><div class="label">Fastest</div><div class="value" style="font-size:18px">' + (fastest ? esc(fastest.name) : '—') + '</div><div class="note">' + (fastest ? fmtRate(fastest.tokPerSec) + ' tok/s' : 'no throughput data') + '</div></div>' +
+      '<div class="kpi"><div class="label">Cheapest / 1M tok</div><div class="value" style="font-size:18px">' + (cheapest ? esc(cheapest.name) : '—') + '</div><div class="note">' + (cheapest ? money(cheapest.perM) : 'no priced usage') + '</div></div>' +
+      '<div class="kpi"><div class="label">Cache hit share</div><div class="value">' + (totTok > 0 ? (cacheTok / totTok * 100).toFixed(1) + '%' : '—') + '</div><div class="note">' + fmtTok(cacheTok) + ' cache-served tok</div></div></section>';
+    html += '<section class="card"><div class="cardhead"><h2>Model comparison</h2><div class="spacer"></div><input class="search" id="opsmodsearch" placeholder="Filter models" value="' + esc(opsQuery.models) + '"/></div>' +
+      (rows.length ? '<table><thead><tr><th data-ocsm="name" style="cursor:pointer">Model</th><th class="num" data-ocsm="tokens" style="cursor:pointer">Tokens</th><th class="num" data-ocsm="spend" style="cursor:pointer">Spend</th><th class="num" data-ocsm="perM" style="cursor:pointer">$ / 1M tok</th><th class="num" data-ocsm="requests" style="cursor:pointer">Reqs</th><th class="num" data-ocsm="avgLatency" style="cursor:pointer">Avg latency</th><th class="num" data-ocsm="p95Latency" style="cursor:pointer">p95</th><th class="num" data-ocsm="tokPerSec" style="cursor:pointer">Tok/s</th><th class="num" data-ocsm="cachePct" style="cursor:pointer">Cache</th></tr></thead><tbody>' +
+        rows.map(function (m) {
+          return '<tr><td><b>' + esc(m.name) + '</b></td><td class="num">' + fmtTok(m.tokens) + '</td><td class="num">' + money(m.spend) + '</td><td class="num">' + (m.perM > 0 ? money(m.perM) : '—') + '</td><td class="num">' + fmtTok(m.requests) + '</td><td class="num">' + (hasLat && m.avgLatency > 0 ? m.avgLatency.toFixed(0) + ' ms' : '—') + '</td><td class="num">' + (hasLat && m.p95Latency > 0 ? m.p95Latency.toFixed(0) + ' ms' : '—') + '</td><td class="num">' + (m.tokPerSec > 0 ? fmtRate(m.tokPerSec) : '—') + '</td><td class="num">' + (hasLat && (m.cachePct || 0) > 0 ? m.cachePct.toFixed(0) + '%' : '—') + '</td></tr>';
+        }).join('') + '</tbody></table>'
+        : '<div class="empty">' + (od ? 'No models in the operations window yet' : 'Operations feed not connected yet — showing period rollups') + '</div>') + '</section>';
+    return html;
+  }
+  function renderRoutingRec(rng) {
+    var od = opsFeed();
+    var src = (od && od.models && od.models.length) ? od.models : (rng.models || []);
+    var priced = (src || []).map(function (m) {
+      var tok = m.tokens || 0, sp = m.spend || 0;
+      return { name: m.name, tokens: tok, spend: sp, perM: tok > 0 ? sp / tok * 1e6 : 0 };
+    }).filter(function (m) { return m.perM > 0; }).sort(function (a, b) { return b.perM - a.perM; });
+    var floorM = priced.slice().sort(function (a, b) { return a.perM - b.perM; })[0] || null;
+    var totTok = priced.reduce(function (s, m) { return s + m.tokens; }, 0);
+    var recs = [];
+    if (floorM) {
+      priced.forEach(function (m) {
+        if (m === floorM || floorM.perM <= 0) return;
+        var ratio = m.perM / floorM.perM;
+        if (ratio < 1.5) return;
+        if (m.tokens < totTok * 0.02 && m.spend < 0.5) return;
+        var saving = m.tokens * 0.3 * (m.perM - floorM.perM) / 1e6;
+        recs.push({ name: m.name, perM: m.perM, ratio: ratio, share: totTok > 0 ? m.tokens / totTok * 100 : 0, saving: saving, floor: floorM.name, floorPerM: floorM.perM });
+      });
+    }
+    var html = '<section class="card" style="padding:12px 16px;display:flex;align-items:center;gap:12px"><span class="pill-tag">Advisory only</span><span class="grow" style="font-size:12.5px;color:var(--muted)">Cautious suggestions from measured cost per 1M tokens. Verify output quality on real tasks before shifting any traffic.</span></section>';
+    if (recs.length) {
+      html += recs.map(function (r) {
+        return '<section class="card"><div class="cardhead"><h2>' + esc(r.name) + '</h2><div class="spacer"></div><span class="pill-tag">shift ≤ 30%</span></div>' +
+          '<div class="row"><span class="grow">Current blended cost</span><b>' + money(r.perM) + ' / 1M tok</b></div>' +
+          '<div class="row"><span class="grow">Cheapest measured alternative</span><b>' + esc(r.floor) + ' · ' + money(r.floorPerM) + ' / 1M tok</b></div>' +
+          '<div class="row"><span class="grow">Period traffic share</span><b>' + r.share.toFixed(1) + '%</b></div>' +
+          '<div class="row"><span class="grow">Potential saving if 30% shifts</span><b style="color:var(--emerald)">' + money(r.saving) + '</b></div>' +
+          '<div class="row" style="color:var(--muted);font-size:12px">Saving scales with the share actually rerouted; capability gaps are not modeled — start with a small canary share.</div></section>';
+      }).join('');
+    } else {
+      html += '<section class="card"><div class="empty">' + (priced.length < 2 ? (priced.length ? 'Only one priced model measured — need at least two to compare routes' : 'No priced model usage measured yet') : 'No model is priced ≥ 1.5× the cheapest measured route — no change suggested') + '</div></section>';
+    }
+    return html;
+  }
+  function renderRunway(rng) {
+    var kb = data.keyBudget || null, sub = data.subscriptions || null;
+    var burnDay = (rng.dayCount || 0) > 0 ? (rng.spend || 0) / rng.dayCount : 0;
+    var html = '';
+    if (!kb || ((kb.maxBudget || 0) <= 0 && (kb.teamMaxBudget || 0) <= 0)) {
+      html += '<section class="card"><div class="cardhead"><h2>Runway</h2></div><div class="empty">No key or team budget configured. Set a monthly budget in Preferences to compute runway.</div></section>';
+    } else {
+      var keyPct = kb.maxBudget > 0 ? Math.min(999, kb.spend / kb.maxBudget * 100) : 0;
+      var keyRem = kb.maxBudget > 0 ? Math.max(0, kb.maxBudget - kb.spend) : 0;
+      var keyRun = kb.maxBudget > 0 && burnDay > 0 ? keyRem / burnDay : -1;
+      var runTxt = function (d) { return d < 0 ? 'no burn measured yet' : (d < 1 ? 'under a day' : (d < 45 ? d.toFixed(1) + ' days' : Math.round(d / 30.4) + ' mo')); };
+      var resetTxt = '';
+      if (kb.resetAtEpoch) {
+        var hrs = Math.max(0, (kb.resetAtEpoch * 1000 - Date.now()) / 3600000);
+        resetTxt = hrs >= 1 ? (' · resets in ' + (hrs >= 24 ? Math.round(hrs / 24) + 'd' : Math.round(hrs) + 'h')) : ' · resetting now';
+      }
+      var keyCol = keyPct >= 100 ? '#fb7185' : keyPct >= 80 ? 'var(--amber)' : 'inherit';
+      html += '<section class="card kpis">' +
+        '<div class="kpi"><div class="label">Key budget used</div><div class="value" style="color:' + keyCol + '">' + (kb.maxBudget > 0 ? keyPct.toFixed(1) + '%' : '—') + '</div><div class="note">' + money(kb.spend) + (kb.maxBudget > 0 ? ' of ' + money(kb.maxBudget) : '') + resetTxt + '</div></div>' +
+        '<div class="kpi"><div class="label">Key runway</div><div class="value" style="color:' + (keyRun >= 0 && keyRun < 7 ? '#fb7185' : keyRun >= 0 && keyRun < 14 ? 'var(--amber)' : 'inherit') + '">' + (kb.maxBudget > 0 ? runTxt(keyRun) : '—') + '</div><div class="note">at ' + money(burnDay) + '/day (' + esc(period) + ' burn)</div></div>' +
+        '<div class="kpi"><div class="label">Rate limits</div><div class="value" style="font-size:20px">' + ((kb.rpmLimit || 0) > 0 ? kb.rpmLimit + ' RPM' : '—') + '</div><div class="note">' + ((kb.tpmLimit || 0) > 0 ? fmtTok(kb.tpmLimit) + ' TPM' : 'no TPM limit') + '</div></div>' +
+        '<div class="kpi"><div class="label">Period burn</div><div class="value">' + money(rng.spend) + '</div><div class="note">' + (rng.dayCount || 1) + ' day window · ' + money(burnDay) + '/day</div></div></section>';
+      if (kb.maxBudget > 0 && burnDay > 0 && keyRun >= 0 && keyRun < 7) {
+        html += '<section class="card" style="padding:12px 16px"><span class="dot" style="background:#fb7185"></span> <b>Key budget exhausts in ' + runTxt(keyRun) + '</b> <span style="color:var(--muted)">at the current ' + esc(period) + ' burn of ' + money(burnDay) + '/day.</span></section>';
+      } else if (kb.maxBudget > 0 && burnDay > 0 && keyRun >= 0 && keyRun < 14) {
+        html += '<section class="card" style="padding:12px 16px"><span class="dot" style="background:var(--amber)"></span> <b>Key budget runs out in ' + runTxt(keyRun) + '</b> <span style="color:var(--muted)">— consider trimming use or raising the cap.</span></section>';
+      }
+      if (kb.teamMaxBudget > 0) {
+        var tsp = kb.teamSpend || 0, tpct = Math.min(999, tsp / kb.teamMaxBudget * 100), trem = Math.max(0, kb.teamMaxBudget - tsp), trun = burnDay > 0 ? trem / burnDay : -1;
+        html += '<section class="card"><div class="cardhead"><h2>Team budget' + (kb.teamId ? ' · ' + esc(kb.teamId) : '') + '</h2></div>' +
+          '<div class="row"><span class="grow">Team spend</span><b>' + money(tsp) + ' / ' + money(kb.teamMaxBudget) + '</b></div>' +
+          '<div class="bar" style="margin:8px 0 10px;height:7px"><i style="width:' + Math.min(100, tpct).toFixed(1) + '%' + (tpct >= 100 ? ';background:#fb7185' : '') + '"></i></div>' +
+          '<div class="row"><span class="grow">Team runway (period burn est.)</span><b>' + runTxt(trun) + '</b></div></section>';
+      }
+      if (sub && sub.enabled) {
+        var mtd = sub.mtdTotalUSD || 0, cap = sub.monthlyCapUSD || 0;
+        var fc = data.insights && isFinite(data.insights.forecast) ? data.insights.forecast : 0;
+        html += '<section class="card"><div class="cardhead"><h2>Monthly outlook</h2></div>' +
+          '<div class="row"><span class="grow">Month to date</span><b>' + money(mtd) + (cap > 0 ? ' / ' + money(cap) : '') + '</b></div>' +
+          (cap > 0 ? '<div class="bar" style="margin:8px 0 10px;height:7px"><i style="width:' + Math.min(100, mtd / cap * 100).toFixed(1) + '%' + (mtd >= cap ? ';background:#fb7185' : '') + '"></i></div>' : '') +
+          (fc > 0 ? '<div class="row"><span class="grow">Projected month-end</span><b style="color:' + (cap > 0 && fc > cap ? '#fb7185' : 'inherit') + '">' + money(fc) + (cap > 0 && fc > cap ? ' — over cap by ' + money(fc - cap) : '') + '</b></div>' : '') +
+          '</section>';
+      }
+    }
+    return html;
+  }
+  // Delegated handlers for operations views (sort headers, filter inputs), registered once.
+  function opsClickHandler(ev) {
+    var th = ev.target && ev.target.closest ? ev.target.closest('th[data-ocss],th[data-ocsm]') : null;
+    if (!th) return;
+    var isSession = th.hasAttribute('data-ocss');
+    var st = isSession ? opsSessionSort : opsModelSort;
+    var key = th.getAttribute(isSession ? 'data-ocss' : 'data-ocsm');
+    if (st.key === key) st.desc = !st.desc; else { st.key = key; st.desc = true; }
+    render();
+  }
+  function opsInputHandler(ev) {
+    var el = ev.target;
+    if (el && el.id === 'opsesssearch') { opsQuery.sessions = el.value; render(); }
+    else if (el && el.id === 'opsmodsearch') { opsQuery.models = el.value; render(); }
+  }
+  document.addEventListener('click', opsClickHandler);
+  document.addEventListener('input', opsInputHandler);
+
   function render() {
     if (!data) return;
+    var freshBody = $('viewbody');
+    if (freshBody) freshBody.style.filter = '';   // masked poll landed; drop the privacy blur
     var live = data.live || {}, rng = range();
     $('pill').textContent = live.offline ? 'offline' : (fmtRate(live.tokPerSec) + ' tok/s' + (live.perHour > 0 ? ' · ' + money(live.perHour) + '/hr' : ''));
     renderOpenApps(data.openApps || []);
-    var titles = { overview: 'Overview', sessions: 'Live sessions', budgets: 'Budgets', intelligence: 'Intelligence', gateways: 'Gateways', routing: 'Routing', logos: 'App logos', prefs: 'Preferences' };
+    var titles = { overview: 'Overview', sessions: 'Live sessions', budgets: 'Budgets', intelligence: 'Intelligence', gateways: 'Gateways', routing: 'Routing', logos: 'App logos', prefs: 'Preferences', fleet: 'Live fleet', opscost: 'Session cost', modelcmp: 'Model compare', recon: 'Reconciliation', routingrec: 'Routing advisor', runway: 'Runway' };
     $('pagetitle').textContent = titles[view] || 'Overview';
     var body = '';
     if (view === 'overview') body = renderOverview(rng);
     else if (view === 'budgets') body = renderBudgets();
     else if (view === 'sessions') {
-      body = '<section class="card"><div class="cardhead"><h2>Applications</h2></div>' + ((rng.apps || []).map(function (a) {
-        return '<div class="row"><span class="appbadge"><span class="disc"><img src="' + esc(iconSrc(a.name)) + '" alt=""></span></span><div class="grow"><b>' + esc(a.name) + '</b></div><span>' + fmtTok(a.tokens) + '</span><b>' + money(a.spend) + '</b></div>';
-      }).join('') || '<div class="empty">No application data yet</div>') + '</section>';
+      var liveMap = {};
+      (data.liveApps || []).forEach(function (la) { liveMap[String(la.name || '').toLowerCase()] = la.tokPerSec || 0; });
+      var projMap = (data.insights && data.insights.projects) || {};
+      var aRows = (rng.apps || []).map(function (a) {
+        return { name: a.name, tokens: a.tokens || 0, spend: a.spend || 0, costSource: a.costSource, sharePct: a.sharePct, liveTps: liveMap[String(a.name || '').toLowerCase()] || 0, project: projMap[a.name] || '' };
+      }).filter(function (a) {
+        return !appQuery || String(a.name || '').toLowerCase().indexOf(appQuery.toLowerCase()) >= 0 || String(a.project || '').toLowerCase().indexOf(appQuery.toLowerCase()) >= 0;
+      }).sort(function (a, b) {
+        if (appSort.key === 'name') {
+          var an = String(a.name || '').toLowerCase(), bn = String(b.name || '').toLowerCase();
+          return appSort.desc ? (an > bn ? -1 : 1) : (an < bn ? -1 : 1);
+        }
+        return appSort.desc ? (b[appSort.key] || 0) - (a[appSort.key] || 0) : (a[appSort.key] || 0) - (b[appSort.key] || 0);
+      });
+      var totAppTok = Math.max(1, aRows.reduce(function (s, a) { return s + (a.tokens || 0); }, 0));
+      body = '<section class="card"><div class="cardhead"><h2>Applications</h2><div class="spacer"></div><input class="search" id="appsearch" placeholder="Search apps or projects" value="' + esc(appQuery) + '"/></div>' + (aRows.length ? ('<table><thead><tr><th data-as="name" style="cursor:pointer">Application</th><th>Project</th><th class="num" data-as="liveTps" style="cursor:pointer">Live</th><th class="num" data-as="tokens" style="cursor:pointer">Usage</th><th class="num" data-as="spend" style="cursor:pointer">Spend</th><th style="width:22%">Share</th></tr></thead><tbody>' + aRows.map(function (a) {
+        var pct = a.sharePct != null ? a.sharePct : (a.tokens || 0) / totAppTok * 100;
+        var aCs = inferCostSource(a, { kind: 'app', name: a.name });
+        return '<tr class="clickable" data-dk="app" data-dn="' + esc(a.name) + '"><td><div style="display:flex;align-items:center;gap:8px"><span class="appbadge ' + (a.liveTps > 0 ? 'streaming' : '') + '"><span class="disc"><img src="' + esc(iconSrc(a.name)) + '" alt=""></span></span><b>' + esc(a.name) + '</b></div></td><td style="color:var(--muted);font-size:12px">' + esc(a.project || '—') + '</td><td class="num" style="color:' + (a.liveTps > 0 ? 'var(--emerald)' : 'var(--muted)') + '">' + (a.liveTps > 0 ? fmtRate(a.liveTps) + ' tok/s' : '—') + '</td><td class="num">' + fmtTok(a.tokens) + '</td><td class="num">' + fmtSpendHTML(a.spend, aCs, a.tokens) + '</td><td><div style="display:flex;align-items:center;gap:8px"><div class="bar"><i style="width:' + Math.max(2, pct).toFixed(1) + '%"></i></div><span style="color:var(--muted);font-size:11.5px;min-width:40px;text-align:right">' + pct.toFixed(1) + '%</span><span class="chev">›</span></div></td></tr>';
+      }).join('') + '</tbody></table>') : '<div class="empty">No application data yet</div>') + '</section>';
     } else if (view === 'intelligence') {
       var ins = data.insights || {};
       var items = [];
-      if (isFinite(ins.forecast)) items.push(['Month-end estimate', money(ins.forecast)]);
+      if (isFinite(ins.forecast)) items.push(['Month-end estimate', '~' + money(ins.forecast) + (ins.elapsed ? ' · ' + ins.elapsed + ' UTC days' : '')]);
       (ins.warnings || []).forEach(function (w) { items.push(['Runaway alert', w]); });
       (ins.reviews || []).forEach(function (r) { items.push(['Plan review', r]); });
+      var projs = {};
+      (rng.apps || []).forEach(function (a) {
+        var p = (ins.projects && Object.prototype.hasOwnProperty.call(ins.projects, a.name)) ? ins.projects[a.name] : 'Unassigned';
+        if (!projs[p]) projs[p] = { tokens: 0, spend: 0, hasBilled: false, hasEst: false, hasLocal: false, hasSub: false, hasUnknown: false };
+        var acs = inferCostSource(a, { kind: 'app', name: a.name });
+        projs[p].tokens += (a.tokens || 0);
+        projs[p].spend += (a.spend || 0);
+        if (acs === 'billed' && (a.spend || 0) > 0) projs[p].hasBilled = true;
+        else if (acs === 'estimated') projs[p].hasEst = true;
+        else if (acs === 'local') projs[p].hasLocal = true;
+        else if (acs === 'subscription') projs[p].hasSub = true;
+        else if (acs === 'mixed') { projs[p].hasBilled = true; projs[p].hasUnknown = true; }
+        else if ((a.tokens || 0) > 0 || acs === 'unknown') projs[p].hasUnknown = true;
+      });
+      Object.keys(projs).forEach(function (p) {
+        var pr = projs[p], spTxt;
+        if (pr.hasBilled && (pr.hasUnknown || pr.hasLocal || pr.hasSub)) spTxt = money(pr.spend) + ' billed + unbilled';
+        else if (pr.hasBilled) spTxt = money(pr.spend);
+        else if (pr.hasEst) spTxt = '~' + money(pr.spend) + ' est.';
+        else if (pr.hasLocal && !pr.hasUnknown && !pr.hasSub) spTxt = 'local';
+        else if (pr.hasSub && !pr.hasUnknown && !pr.hasLocal) spTxt = 'plan';
+        else if (pr.tokens > 0 || pr.hasUnknown) spTxt = 'unbilled';
+        else spTxt = '$0.00';
+        items.push(['Project · ' + p, fmtTok(pr.tokens) + ' tok · ' + spTxt]);
+      });
+      Object.keys(ins.team || {}).forEach(function (k) { items.push(['Workspace · ' + k, ins.team[k]]); });
+      if (ins.status) items.push(['Reports', ins.status]);
       body = '<section class="card"><div class="cardhead"><h2>Intelligence</h2></div>' + (items.map(function (x) {
         return '<div class="row"><b class="grow">' + esc(x[0]) + '</b><span>' + esc(x[1]) + '</span></div>';
       }).join('') || '<div class="empty">No alerts or insights right now.</div>') + '</section>';
     } else if (view === 'gateways') {
       var gws = Object.entries((data.insights && data.insights.gateways) || {});
       body = '<section class="card"><div class="cardhead"><h2>Gateways</h2><div class="spacer"></div><button class="btn" id="editgwbtn">Configure…</button></div>' +
-        '<div class="row"><b class="grow">Primary LiteLLM</b><span>' + esc(live.statusText || 'Connected') + '</span></div>' +
-        gws.map(function (g) { return '<div class="row"><b class="grow">' + esc(g[0]) + '</b><span>' + esc(g[1]) + '</span></div>'; }).join('') + '</section>';
+        '<div class="row clickable" data-dk="gateway" data-dn="Primary LiteLLM"><b class="grow">Primary LiteLLM</b><span>' + esc(live.statusText || 'Connected') + '</span><span class="chev">›</span></div>' +
+        gws.map(function (g) { return '<div class="row clickable" data-dk="gateway" data-dn="' + esc(g[0]) + '"><b class="grow">' + esc(g[0]) + '</b><span>' + esc(g[1]) + '</span><span class="chev">›</span></div>'; }).join('') + '</section>';
     } else if (view === 'routing') {
-      body = (rng.apps || []).slice(0, 6).map(function (a) {
-        return '<div class="card"><div class="route"><span class="appbadge"><span class="disc"><img src="' + esc(iconSrc(a.name)) + '" alt=""></span></span><b>' + esc(a.name) + '</b><span class="wire"></span><span>LiteLLM</span><span class="wire"></span><b>' + fmtTok(a.tokens) + '</b></div></div>';
+      body = (rng.apps || []).map(function (a) {
+        var route = a.route === 'proxy' ? 'LiteLLM' : a.route === 'subscription' ? 'Subscription' :
+          a.route === 'local' ? 'Local record' : a.route === 'mixed' ? 'Mixed' : 'Unverified';
+        return '<div class="card clickable" data-dk="app" data-dn="' + esc(a.name) + '"><div class="route"><span class="appbadge"><span class="disc"><img src="' + esc(iconSrc(a.name)) + '" alt=""></span></span><b>' + esc(a.name) + '</b><span class="wire"></span><span>' + route + '</span><span class="wire"></span><b>' + fmtTok(a.tokens) + '</b><span class="chev">›</span></div></div>';
       }).join('') || '<div class="card"><div class="empty">No active routes</div></div>';
     } else if (view === 'logos') {
-      var ids = ['antigravity', 'factory', 'grokbot', 'codex', 'claude', 'cursor', 'hermes', 'gemini', 'ollama', 'openai', 'anthropic', 'openrouter'];
-      body = '<section class="card"><div class="cardhead"><h2>App logos</h2><div class="spacer"></div><button class="btn primary" id="editlogosbtn">Customize in Preferences…</button></div><div class="logogrid">' +
-        ids.map(function (id) { return '<div class="logocard"><div class="appbadge"><div class="disc"><img src="' + esc(iconSrc('', '', id)) + '" alt=""></div></div><div>' + esc(id) + '</div></div>'; }).join('') +
+      var cat = (data.iconCatalog && data.iconCatalog.length) ? data.iconCatalog : ['antigravity', 'factory', 'grokbot', 'codex', 'claude', 'cursor', 'hermes', 'gemini', 'ollama', 'openai', 'anthropic', 'openrouter'].map(function (id) { return { id: id, name: id }; });
+      var fcat = cat.filter(function (c) { return !logoQuery || String(c.name || c.id).toLowerCase().indexOf(logoQuery.toLowerCase()) >= 0; });
+      body = '<section class="card"><div class="cardhead"><h2>App logos (' + cat.length + ')</h2><div class="spacer"></div><input class="search" id="logosearch" placeholder="Filter logos" value="' + esc(logoQuery) + '"/><button class="btn primary" id="editlogosbtn">Customize in Preferences…</button></div><div class="logogrid">' +
+        fcat.map(function (c) { return '<div class="logocard"><div class="appbadge"><div class="disc"><img src="' + esc(iconSrc('', '', c.id)) + '" alt=""></div></div><div>' + esc(c.name || c.id) + '</div></div>'; }).join('') +
         '</div></section>';
+    } else if (view === 'fleet') {
+      body = renderFleet();
+    } else if (view === 'opscost') {
+      body = renderOpsCost();
+    } else if (view === 'modelcmp') {
+      body = renderModelCmp(rng);
+    } else if (view === 'recon') {
+      body = renderRecon(rng);
+    } else if (view === 'routingrec') {
+      body = renderRoutingRec(rng);
+    } else if (view === 'runway') {
+      body = renderRunway(rng);
     } else {
       body = '<section class="card"><div class="cardhead"><h2>Preferences</h2></div><div class="row"><span class="grow">Native Settings &amp; API Key</span><button class="btn primary" id="openprefsbtn">Open Preferences (⌘,)</button></div></section>';
     }
+    var ae = document.activeElement, aid = ae && ae.id, asel = ae && ae.selectionStart, aend = ae && ae.selectionEnd;
+    var tipEl = $('tooltip'); if (tipEl) tipEl.style.display = 'none';
+    var pEl = $('periods'); if (pEl) pEl.style.display = (view === 'budgets' || view === 'gateways' || view === 'logos' || view === 'prefs') ? 'none' : '';
+    var bEl = $('browserbtn'); if (bEl && location.search.indexOf('app=1') === -1) bEl.style.display = 'none';
+    if(typeof Element!=='undefined') body = studio(body,rng,live);
     $('viewbody').innerHTML = body;
+    if(view==='share' && $('graphic')) makeReport(rng);
+    if (aid && $(aid)) {
+      var ne = $(aid);
+      ne.focus();
+      try { if (asel != null) ne.setSelectionRange(asel, aend); } catch (e) {}
+    }
 
     var ep = $('editprefs'); if (ep) ep.onclick = function () { postAPI('/api/prefs?tab=2'); };
     var ap = $('addplanbtn'); if (ap) ap.onclick = function () { postAPI('/api/prefs?tab=2'); };
     var eg = $('editgwbtn'); if (eg) eg.onclick = function () { postAPI('/api/prefs?tab=0'); };
     var el = $('editlogosbtn'); if (el) el.onclick = function () { postAPI('/api/prefs?tab=1'); };
     var op = $('openprefsbtn'); if (op) op.onclick = function () { postAPI('/api/prefs?tab=0'); };
+    var cg = $('connectgwbtn'); if (cg) cg.onclick = function () { postAPI('/api/prefs?tab=0'); };
     var modesEl = $('modes');
     if (modesEl) modesEl.onclick = function (ev) {
       var b = ev.target.closest('button[data-m]');
@@ -866,6 +1570,24 @@ td { border-bottom: 1px solid rgba(15,23,42,0.06); }
       mode = b.getAttribute('data-m');
       render();
     };
+    var ms = $('modelsearch'); if (ms) ms.oninput = function () { modelQuery = ms.value; render(); };
+    var as = $('appsearch'); if (as) as.oninput = function () { appQuery = as.value; render(); };
+    var ls = $('logosearch'); if (ls) ls.oninput = function () { logoQuery = ls.value; render(); };
+    document.querySelectorAll('th[data-ms]').forEach(function (th) {
+      th.onclick = function () {
+        var k = th.getAttribute('data-ms');
+        if (modelSort.key === k) modelSort.desc = !modelSort.desc; else { modelSort.key = k; modelSort.desc = true; }
+        render();
+      };
+    });
+    document.querySelectorAll('th[data-as]').forEach(function (th) {
+      th.onclick = function () {
+        var k = th.getAttribute('data-as');
+        if (appSort.key === k) appSort.desc = !appSort.desc; else { appSort.key = k; appSort.desc = true; }
+        render();
+      };
+    });
+    applyThemeCSS(data.theme);
     document.querySelectorAll('#themeseg button').forEach(function (b) {
       b.classList.toggle('on', b.getAttribute('data-t') === data.theme);
     });
@@ -888,10 +1610,356 @@ td { border-bottom: 1px solid rgba(15,23,42,0.06); }
   $('themeseg').onclick = function (ev) {
     var b = ev.target.closest('button[data-t]');
     if (!b) return;
-    postAPI('/api/theme?set=' + b.getAttribute('data-t'));
-    setTimeout(function () { poll(true); }, 250);
+    var t = b.getAttribute('data-t');
+    if (data) data.theme = t;
+    applyThemeCSS(t);
+    document.querySelectorAll('#themeseg button').forEach(function (x) { x.classList.toggle('on', x === b); });
+    postAPI('/api/theme?set=' + t);
+    if(typeof Element!=='undefined') document.querySelector('.shell').classList.toggle('day',t==='litellm-light');
   };
   $('islandbtn').onclick = function () { postAPI('/api/mode?set=island'); };
+  $('pillbtn').onclick = function () { postAPI('/api/mode?set=pill'); };
+  $('browserbtn').onclick = function () { postAPI('/api/mode?set=browser'); };
+  var PRIVACY = document.documentElement.getAttribute('data-tb-privacy') === '1';
+  function applyPrivacyUI() {
+    var b = $('privacybtn');
+    if (b) {
+      b.textContent = PRIVACY ? 'Masked' : 'Mask';
+      b.classList.toggle('on', PRIVACY);
+    }
+    document.documentElement.setAttribute('data-tb-privacy', PRIVACY ? '1' : '0');
+  }
+  applyPrivacyUI();
+  $('privacybtn').onclick = function () {
+    var turningOn = !PRIVACY;
+    fetch('/api/privacy?set=' + (turningOn ? 'on' : 'off'), { method: 'POST', headers: { 'X-TokenBurn-Token': CSRF } })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (j) {
+        if (!j || !j.ok) return;
+        purgePrivateView();
+        PRIVACY = turningOn;
+        applyPrivacyUI();
+        // The stats payloads are masked server-side, but the cached snapshot in
+        // this tab still holds real labels: blur identity-bearing regions until
+        // the next masked poll replaces them, so no real names ever flash.
+        var vb = $('viewbody');
+        if (vb) vb.style.filter = 'blur(9px)';
+        if (!drawerEl.hidden) drawerEl.style.filter = 'blur(9px)';
+        poll(true);
+      });
+  };
+
+  var drawerBackdrop = document.createElement('div');
+  drawerBackdrop.className = 'drawer-backdrop';
+  drawerBackdrop.hidden = true;
+  var drawerEl = document.createElement('div');
+  drawerEl.className = 'drawer';
+  drawerEl.hidden = true;
+  document.body.appendChild(drawerBackdrop);
+  document.body.appendChild(drawerEl);
+
+  var drawerTimer = null, drawerState = null, detailReqSeq = 0, detailAbort = null;
+  function closeDetail() {
+    detailReqSeq++;
+    if (detailAbort) { try { detailAbort.abort(); } catch (e) {} detailAbort = null; }
+    drawerBackdrop.hidden = true;
+    drawerEl.hidden = true;
+    drawerState = null;
+    if (drawerTimer) { clearInterval(drawerTimer); drawerTimer = null; }
+  }
+  drawerBackdrop.onclick = closeDetail;
+  document.addEventListener('keydown', function (ev) {
+    if (ev.key === 'Escape' && !drawerEl.hidden) { closeDetail(); return; }
+    if (ev.key === '/' && document.activeElement && document.activeElement.tagName !== 'INPUT') {
+      var s = document.querySelector('#viewbody .search');
+      if (s) { ev.preventDefault(); s.focus(); }
+    }
+    if ((ev.metaKey || ev.ctrlKey) && ev.key >= '1' && ev.key <= '5') {
+      var btns = document.querySelectorAll('#periods button[data-p]');
+      var idx = parseInt(ev.key, 10) - 1;
+      if (btns[idx]) { ev.preventDefault(); btns[idx].click(); }
+    }
+  });
+  var csBtn = $('copysumbtn');
+  if (csBtn) csBtn.onclick = function () {
+    if (!data) return;
+    var rng = range(), lv = data.live || {}, sm = savingsMeta(rng);
+    var spendLine = (rng.spend > 0 || !(rng.tokens > 0)) ? money(rng.spend || 0) : 'unbilled';
+    var dirLine = sm.hasComparison ? ('~' + money(rng.directListPrice)) : 'n/a';
+    var savLine = sm.hasComparison
+      ? (((rng.savings || 0) < 0 ? '' : '~') + money(rng.savings) + ' (' + (rng.savingsPct || 0).toFixed(1) + '%' + (sm.isPartial ? ', ' + sm.coveragePct.toFixed(0) + '% covered' : '') + ')')
+      : 'n/a';
+    var md = '**TokenBurn (' + period + ')**\n' +
+      '- Tokens: ' + fmtTok(rng.tokens) + ' (' + fmtTok(rng.localTokens) + ' local)\n' +
+      '- Billed Spend: ' + spendLine + ' (Direct API est. ' + dirLine + ')\n' +
+      '- Est. Savings: ' + savLine + '\n' +
+      '- Gateway: ' + (lv.statusText || 'Connected');
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(md).then(function () {
+        csBtn.textContent = '✓ Copied';
+        setTimeout(function () { csBtn.textContent = 'Copy summary'; }, 1500);
+      });
+    }
+  };
+
+  function fmtAge(sec) {
+    if (!isFinite(sec) || sec < 0) return '—';
+    if (sec < 60) return Math.round(sec) + 's ago';
+    if (sec < 3600) return Math.round(sec / 60) + 'm ago';
+    return (sec / 3600).toFixed(1) + 'h ago';
+  }
+
+  function renderMiniTrend(daily, ctx) {
+    if (!daily || !daily.length) return '';
+    var maxV = Math.max.apply(null, daily.map(function (d) { return d.tokens || 0; }).concat([1]));
+    var W = 480, H = 76, bw = W / daily.length;
+    var bars = daily.map(function (d, i) {
+      var h = Math.max(2, (d.tokens || 0) / maxV * (H - 14));
+      var x = (i * bw + 2).toFixed(1), y = (H - h - 2).toFixed(1), w = Math.max(4, bw - 4).toFixed(1);
+      var bCs = inferCostSource(d, ctx || {});
+      return '<rect x="' + x + '" y="' + y + '" width="' + w + '" height="' + h.toFixed(1) + '" rx="3" fill="var(--from)" opacity="' + ((d.tokens || 0) > 0 ? '0.85' : '0.18') + '"><title>' + esc(d.date) + ': ' + fmtTok(d.tokens) + ' tok · ' + esc(fmtSpendPlain(d.spend, bCs, d.tokens)) + '</title></rect>';
+    }).join('');
+    var maxS = 0;
+    daily.forEach(function (d) { if ((d.spend || 0) > maxS) maxS = d.spend || 0; });
+    var spendLine = '';
+    if (maxS > 0) {
+      var spts = daily.map(function (d, i) {
+        return (i * bw + bw / 2).toFixed(1) + ',' + (H - 4 - (d.spend || 0) / maxS * (H - 12)).toFixed(1);
+      });
+      spendLine = '<polyline points="' + spts.join(' ') + '" fill="none" stroke="#fb7185" stroke-width="1.6" opacity="0.9" stroke-linejoin="round"/>';
+    }
+    return '<svg viewBox="0 0 ' + W + ' ' + H + '" style="width:100%;height:76px;display:block">' + bars + spendLine + '</svg>';
+  }
+
+  // Isolated P1 analytics renderer for the detail drawer; renderDetail appends
+  // its output. Kept self-contained so drawer edits elsewhere stay conflict-free.
+  function renderAnalytics(a) {
+    if (!a) return '';
+    var totals = [['Input', a.input || 0], ['Output', a.output || 0], ['Cached', a.cached || 0], ['Uncached', a.uncached || 0]]
+      .map(function (kv) { return '<div class="period-box"><small>' + esc(kv[0]) + '</small><b>' + fmtTok(kv[1]) + '</b></div>'; }).join('');
+    var last = a.lastSuccessEpoch > 0 ? fmtAge(Math.max(0, (Date.now() - a.lastSuccessEpoch * 1000) / 1000)) : '';
+    var facts = [
+      ['Avg latency', a.avgLatency > 0 ? a.avgLatency.toFixed(2) + 's' : '—'],
+      ['p95 latency', a.p95Latency > 0 ? a.p95Latency.toFixed(2) + 's' : '—'],
+      ['Cost / M tok', a.costPerMillion > 0 ? money(a.costPerMillion) : '—'],
+      ['Provider', a.provider || '—'],
+      ['Gateway', a.gateway || '—']
+    ];
+    if (last) facts.push(['Last poll', last]);
+    if (a.subscriptionCost != null) facts.push(['Subscription (monthly)', money(a.subscriptionCost)]);
+    return '<div class="drawer-sec"><h3>Usage analytics</h3>' +
+      '<div class="period-grid">' + totals + '</div>' +
+      '<table><tbody>' + facts.map(function (kv) {
+        return '<tr><td style="color:var(--muted)">' + esc(kv[0]) + '</td><td class="num">' + esc(kv[1]) + '</td></tr>';
+      }).join('') + '</tbody></table>' +
+      (a.hourly && a.hourly.length ? '<div style="margin-top:10px">' + renderMiniTrend(a.hourly) + '</div>' : '') +
+      '</div>';
+  }
+
+  function renderDetail(d) {
+    drawerEl.style.filter = '';   // fresh masked detail landed; drop the privacy blur
+    if (d.kind === 'savings') {
+      var sm = savingsMeta(d);
+      var savNeg = (d.savings || 0) < 0;
+      var covBanner = sm.isPartial
+        ? '<div class="cov-banner">Partial comparison: covers <b>' + sm.coveragePct.toFixed(1) + '%</b> of billed spend (' + money(sm.coveredSpend) + ' priced · ' + money(sm.unpricedSpend) + ' unpriced excluded from savings).</div>'
+        : '';
+      var shtml = '<div class="drawer-head"><div class="grow"><h2 class="drawer-title">' + esc(d.name) + '</h2><div class="drawer-sub">Cache-aware retail API estimate vs covered billed proxy spend</div></div><button class="drawer-close" id="drawerclose" title="Close">×</button></div>' +
+        covBanner +
+        '<div class="drawer-kpis">' +
+        '<div class="drawer-kpi"><div class="label">Direct API est.</div><div class="val"' + (sm.hasComparison ? '' : ' style="color:var(--muted)"') + '>' + (sm.hasComparison ? '~' + money(d.directListPrice) : '—') + '</div></div>' +
+        '<div class="drawer-kpi"><div class="label">' + (sm.isPartial ? 'Covered billed spend' : 'Billed spend') + '</div><div class="val" style="color:var(--amber)">' + (sm.coveredSpend > 0 || sm.totalSpend === 0 ? money(sm.coveredSpend) : '—') + '</div>' + (sm.isPartial ? '<div class="sub">of ' + money(sm.totalSpend) + ' total billed</div>' : '') + '</div>' +
+        '<div class="drawer-kpi"><div class="label">Est. savings</div><div class="val" style="color:' + (!sm.hasComparison ? 'var(--muted)' : (savNeg ? 'var(--rose)' : 'var(--emerald)')) + '">' + (sm.hasComparison ? ((savNeg ? '' : '~') + money(d.savings)) : '—') + '</div></div>' +
+        '<div class="drawer-kpi"><div class="label">Savings %</div><div class="val" style="color:' + (!sm.hasComparison ? 'var(--muted)' : (savNeg ? 'var(--rose)' : 'var(--emerald)')) + '">' + (sm.hasComparison ? (d.savingsPct || 0).toFixed(1) + '%' : '—') + '</div>' + (sm.isPartial ? '<div class="sub">' + sm.coveragePct.toFixed(0) + '% coverage</div>' : '') + '</div>' +
+        '</div><div class="drawer-sec"><h3>Per-model savings</h3><table><thead><tr><th>Model</th><th class="num">Direct est.</th><th class="num">Spend</th><th class="num">Est. savings</th></tr></thead><tbody>' +
+        (d.models || []).slice(0, 12).map(function (m) {
+          var mCs = inferCostSource(m, { kind: 'model' });
+          var mComparable = (mCs === 'billed' || mCs === 'mixed') && (m.spend || 0) > 0 && (m.directEstimate || 0) > 0;
+          var mDir = (m.directEstimate || 0) > 0 ? ('~' + money(m.directEstimate)) : '<span class="prov-muted">—</span>';
+          var mSav = mComparable
+            ? '<span class="' + ((m.savings || 0) < 0 ? 'sav-neg' : 'sav-pos') + '">' + ((m.savings || 0) < 0 ? '' : '~') + money(m.savings) + '</span>'
+            : '<span class="prov-muted">—</span>';
+          return '<tr class="clickable" data-dk="model" data-dn="' + esc(m.name) + '"><td><b>' + esc(m.name) + '</b>' + modelProvBadge(m) + '</td><td class="num">' + mDir + '</td><td class="num">' + fmtSpendHTML(m.spend, mCs, m.tokens) + '</td><td class="num">' + mSav + '<span class="chev">›</span></td></tr>';
+        }).join('') + '</tbody></table></div>';
+      drawerEl.innerHTML = shtml;
+      var scb = $('drawerclose'); if (scb) scb.onclick = closeDetail;
+      return;
+    }
+    var isGw = d.kind === 'gateway';
+    var isModel = d.kind === 'model';
+    var live = d.live || {};
+    var detailCtx = { kind: d.kind, name: d.name, trackingMode: live.trackingMode, fallbackSource: d.costSource };
+    var provLabels = { billed: 'Billed', local: 'Local', subscription: 'Subscription', estimated: 'Estimated', mixed: 'Mixed', unknown: 'Unbilled' };
+    var statusBadge = isGw
+      ? '<span class="pill-tag ' + (d.offline ? '' : 'live') + '">' + esc(d.statusText || (d.offline ? 'Offline' : 'Connected')) + '</span>'
+      : isModel
+        ? '<span class="pill-tag">' + esc((d.costSource && provLabels[d.costSource]) || 'Model') + '</span>'
+        : (live.streaming ? '<span class="pill-tag live">Streaming · ' + fmtRate(live.tokPerSec) + ' tok/s</span>'
+          : (live.running ? '<span class="pill-tag">Running</span>' : '<span class="pill-tag">Idle</span>'));
+    var subLine = isGw
+      ? (d.endpoint || 'LiteLLM Proxy') + (d.lastSuccessAgoSec != null ? ' · last poll ' + fmtAge(d.lastSuccessAgoSec) : '')
+      : isModel
+        ? ('Model' + (d.provider ? ' · ' + d.provider : '') + (d.costSource ? ' · ' + (provLabels[d.costSource] || d.costSource) : ''))
+        : ('Tracking: ' + (live.trackingMode || d.costSource || 'unverified') + (d.project ? ' · Project: ' + d.project : ''));
+    var html = '<div class="drawer-head">' +
+      '<span class="appbadge ' + (live.streaming ? 'streaming' : '') + '"><span class="disc"><img src="' + esc(iconSrc(isGw ? 'litellm' : d.name, live.bundleID)) + '" alt=""></span></span>' +
+      '<div class="grow"><h2 class="drawer-title">' + esc(d.name) + '</h2><div class="drawer-sub">' + esc(subLine) + '</div></div>' +
+      statusBadge +
+      '<button class="drawer-close" id="drawerclose" title="Close">×</button></div>';
+
+    var periods = d.periods || [];
+    var p1d = periods[0] || { tokens: 0, spend: 0 }, p7d = periods[1] || { tokens: 0, spend: 0 };
+    var p7dCs = inferCostSource(p7d, detailCtx);
+    var p7dParts = spendParts(p7d.spend, p7dCs, p7d.tokens);
+    var p7dSub = '';
+    if (p7dCs === 'unknown') p7dSub = live.trackingMode ? ('Not reported (' + live.trackingMode + ')') : 'Cost not reported';
+    else if (p7dCs === 'local') p7dSub = 'Local record · charge not reported';
+    else if (p7dCs === 'subscription') p7dSub = 'Covered by subscription';
+    else if (p7dCs === 'estimated') p7dSub = 'Estimated (not billed)';
+    else if (p7dCs === 'mixed') p7dSub = 'Billed portion · excludes unbilled';
+    if ((p7d.directEstimate || 0) > 0) {
+      p7dSub = (p7dSub ? p7dSub + ' · ' : '') + '~' + money(p7d.directEstimate) + ' direct est.' +
+        (p7d.coveragePct != null && isFinite(p7d.coveragePct) && p7d.coveragePct < 99.5 ? ' (' + p7d.coveragePct.toFixed(0) + '% covered)' : '');
+    }
+    if (p7d.estimatedTokens > 0) p7dSub += ' · sample: ' + fmtTok(p7d.estimatedTokens) + ' tokens';
+    html += '<div class="drawer-kpis">' +
+      '<div class="drawer-kpi"><div class="label">' + (isGw ? 'Proxy 24h tokens' : (isModel ? '24h tokens' : 'Today tokens')) + '</div><div class="val">' + fmtTok((isGw || isModel) ? p1d.tokens : (live.todayTokens || p1d.tokens)) + '</div></div>' +
+      '<div class="drawer-kpi"><div class="label">7-day spend</div><div class="val" style="color:' + (p7dParts.muted ? 'var(--muted)' : 'var(--amber)') + '">' + esc(p7dParts.text) + '</div>' + (p7dSub ? '<div class="sub">' + esc(p7dSub) + '</div>' : '') + '</div>' +
+      '<div class="drawer-kpi"><div class="label">Avg TTFT (recent)</div><div class="val">' + (d.avgTtftSec > 0 ? d.avgTtftSec.toFixed(2) + 's' : '—') + '</div></div>' +
+      '<div class="drawer-kpi"><div class="label">Prompt cache hit</div><div class="val" style="color:var(--emerald)">' + (d.cacheHitPct > 0 ? d.cacheHitPct.toFixed(1) + '%' : '—') + '</div></div>' +
+      '</div>';
+
+    if (isGw && d.keyBudget && (d.keyBudget.maxBudget > 0 || d.keyBudget.teamMaxBudget > 0)) {
+      var kb = d.keyBudget;
+      html += '<div class="drawer-sec"><h3>Key &amp; team budgets</h3>';
+      if (kb.maxBudget > 0) {
+        var kpct = Math.min(100, kb.spend / kb.maxBudget * 100);
+        var rpmTxt = kb.rpmLimit ? (Math.round(d.liveRPM || 0) + ' / ' + kb.rpmLimit + ' RPM') : '';
+        var tpmTxt = kb.tpmLimit ? (fmtTok(d.liveTPM || 0) + ' / ' + fmtTok(kb.tpmLimit) + ' TPM') : '';
+        html += '<div style="display:flex;justify-content:space-between;font-size:12.5px;margin-bottom:6px"><b>Key: ' + money(kb.spend) + ' / ' + money(kb.maxBudget) + '</b><span style="color:var(--muted)">' + rpmTxt + (rpmTxt && tpmTxt ? ' · ' : '') + tpmTxt + '</span></div>' +
+          '<div class="bar" style="height:6px;margin-bottom:10px"><i style="width:' + kpct.toFixed(1) + '%"></i></div>';
+      }
+      if (kb.teamMaxBudget > 0) {
+        var tsp = kb.teamSpend || 0, tpct = Math.min(100, tsp / kb.teamMaxBudget * 100);
+        html += '<div style="display:flex;justify-content:space-between;font-size:12.5px;margin-bottom:6px"><b>Team' + (kb.teamId ? ' (' + esc(kb.teamId) + ')' : '') + ': ' + money(tsp) + ' / ' + money(kb.teamMaxBudget) + '</b><span style="color:var(--muted)">' + tpct.toFixed(0) + '%</span></div>' +
+          '<div class="bar" style="height:6px"><i style="width:' + tpct.toFixed(1) + '%"></i></div>';
+      }
+      html += '</div>';
+    }
+    if (isGw && d.lastError) {
+      html += '<div class="drawer-sec"><h3>Last error</h3><div style="font-size:12px;color:#fb7185;background:var(--panel2);padding:8px 10px;border-radius:8px">' + esc(d.lastError) + '</div></div>';
+    }
+
+    if (periods.length) {
+      html += '<div class="drawer-sec"><h3>Period breakdown</h3><div class="period-grid">' +
+        periods.map(function (p) {
+          var pCs = inferCostSource(p, detailCtx);
+          var extra = [];
+          if ((p.directEstimate || 0) > 0) extra.push('~' + money(p.directEstimate) + ' direct est.');
+          if (p.observedTokens > 0) extra.push('Sample: ' + fmtTok(p.observedTokens) + ' tokens');
+          if (p.coveragePct != null && isFinite(p.coveragePct) && p.coveragePct < 99.5) extra.push(p.coveragePct.toFixed(0) + '% covered');
+          if ((p.unattributedTokens || 0) > 0.5) extra.push(fmtTok(p.unattributedTokens) + ' unattributed');
+          return '<div class="period-box"><small>' + esc(p.label) + '</small><b>' + fmtTok(p.tokens) + '</b><small>' + fmtSpendHTML(p.spend, pCs, p.tokens) + '</small>' + (extra.length ? '<small class="prov-muted" style="margin-top:2px">' + esc(extra.join(' · ')) + '</small>' : '') + '</div>';
+        }).join('') + '</div></div>';
+    }
+
+    var trendBk = (d.hourly && d.hourly.length) ? d.hourly : (d.daily || []);
+    if (trendBk.length) {
+      html += '<div class="drawer-sec"><h3>' + (d.hourly && d.hourly.length ? '24-hour trend (UTC) — tokens & spend' : '14-day trend — tokens & spend') + '</h3>' + renderMiniTrend(trendBk, detailCtx) + '</div>';
+    }
+
+    if (isGw && d.routedApps && d.routedApps.length) {
+      html += '<div class="drawer-sec"><h3>Routed harnesses</h3>' + d.routedApps.map(function (a) {
+        return '<div class="row clickable" data-dk="app" data-dn="' + esc(a.name) + '"><span class="appbadge ' + (a.streaming ? 'streaming' : '') + '"><span class="disc"><img src="' + esc(iconSrc(a.name)) + '" alt=""></span></span><b class="grow">' + esc(a.name) + '</b><span>' + (a.streaming ? fmtRate(a.tokPerSec) + ' tok/s' : fmtTok(a.todayTokens || 0)) + '</span><span class="chev">›</span></div>';
+      }).join('') + '</div>';
+    }
+
+    if (isModel && d.apps && d.apps.length) {
+      html += '<div class="drawer-sec"><h3>Applications</h3>' + d.apps.map(function (a) {
+        var aCs = inferCostSource(a, { kind: 'app', name: a.name });
+        return '<div class="row clickable" data-dk="app" data-dn="' + esc(a.name) + '"><span class="appbadge"><span class="disc"><img src="' + esc(iconSrc(a.name)) + '" alt=""></span></span><b class="grow">' + esc(a.name) + '</b><span>' + fmtTok(a.tokens || 0) + ' · ' + fmtSpendHTML(a.spend, aCs, a.tokens) + '</span><span class="chev">›</span></div>';
+      }).join('') + '</div>';
+    }
+
+    var models = d.models || [];
+    if (models.length) {
+      html += '<div class="drawer-sec"><h3>Models (recent ' + (d.recentRequestCount || 0) + ' reqs)</h3><table><thead><tr><th>Model</th><th class="num">Tokens</th><th class="num">TTFT</th><th class="num">Cache</th><th class="num">Spend</th></tr></thead><tbody>' +
+        models.map(function (m) {
+          var mCs = inferCostSource(m, { kind: 'model', trackingMode: live.trackingMode, fallbackSource: d.costSource });
+          return '<tr class="clickable" data-dk="model" data-dn="' + esc(m.name) + '"><td><b>' + esc(m.name) + '</b></td><td class="num">' + fmtTok(m.tokens) + '</td><td class="num" style="color:var(--muted)">' + (m.avgTtftSec > 0 ? m.avgTtftSec.toFixed(1) + 's' : '—') + '</td><td class="num">' + (m.cachePct > 0 ? m.cachePct.toFixed(0) + '%' : '—') + '</td><td class="num">' + fmtSpendHTML(m.spend, mCs, m.tokens) + '<span class="chev">›</span></td></tr>';
+        }).join('') + '</tbody></table></div>';
+    }
+
+    var recent = d.recent || [];
+    html += '<div class="drawer-sec"><h3>Recent requests</h3>' + (recent.length
+      ? '<table><thead><tr><th>Time</th><th>' + (isGw ? 'Harness / Model' : (isModel ? 'Harness' : 'Model')) + '</th><th class="num">Tokens</th><th class="num">TTFT</th><th class="num">Cache</th><th class="num">Cost</th></tr></thead><tbody>' +
+        recent.slice(0, 15).map(function (r) {
+          var dt = new Date(r.ts * 1000);
+          var ts = dt.toTimeString().slice(0, 8);
+          var label = isGw ? (esc(r.source) + ' · ' + esc(r.model)) : (isModel ? esc(r.source || '—') : esc(r.model));
+          var rCs = inferCostSource(r, detailCtx);
+          return '<tr><td style="color:var(--muted);font-size:11.5px">' + ts + '</td><td style="font-size:12px;max-width:170px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="' + label + '">' + label + '</td><td class="num">' + fmtTok(r.tokens) + '</td><td class="num" style="color:var(--muted)">' + (r.ttftSec > 0 ? r.ttftSec.toFixed(1) + 's' : '—') + '</td><td class="num" style="color:var(--emerald)">' + (r.cachePct > 0 ? r.cachePct.toFixed(0) + '%' : '—') + '</td><td class="num">' + fmtSpendHTML(r.spend, rCs, r.tokens) + '</td></tr>';
+        }).join('') + '</tbody></table>'
+      : '<div class="empty">No recent in-window requests recorded yet.</div>') + '</div>';
+
+    html += renderAnalytics(d.analytics);
+
+    drawerEl.innerHTML = html;
+    var cb = $('drawerclose'); if (cb) cb.onclick = closeDetail;
+  }
+
+  function fetchDetail(kind, name, silent) {
+    var seq = ++detailReqSeq;
+    if (detailAbort) { try { detailAbort.abort(); } catch (e) {} detailAbort = null; }
+    var opts = { cache: 'no-store' };
+    if (typeof AbortController !== 'undefined') {
+      detailAbort = new AbortController();
+      opts.signal = detailAbort.signal;
+    }
+    fetch('/api/detail?kind=' + encodeURIComponent(kind) + '&name=' + encodeURIComponent(name), opts)
+      .then(function (r) {
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        return r.json();
+      })
+      .then(function (payload) {
+        if (seq !== detailReqSeq || !drawerState || drawerEl.hidden || drawerState.kind !== kind || drawerState.name !== name) return;
+        renderDetail(payload);
+      })
+      .catch(function (err) {
+        if (err && err.name === 'AbortError') return;
+        if (seq !== detailReqSeq || !drawerState || drawerEl.hidden || drawerState.kind !== kind || drawerState.name !== name) return;
+        if (!silent) {
+          drawerEl.innerHTML = '<div class="drawer-head"><h2 class="drawer-title">' + esc(name) + '</h2><button class="drawer-close" id="drawerclose">×</button></div><div class="empty">Could not load details.</div>';
+          var cb2 = $('drawerclose'); if (cb2) cb2.onclick = closeDetail;
+        }
+      });
+  }
+
+  function openDetail(kind, name) {
+    detailReqSeq++;
+    drawerBackdrop.hidden = false;
+    drawerEl.hidden = false;
+    drawerState = { kind: kind, name: name };
+    drawerEl.innerHTML = '<div class="drawer-head"><h2 class="drawer-title">' + esc(name) + '</h2><button class="drawer-close" id="drawerclose">×</button></div><div class="empty">Loading details…</div>';
+    var cb = $('drawerclose'); if (cb) cb.onclick = closeDetail;
+    fetchDetail(kind, name, false);
+    if (drawerTimer) clearInterval(drawerTimer);
+    drawerTimer = setInterval(function () {
+      if (drawerState && !drawerEl.hidden) fetchDetail(drawerState.kind, drawerState.name, true);
+    }, 3000);
+  }
+
+  document.body.addEventListener('click', function (ev) {
+    var el = ev.target.closest('[data-dk][data-dn]');
+    if (!el) return;
+    openDetail(el.getAttribute('data-dk'), el.getAttribute('data-dn'));
+  });
+
+  (function () {
+    var sp = new URLSearchParams(location.search);
+    var fk = sp.get('focusKind'), fn = sp.get('focusName');
+    if (fk && fn) setTimeout(function () { openDetail(fk, fn); }, 250);
+  })();
 
   var tip = $('tooltip');
   document.addEventListener('mousemove', function (ev) {
@@ -899,21 +1967,199 @@ td { border-bottom: 1px solid rgba(15,23,42,0.06); }
     if (!hit || !curBuckets.length) { tip.style.display = 'none'; return; }
     var b = curBuckets[Number(hit.getAttribute('data-i'))];
     if (!b) { tip.style.display = 'none'; return; }
-    tip.innerHTML = '<b>' + esc(b.date) + '</b><br>' + fmtTok(b.tokens) + ' tok · ' + money(b.spend);
+    var bCs = b.costSource && VALID_COST_SOURCES[b.costSource] ? b.costSource
+      : ((b.spend || 0) > 0 ? 'billed' : ((b.tokens || 0) > 0 && (b.localTokens || 0) >= (b.tokens || 0) ? 'local' : ((b.tokens || 0) > 0 ? 'unknown' : 'billed')));
+    tip.innerHTML = '<b>' + esc(dayLabel(b.date)) + '</b><br>' + fmtTok(b.tokens) + ' tok · ' + esc(fmtSpendPlain(b.spend, bCs, b.tokens));
+    if(view==='overview'&&scope4!=='all')tip.innerHTML='<b>'+esc(dayLabel(b.date))+'</b><br>'+fmtTok(b.tokens)+' '+(scope4==='local'?'local':'gateway')+' tokens';
     tip.style.display = 'block';
     tip.style.left = Math.min(window.innerWidth - 180, ev.clientX + 12) + 'px';
     tip.style.top = Math.max(8, ev.clientY - 54) + 'px';
   });
 
+  function purgePrivateView(){
+    closeDetail();
+    drawerEl.innerHTML='';
+    data=null; lastStatsText=''; curBuckets=[];
+    modelQuery=appQuery=logoQuery=opsQuery.sessions=opsQuery.models='';
+    for(const id of ['viewbody','openapps','notice','tooltip']){
+      const node=$(id); if(node)node.textContent='';
+    }
+    $('viewbody').textContent='Refreshing usage…';
+  }
+  var lastStatsText = '', statsReqSeq = 0;
   function poll(initial) {
     if (!initial && document.hidden) return;
+    var seq = ++statsReqSeq;
     fetch('/api/stats', { cache: 'no-store' }).then(function (r) {
-      return r.json();
-    }).then(function (d) {
-      data = d;
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return r.text();
+    }).then(function (txt) {
+      if (seq !== statsReqSeq) return;
+      if (!initial && txt === lastStatsText) return;
+      lastStatsText = txt;
+      const incoming=JSON.parse(txt);
+      if(typeof incoming.privacy==='boolean'&&incoming.privacy!==PRIVACY){
+        purgePrivateView(); PRIVACY=incoming.privacy; applyPrivacyUI();
+      }
+      data = incoming;
       render();
     }).catch(function () {});
   }
+  const groups={
+  Overview:{overview:'Summary',projects:'Projects',recon:'Reconcile',share:'Share'},
+  Live:{traffic:'Traffic',sessions:'Sessions',routing:'Observed routes',timeline:'Timeline',meters:'Custom sources',fleet:'Fleet',opscost:'Session costs',machines:'Machines'},
+  Models:{modelcmp:'Compare',hardware:'Local compute',intelligence:'Insights',routingrec:'Routing advisor'},
+  Budgets:{budgets:'Monthly',plans:'Subscriptions',runway:'Runway'},
+  Settings:{prefs:'Preferences',gateways:'Sources',logos:'App logos'}};
+  let snapshots=[],snapshotError='',latency4=false,scope4='all';
+  function navigate(v){view=v;$('tools').open=false;render()}
+  if(typeof Element!=='undefined'){
+   mode='tokens';
+   ['islandbtn','pillbtn','themeseg','browserbtn'].forEach(id=>$('tray').appendChild($(id)));
+   $('right4').insertBefore($('privacybtn'),$('tools'));
+   $('actions4').insertBefore($('periods'),$('export4'));
+   $('periods').children[1].textContent='7D';
+   ['copysumbtn','exportjsonbtn','exportbtn'].forEach(id=>$('exports4').appendChild($(id)));
+   $('exports4').insertAdjacentHTML('beforeend','<button data-jump="share">Share PNG</button>');
+   const searchTools=()=>{
+     const q=$('q4').value.toLowerCase();
+     $('matches4').innerHTML=Object.entries(groups).flatMap(([group,tools])=>Object.entries(tools).filter(([key,name])=>(group+' '+name+' '+key).toLowerCase().includes(q)).map(([key,name])=>'<button data-jump="'+key+'">'+group+'　/　'+name+'</button>')).join('')||'No matching tools';
+   };
+   $('find4').onclick=()=>{$('q4').value='';searchTools();$('go4').showModal();$('q4').focus()};
+   $('q4').oninput=searchTools;
+   document.addEventListener('keydown',e=>{
+     if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='k'){e.preventDefault();$('find4').click()}
+     if(e.target===$('q4')&&e.key==='Enter'){e.preventDefault();$('matches4').querySelector('button')?.click()}
+   });
+   document.addEventListener('click',e=>{
+     if(!e.target.closest('#tools'))$('tools').open=false;
+     if(!e.target.closest('#export4')||e.target.closest('#exports4'))$('export4').open=false;
+     const jump=e.target.closest('[data-jump]');
+     if(jump){$('go4').close();navigate(jump.dataset.jump)}
+     if(e.target.id==='sort4'){latency4=!latency4;render()}
+   });
+   document.addEventListener('change',e=>{if(e.target.id==='scope4'){scope4=e.target.value;mode='tokens';render()}});
+   $('tray').insertAdjacentHTML('beforeend','<button class="side-btn" id="settings4">Settings</button>');
+   $('settings4').onclick=()=>navigate('prefs');
+   for(let id of ['tabs','subtabs']) $(id).onclick=e=>{const v=e.target.closest('[data-page]');if(v)navigate(v.dataset.page)};
+   $('snap').onchange=async function(){
+   const f=this.files[0];if(!f)return;this.value='';
+   try{if(f.size>2048)throw Error();let s=JSON.parse(await f.text());
+   if(s.version!==4||!['1 Day','1 Week','1 Month','1 Year','All Time'].includes(s.period)||!['tokens','spend','at'].every(k=>Number.isFinite(s[k])&&s[k]>=0&&s[k]<1e15)||s.at> Date.now()+60000)throw Error();
+   if(!snapshots.some(x=>x.at===s.at&&x.tokens===s.tokens))snapshots.push({tokens:s.tokens,spend:s.spend,period:s.period,at:s.at});snapshotError=''
+   }catch{snapshotError='Invalid snapshot. Use a TokenBurn 4.0 export.'}render()};
+   document.addEventListener('click',e=>{if(e.target.id==='load4')$('snap').click();if(e.target.id==='clear4'){snapshots=[];snapshotError='';render()}});
+  }
+  function exportURL(type,bytes){return /TokenBurnNative/.test(navigator.userAgent)?'tokenburn-export://'+type+'#'+bytes:'data:'+(type==='png'?'image/png':'application/json')+';base64,'+bytes}
+  function studio(body,r,l){
+   const section=Object.keys(groups).find(k=>Object.hasOwn(groups[k],view))||'Overview';
+   const button=(v,label,active)=>'<button data-page="'+v+'" class="'+(active?'picked':'')+'" aria-pressed="'+active+'">'+label+'</button>';
+   $('tabs').innerHTML=Object.keys(groups).slice(0,4).map(k=>button(Object.keys(groups[k])[0],k,k===section)).join('');
+   const keepMenu=$('subtabs').dataset.view===view&&!!$('subtabs').querySelector('details[open]');
+   $('subtabs').dataset.view=view;
+   $('subtabs').innerHTML=Object.entries(groups[section]).map(([v,label])=>button(v,label,v===view)).join('');
+   $('pagetitle').textContent=section;
+   document.querySelector('.shell').classList.toggle('day',data.theme!=='litellm'&&data.theme!=='ember');
+   const paths=['M3 3h7v7H3zM14 3h7v7H14zM3 14h7v7H3zM14 14h7v7H14z','M2 12h5l3-9 4 18 3-9h5','M12 2l3 7 7 3-7 3-3 7-3-7-7-3 7-3z','M3 7h18v13H3zM4 7V4h14v3M21 12h-6v4h6'];
+   Array.from($('tabs').children).forEach((b,i)=>b.insertAdjacentHTML('afterbegin','<svg viewBox="0 0 24 24"><path d="'+paths[i]+'"/></svg>'));
+   const primary=['overview','recon','traffic','sessions','routing','modelcmp','intelligence','routingrec','budgets','runway','prefs','gateways','logos'];
+   const extra=Array.from($('subtabs').children).filter(b=>!primary.includes(b.dataset.page)&&b.dataset.page!==view);
+   if(extra.length){
+     extra.forEach(b=>b.remove());
+     $('subtabs').insertAdjacentHTML('beforeend','<details style="position:relative"><summary>•••</summary><div style="position:absolute;z-index:3;display:grid;min-width:155px;background:var(--panel);box-shadow:var(--shade);padding:10px;border-radius:12px">'+extra.map(b=>b.outerHTML).join('')+'</div></details>');
+   }
+   $('periods').style.display=section==='Settings'||section==='Budgets'||['traffic','timeline','meters','fleet','opscost','hardware'].includes(view)?'none':'';
+   if(keepMenu&&$('subtabs').querySelector('details'))$('subtabs').querySelector('details').open=true;
+   $('export4').style.display=section==='Overview'?'':'none';
+   $('status4').innerHTML=view==='traffic'?'<span style="color:var(--positive)">● '+(l.offline?'Offline':l.tokPerSec>0?'Streaming':'Idle')+'</span>':view==='budgets'?'<button class="link4" id="limit4">Edit limit</button>':'';
+   if($('limit4'))$('limit4').onclick=()=>postAPI('/api/prefs?tab=2');
+   $('notice').textContent=section==='Live'&&l.fiveMinTokPerSec>0&&l.tokPerSec>3*l.fiveMinTokPerSec?'Spike detected  ·  '+(l.tokPerSec/l.fiveMinTokPerSec).toFixed(1)+'× the five-minute rate':'';
+   const panel=(title,content)=>'<section class="vpanel"><h2>'+title+'</h2>'+content+'</section>';
+   const table=(head,rows)=>rows.length?'<table><thead><tr>'+head.map(h=>'<th>'+h+'</th>').join('')+'</tr></thead><tbody>'+rows.map(row=>'<tr>'+row.map(c=>'<td>'+esc(String(c))+'</td>').join('')+'</tr>').join('')+'</tbody></table>':'<p>No records yet.</p>';
+   const ins=data.insights||{},events=data.timeline||[],s=data.subscriptions||{};
+   const icon=n=>'<img alt="" src="'+esc(iconSrc(n))+'">';
+   const go=(key,label)=>'<button class="link4" data-jump="'+key+'">'+label+'</button>';
+   const drill=(k,n)=>' data-dk="'+k+'" data-dn="'+esc(n)+'"';
+   const line=(a,b)=>'<div class="line4"><span>'+a+'</span><span>'+b+'</span></div>';
+   const box=x=>'<section class="box4">'+x+'</section>';
+   const big=(k,v,n='')=>'<div><small>'+k+'</small><b>'+v+'</b><small>'+n+'</small></div>';
+   const track=p=>'<div class="track4"><i style="width:'+Math.min(100,Math.max(0,p))+'%"></i></div>';
+   const total=s.mtdTotalUSD??data.mtdAPISpendUSD??0,cap=s.monthlyCapUSD||0,kb=data.keyBudget||{};
+   const balance=(a,c)=>c?money(Math.abs(c-a))+(a>c?' over':' left'):'No limit set';
+   const gauge=(title,a,c)=>'<div style="margin:14px 0">'+line('<b>'+title+'</b>',c?'<b>'+Math.round(a/c*100)+'%</b>':'')+track(c?a/c*100:0)+line('<small>'+money(a)+(c?' of '+money(c):'')+'</small>','<b style="color:'+(c&&a>c?'var(--rose)':'var(--positive)')+'">'+balance(a,c)+'</b>')+'</div>';
+   const monthly=gauge('Monthly budget',total,cap);
+   const apps=r.apps||[],ops=data.operations||{},models=r.models||[];
+   const active=new Map();
+   const linked=new Set();
+   for(const a of data.openApps||[]){
+     if(!a.name||!(a.running||a.streaming||a.tokPerSec>0))continue;
+     active.set(a.name,a);
+     for(const alias of a.linked||[])linked.add(alias);
+   }
+   for(const a of data.liveApps||[])if(a.name&&a.tokPerSec>0&&!linked.has(a.name)&&!active.has(a.name))active.set(a.name,a);
+   const streams=[...active.values()].sort((a,b)=>(b.tokPerSec||0)-(a.tokPerSec||0));
+   const speed=a=>fmtRate(a.tokPerSec||0)+' tok/s';
+   const perApp=a=>{const source=apps.find(x=>x.name===a.name);return source?.route==='subscription'?'Subscription':source?.route==='local'?'Local log':a.perHour>0?money(a.perHour)+'/hr':''};
+   const none='<p class="fine4">Waiting for activity</p>';
+   if(view==='overview'){
+    const el=document.createElement('div');el.innerHTML=body;
+    const k=[...el.querySelectorAll('#kpis .kpi')],value=i=>esc(k[i].querySelector('.value').textContent),note=i=>esc(k[i].querySelector('.note').textContent);
+    const hero='<div class="hero4">'+big('●　Metered spend　/　'+period,value(1),note(1))+big('Tokens burned',value(0))+big('Direct API est.',value(2),savingsMeta(r).isPartial?note(2):'')+'<div class="clickable"'+drill('savings',period)+'><small>Est. savings ›</small><b style="color:'+(r.savings<0?'var(--rose)':'var(--positive)')+'">'+value(3)+'</b></div></div>';
+    const selected=scope4==='all'?chartBuckets(r):chartBuckets(r).map(x=>({...x,tokens:x[scope4+'Tokens']||0}));
+    const options=[['all','All sources'],['proxy','Gateway'],['local','Local records']].map(([key,label])=>'<option value="'+key+'" '+(key===scope4?'selected':'')+'>'+label+'</option>').join('');
+    const modes=(scope4==='all'?['tokens','spend','combined','localproxy']:['tokens']).map(m=>'<button class="'+(mode===m?'on':'')+'" data-m="'+m+'">'+({tokens:'Tokens',spend:'Spend',combined:'Both',localproxy:'Split'})[m]+'</button>').join('');
+    const usage=box(line('<h2>Usage</h2>','<select id="scope4" aria-label="Usage source">'+options+'</select>')+line('<small>'+fmtTok(scope4==='all'?r.tokens:r[scope4+'Tokens']||0)+' tokens</small>','<div id="modes" class="seg">'+modes+'</div>')+'<div id="chart">'+renderChartSVG(selected)+'</div>'+hourlyUnallocNote(r)+line(go('recon','Reconcile charges ›'),'<small>Source filter applies to chart only</small>'));
+    const limits=box(monthly+(kb.maxBudget?gauge('API · '+esc(kb.budgetDuration||'key'),kb.spend||0,kb.maxBudget):'')+(kb.teamMaxBudget?gauge('Team',kb.teamSpend||0,kb.teamMaxBudget):'')+go('runway','Check runway →'));
+    const rows=streams.slice(0,6).map(a=>'<button class="entry4"'+drill('app',a.name)+'>'+icon(a.name)+'<span>'+esc(a.name)+'</span><small>'+speed(a)+'</small>'+perApp(a)+'</button>').join('');
+    return hero+'<div class="grid4 wide4">'+usage+limits+'</div>'+box(line('<h2>Live sessions　<small>'+speed(l)+'</small></h2>',go('traffic','See traffic ↗'))+'<div class="grid4" style="margin:0;row-gap:0">'+(rows||none)+'</div>');
+   }
+   if(view==='traffic'){
+    const times=events.map(e=>e.firstMS).filter(Number.isFinite);
+    const header='<div class="hero4 live4">'+big('Output per second',speed(l))+big('Hourly rate',l.perHour>0?money(l.perHour)+'/hr':'—')+big('Active streams',streams.filter(a=>a.streaming||a.tokPerSec>0).length)+big('Mean first token',times.length?Math.round(times.reduce((a,b)=>a+b,0)/times.length)+' ms':'—')+'</div>';
+    const paths=streams.map(a=>{
+    const matches=n=>n===a.name||(a.linked||[]).includes(n);
+    const e=events.find(x=>matches(x.app)),source=apps.find(x=>matches(x.name));
+    const label=e?(e.localLog?'Local log':'Primary gateway'):source?.route==='subscription'?'Subscription':'Unverified';
+    return '<button class="node4"'+drill('app',a.name)+'>'+icon(a.name)+'<span>'+esc(a.name)+'<small>'+speed(a)+'</small></span></button><button class="node4 mid4" data-jump="routing">'+label+'</button>'+(e?.model?'<button class="node4"'+drill('model',e.model)+'>'+icon(e.model)+'<span>'+esc(e.model)+'<small>'+(e.spend==null?'Unpriced':money(e.spend)+' billed')+'</small></span></button>':'<div class="node4">No recent model</div>');
+    }).join('');
+    return header+box(line('<h2>Live paths</h2>','<small>Latest observed request per app</small>')+'<div class="paths4"><small>HARNESS</small><small>SOURCE</small><small>MODEL</small>'+paths+'</div>'+(paths?'':none))+'<div class="grid4">'+box(monthly)+box(line('<h2>Spike alerts</h2>',go('timeline',data.spikeEnabled===false?'Off':'View activity →'))+'<p class="fine4">'+esc(ins.warnings?.[0]||'Compare recent requests with your current burn rate.')+'</p>')+'</div>';
+   }
+   if(view==='modelcmp'){
+    const list=models.map(m=>({...m,lat:(ops.models||[]).find(x=>x.name===m.name)?.avgLatency,app:events.find(e=>e.model===m.name)?.app||''})).sort((a,b)=>latency4?(b.lat||0)-(a.lat||0):b.spend-a.spend);
+    const shown=list.filter(m=>(m.name+' '+m.app).toLowerCase().includes(modelQuery.toLowerCase()));
+    const sum=list.reduce((n,m)=>n+(m.spend||0),0);
+    const rows=shown.map(m=>'<button class="entry4"'+drill('model',m.name)+'>'+icon(m.name)+'<span>'+esc(m.name)+'<small>'+esc(m.app)+'</small></span><small>'+(m.lat?Math.round(m.lat)+' ms':'—')+'</small>'+esc(fmtSpendPlain(m.spend,inferCostSource(m,{kind:'model',name:m.name}),m.tokens))+'</button>').join('');
+    const shares=shown.map(m=>{let p=sum?100*m.spend/sum:0;return line(esc(m.name),'<b>'+p.toFixed(1)+'%</b>')+track(p)}).join('');
+    return '<div class="grid4">'+box(line('<h2>Models</h2>','<button class="link4" id="sort4">'+(latency4?'Latency ↓':'Spend ↓')+'</button>')+'<input class="search" id="modelsearch" style="width:100%" placeholder="Search app or model" value="'+esc(modelQuery)+'">'+(rows||'<p>No matching models</p>'))+box('<h2 style="margin-bottom:20px">Spend by model</h2>'+shares)+'</div><details><summary class="btn">Detailed model statistics</summary>'+body+'</details>';
+   }
+   if(view==='budgets'){
+    const pct=cap?Math.min(100,total/cap*100):0;
+    const ring='<div class="ring4" style="background:conic-gradient(var(--accent4) '+pct+'%,var(--line) 0)"><div><small>Monthly total</small><strong>'+money(total)+'</strong><small>'+(cap?'of '+money(cap):'No limit')+'</small></div></div>';
+    const plans=(s.items||[]).map(x=>'<div class="entry4">'+icon(x.name)+'<span>'+esc(x.name)+' <small>'+esc(x.tier||'')+'</small></span>'+money(x.monthlyUSD)+'/mo</div>').join('');
+    return box('<div class="pair4" style="gap:6%">'+ring+'<div style="flex:1"><h2>'+balance(total,cap)+'</h2><p class="fine4">Plan fees plus month-to-date API charges</p>'+line('Subscriptions',money(s.monthlySubsUSD||0))+'<hr style="border:0;border-top:1px solid var(--line);margin:15px 0">'+line('Metered API',money(s.mtdAPISpendUSD??data.mtdAPISpendUSD??0))+'</div></div>')+box(line('<h2>Month-end forecast</h2>','<b>'+ (Number.isFinite(ins.forecast)?money(ins.forecast):'—')+'</b>')+'<small>Plan fees plus projected API charges</small>')+box(line('<h2>Subscriptions</h2>','<button class="link4" id="addplanbtn">+ Add plan</button>')+plans+go('plans','Review plans →'));
+   }
+   const meterTable=rows=>table(['Project','Application','Model','Tokens','tok/s','Billed','API equiv.'],rows.map(m=>[m.project,m.app,m.model,fmtTok(m.tokens),m.speed.toFixed(1),m.billed==null?'—':money(m.billed),m.equivalent==null?'—':money(m.equivalent)]));
+   if(view==='meters')return panel('Custom sources',meterTable(data.meters||[])+'<p>Latest meters-v4.json snapshot · separate from ledger totals to avoid double counting. API equivalents use configured rates per million tokens.</p>');
+   if(view==='projects'){
+   const map=new Map();
+   for(const a of r.apps||[]){const k=Object.hasOwn(ins.projects||{},a.name)?ins.projects[a.name]:'Unassigned',x=map.get(k)||[k,[],0,0];x[1].push(a.name);x[2]+=a.tokens||0;x[3]+=a.spend||0;map.set(k,x)}
+   return panel('Project usage',table(['Project','Applications','Tokens','Recorded spend'],Array.from(map.values()).sort((a,b)=>b[2]-a[2]).map(x=>[x[0],x[1].join(' · '),fmtTok(x[2]),money(x[3])]))+'<p>Grouped by application mappings in insights.json.</p>')+((data.meters||[]).length?panel('Repository mappings · custom snapshot',meterTable(data.meters)):'')}
+   if(view==='timeline')return panel('Recent activity','<p>Latest 120 records · primary gateway and local logs · independent of date filter</p>'+table(['Time','Application','Model','Source','Tokens','Billed'],events.map(e=>[new Date(e.at*1000).toLocaleTimeString(),e.app,e.model,e.localLog?'Local log':'Gateway',fmtTok(e.tokens),e.spend==null?'—':money(e.spend)])));
+   if(view==='plans')return panel('Monthly commitments','<strong>'+money(s.monthlySubsUSD||0)+'</strong>'+table(['Application','Plan','Monthly'],(s.items||[]).map(x=>[x.name,x.tier||'Custom',money(x.monthlyUSD)])))+panel('Plan review',(ins.reviews||[]).map(x=>'<p>'+esc(x)+'</p>').join('')||'<p>Add a plan and equivalent rate in Preferences for comparisons.</p>');
+   if(view==='hardware'){
+   let local=events.filter(e=>e.localLog&&e.seconds>0);
+   return panel('This Mac',table(['Physical memory','GPU load','GPU memory'],[[data.ramGB?Math.round(data.ramGB)+' GB':'—',data.gpuPct==null?'Unavailable':data.gpuPct+'%',data.gpuBytes==null?'Unavailable':(data.gpuBytes/1073741824).toFixed(2)+' GB']])+'<p>System-wide readings. Local logs can include remote models.</p>')+panel('Recent local records',table(['Application','Model','Output','Elapsed','Output / second'],local.slice(0,15).map(e=>[e.app,e.model,fmtTok(e.output),e.seconds.toFixed(2)+' s',(e.output/e.seconds).toFixed(1)])))+panel('Local model comparison',meterTable((data.meters||[]).filter(m=>m.local))+'<p>API equivalent uses your configured per-million rate. Electricity and hardware costs excluded.</p>')}
+   if(view==='machines'){
+   const current={version:4,at:Date.now(),period,tokens:r.tokens,spend:r.spend};
+   return panel('Offline snapshots','<a class="vbtn" download="TokenBurn.json" href="'+exportURL('json',btoa(JSON.stringify(current)))+'">Save snapshot</a> <button class="btn" id="load4">Import JSON</button> <button class="btn" id="clear4">Clear</button><p>'+snapshotError+'</p>'+table(['Device','Captured','Period','Tokens','Spend'],[current,...snapshots].map((x,i)=>[i?'Snapshot '+i:'This Mac',new Date(x.at).toLocaleString(),x.period,fmtTok(x.tokens),money(x.spend)]))+'<p>Imported totals stay in this window. Shared accounts may overlap.</p>')+(Object.keys(ins.team||{}).length?panel('Shared workspace',table(['Device','Monthly spend'],Object.entries(ins.team))):'')}
+   if(view==='share')return panel('Share your burn','<canvas width="1600" height="900" id="graphic"></canvas><a class="vbtn" download="TokenBurn.png" id="save4">Save PNG</a><p>Only totals and the daily trend are included.</p>');
+   return body}
+  function makeReport(r){
+   const c=$('graphic'),g=c.getContext('2d'),bg=g.createLinearGradient(0,900,1550,0);bg.addColorStop(0,'#070921');bg.addColorStop(1,'#0117be');g.fillStyle=bg;g.fillRect(0,0,1600,900);
+   function line(text,x,y,size){g.fillStyle='white';g.font='600 '+size+'px system-ui';g.fillText(text,x,y)}
+   line('TokenBurn    /    '+period,88,120,45);line(fmtTok(r.tokens)+' tokens',80,335,134);line(money(r.spend)+' recorded spend',92,425,44);
+   const days=r.daily||[],max=Math.max(1,...days.map(x=>x.tokens));days.forEach((x,i)=>{g.fillStyle='#abcaff';let w=1420/days.length;g.fillRect(90+i*w,810,w*.83,-Math.max(4,x.tokens/max*300))});
+   $('save4').href=exportURL('png',c.toDataURL().split(',')[1])}
   poll(true);
   setInterval(function () { poll(false); }, 3000);
 })();

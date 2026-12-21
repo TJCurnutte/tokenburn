@@ -2,6 +2,19 @@
 
 All notable changes to TokenBurn are documented in this file.
 
+## [4.0.1] — 2026-12-21
+
+### Changed
+- **Studio dashboard and Dynamic Island** bring the spend summary, live paths, model comparison, monthly budget and connected Island drawer into the Mac app.
+- Use Command-K to find tools. Open the overflow menu for additional views and Export for reports.
+- Live paths show the latest recorded source and model where available. Local logs can represent remote inference.
+
+### Fixed
+- Count linked app sources once, match their recent model, and keep the overflow menu open during refresh.
+- Clear pending details and cached names when masking. Omit bundle identifiers from masked app rows.
+- Save JSON reports through a native file picker and keep chart tooltips scoped to the selected source.
+- Ignore drag starts in the Island's transparent padding.
+
 ## [4.0.0] — 2026-12-21
 
 ### Added
